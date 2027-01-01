@@ -133,6 +133,8 @@ type Rehearsal struct {
 	values *Values
 	// moving are the tables that were still changing when they were counted.
 	moving map[string]bool
+	// emptied is what Antifailure itself removed when the change was started.
+	emptied Emptied
 	// RecordsCompared is how many tables with records were compared as a whole, after
 	// something was done to the database. It is zero when a loss was excused.
 	RecordsCompared int `json:"records_compared,omitempty"`

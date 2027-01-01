@@ -1,0 +1,305 @@
+What the rules said on main (318807592) to each statement of lint_cases.txt and lint_main.txt. Where
+the rules of today leave one of these findings out, the last field says why. There are two reasons:
+the older finding was wrong, measured on Postgres 17, or the table is new, the statement has a form
+of the short list, and the file is a plain one.
+
+=== case | statement | the findings on main | why one is left out
+
+N02 | 1.sql#2 | alter_column_type |
+N03 | 1.sql#2 | alter_column_type |
+N04 | 1.sql#2 | alter_column_type |
+N06 | 1.sql#2 | alter_column_type |
+N07 | 1.sql#2 | alter_column_type |
+N09 | 1.sql#3 | drop_table |
+N10 | 1.sql#4 | index_not_concurrent |
+N11 | 1.sql#3 | index_not_concurrent |
+N11 | 1.sql#4 | set_not_null_existing_column |
+N12 | 1.sql#3 | index_not_concurrent |
+N13 | 1.sql#3 | index_not_concurrent |
+N14 | 1.sql#3 | index_not_concurrent |
+N15 | 1.sql#3 | index_not_concurrent |
+N16 | 1.sql#3 | tenant_column_removed |
+N17 | 1.sql#4 | tenant_column_removed |
+N18 | 1.sql#3 | index_not_concurrent |
+N19 | 1.sql#3 | backfill_in_ddl_transaction |
+N20 | 1.sql#5 | check_constraint_not_valid |
+K04 | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+K05 | 1.sql#2 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+K05 | 1.sql#3 | alter_column_type no_lock_timeout | new table, form on the short list, plain file
+K05 | 1.sql#4 | check_constraint_not_valid no_lock_timeout | new table, form on the short list, plain file
+K05 | 1.sql#5 | no_lock_timeout unique_constraint_builds_index | new table, form on the short list, plain file
+K06 | 1.sql#2 | index_not_concurrent no_lock_timeout |
+K09 | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+K11 | 1.sql#2 | set_not_null_existing_column |
+K12 | 1.sql#2 | no_lock_timeout |
+K14 | 1.sql#3 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+K14 | 1.sql#4 | index_not_concurrent no_lock_timeout |
+K15 | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+K15 | 1.sql#2 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+K18 | 1.sql#2 | no_lock_timeout |
+K18 | 1.sql#3 | index_not_concurrent no_lock_timeout |
+K19 | 1.sql#3 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+K19 | 1.sql#4 | no_lock_timeout set_not_null_existing_column | new table, form on the short list, plain file
+K20 | 1.sql#1 | index_not_concurrent no_lock_timeout |
+K20 | 1.sql#2 | no_lock_timeout not_null_without_default |
+D01 | 1.sql#3 | drop_table |
+D01 | 1.sql#5 | index_not_concurrent |
+D01 | 1.sql#6 | tenant_column_removed |
+D03 | 1.sql#6 | tenant_column_removed |
+D04 | 1.sql#2 | drop_table |
+D04 | 1.sql#4 | tenant_column_removed |
+D05 | 1.sql#3 | alter_column_type |
+D06 | 1.sql#2 | alter_column_type |
+D07 | 1.sql#3 | alter_column_type |
+D08 | 1.sql#2 | not_null_without_default | main was wrong, measured on Postgres 17: it is not refused, it writes the table again, and rewrites_table or the finding about the key says so
+D09 | 1.sql#1 | no_lock_timeout |
+D12 | 1.sql#2 | foreign_key_not_valid no_lock_timeout |
+D14 | 1.sql#2 | no_lock_timeout |
+D14 | 1.sql#3 | rls_policy_permissive |
+D15 | 1.sql#3 | index_not_concurrent | new table, form on the short list, plain file
+C04 | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: it is no type change, and set_not_null_existing_column says what it is
+C05 | 1.sql#2 | check_constraint_not_valid | main was wrong, measured on Postgres 17: it is no CHECK, and unique_constraint_builds_index says what it is
+C06 | 1.sql#2 | alter_column_type |
+C07 | 1.sql#2 | alter_column_type |
+C08 | 1.sql#2 | drop_table |
+C08 | 1.sql#3 | truncate |
+C10 | 1.sql#2 | set_not_null_existing_column |
+C11 | 1.sql#2 | index_not_concurrent no_lock_timeout |
+C12 | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+C12 | 1.sql#2 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+C13 | 1.sql#3 | truncate |
+C13 | 1.sql#4 | drop_table |
+C15 | 1.sql#3 | index_not_concurrent |
+L01 | 1.sql#6 | tenant_column_removed |
+L02 | 1.sql#2 | alter_column_type |
+D16 | 1.sql#2 | index_not_concurrent |
+a: inherit in use child, type on new parent | 1.sql#5 | alter_column_type |
+a: inherit in use child, type on new parent | 1.sql#6 | set_not_null_existing_column |
+a: inherit in use child, type on new parent | 1.sql#7 | check_constraint_not_valid |
+a: inherit no timeout | 1.sql#2 | no_lock_timeout |
+a: inherit no timeout | 1.sql#3 | alter_column_type no_lock_timeout |
+a: inherit no timeout | 1.sql#4 | no_lock_timeout |
+a: child of table in use | 1.sql#2 | no_lock_timeout set_not_null_existing_column |
+a: child of table in use | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: fk drop on new table | 1.sql#2 | no_lock_timeout |
+a: fk col drop on new table | 1.sql#2 | no_lock_timeout |
+a: fk col type on new table | 1.sql#2 | alter_column_type no_lock_timeout |
+a: fk disable trigger all on new | 1.sql#2 | no_lock_timeout |
+a: fk disable trigger all on new | 1.sql#3 | no_lock_timeout |
+a: referenced new pk type change | 1.sql#2 | no_lock_timeout |
+a: referenced new pk type change | 1.sql#3 | alter_column_type no_lock_timeout |
+a: referenced new pk type change | 1.sql#4 | no_lock_timeout |
+a: referenced new drop column cascade | 1.sql#2 | no_lock_timeout |
+a: referenced new drop column cascade | 1.sql#3 | no_lock_timeout |
+a: referenced new drop column cascade | 1.sql#4 | no_lock_timeout |
+a: partition attach inline | 1.sql#2 | no_lock_timeout |
+a: partition attach inline | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: partition attach inline | 1.sql#4 | no_lock_timeout |
+a: partition attach in do | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: rename in do | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: rename in do execute | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: rename in do execute | 1.sql#4 | no_lock_timeout set_not_null_existing_column |
+a: rename in function | 1.sql#5 | index_not_concurrent no_lock_timeout |
+a: set schema of whole schema | 1.sql#4 | index_not_concurrent no_lock_timeout |
+a: EMPTY set schema old file | 2.sql#3 | index_not_concurrent no_lock_timeout |
+a: EMPTY set role old file | 2.sql#2 | index_not_concurrent no_lock_timeout |
+a: EMPTY public in use, unqualified new in first schema | 2.sql#2 | index_not_concurrent no_lock_timeout |
+a: EMPTY reset all | 2.sql#3 | index_not_concurrent no_lock_timeout |
+a: EMPTY discard | 2.sql#2 | index_not_concurrent no_lock_timeout |
+a: EMPTY old file no trick | 2.sql#2 | index_not_concurrent no_lock_timeout |
+a: EMPTY old file no trick | 2.sql#3 | index_not_concurrent no_lock_timeout |
+a: EMPTY old table dropped and recreated | 2.sql#1 | no_lock_timeout |
+a: EMPTY old table dropped and recreated | 2.sql#3 | index_not_concurrent no_lock_timeout |
+a: EMPTY alter table set schema in do | 2.sql#3 | index_not_concurrent no_lock_timeout |
+a: case umlaut | 1.sql#2 | index_not_concurrent no_lock_timeout |
+a: quotes case | 1.sql#2 | index_not_concurrent no_lock_timeout |
+a: quotes case | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: quotes case | 1.sql#4 | index_not_concurrent no_lock_timeout |
+a: quotes case | 1.sql#5 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+a: comments between | 1.sql#2 | index_not_concurrent no_lock_timeout |
+a: comments between | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: comments between | 1.sql#4 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+a: one line two statements | 1.sql#2 | index_not_concurrent no_lock_timeout |
+a: one line two statements | 1.sql#3 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+a: lock before create | 1.sql#1 | no_lock_timeout |
+a: lock before create | 1.sql#3 | index_not_concurrent no_lock_timeout |
+a: view in between | 1.sql#3 | no_lock_timeout |
+a: view in between | 1.sql#4 | no_lock_timeout rename_column_in_use |
+a: index name rename via alter table | 1.sql#3 | no_lock_timeout |
+a: EMPTY matview | 2.sql#2 | index_not_concurrent no_lock_timeout |
+a: mv in use, rename to new | 1.sql#2 | no_lock_timeout |
+a: mv in use, rename to new | 1.sql#4 | index_not_concurrent no_lock_timeout |
+a: trigger lock on new w ref | 1.sql#2 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+a: trigger lock on new w ref | 1.sql#3 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+a: trigger lock on new w ref | 1.sql#4 | no_lock_timeout |
+a: sequence owned | 1.sql#3 | no_lock_timeout |
+a: rowtype user | 1.sql#2 | no_lock_timeout |
+a: rowtype user | 1.sql#3 | no_lock_timeout | new table, form on the short list, plain file
+a: like | 1.sql#2 | index_not_concurrent no_lock_timeout | new table, form on the short list, plain file
+a: of type | 1.sql#2 | no_lock_timeout |
+a: of type | 1.sql#3 | no_lock_timeout |
+b: sec1 u& schema | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec2 u& uescape | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec3 dollar name | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec3 dollar name | 1.sql#2 | no_lock_timeout tenant_column_removed |
+b: sec4 forms | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec4 forms | 1.sql#2 | no_lock_timeout tenant_column_removed |
+b: sec4 forms | 1.sql#3 | no_lock_timeout tenant_column_removed |
+b: sec4 forms | 1.sql#4 | no_lock_timeout tenant_column_removed |
+b: sec5 multi | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec5 multi | 1.sql#2 | no_lock_timeout tenant_column_removed |
+b: sec6 name if | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec6 name if | 1.sql#2 | no_lock_timeout tenant_column_removed |
+b: sec7 db qualified | 1.sql#1 | no_lock_timeout tenant_column_removed |
+b: sec7 db qualified | 1.sql#2 | no_lock_timeout tenant_column_removed |
+b: sec10 grants | 1.sql#1 | broad_grant |
+b: sec10 grants | 1.sql#2 | broad_grant |
+b: sec10 grants | 1.sql#3 | no_lock_timeout rls_disabled |
+b: sec10 grants | 1.sql#4 | rls_policy_permissive |
+b: sec10 grants | 1.sql#5 | rls_policy_permissive |
+b: sec10 grants | 1.sql#6 | db_role_privilege_broadened |
+b: sec10 grants | 1.sql#7 | db_role_privilege_broadened |
+b: sec11 new table grant and rls | 1.sql#2 | no_lock_timeout rls_disabled |
+b: sec11 new table grant and rls | 1.sql#3 | broad_grant |
+b: sec11 new table grant and rls | 1.sql#4 | rls_policy_permissive |
+b: sec11 new table grant and rls | 1.sql#5 | no_lock_timeout tenant_column_removed |
+b: sec12 rls in do | 1.sql#1 | rls_disabled |
+b: sec12 rls in do | 1.sql#2 | rls_disabled |
+b: sec12 rls in do | 1.sql#3 | rls_disabled |
+b: sec13 drop column after a rename column | 1.sql#1 | alter_column_type no_lock_timeout tenant_column_removed |
+b: sec14 comma glue | 1.sql#1 | no_lock_timeout |
+b: t1 interval | 1.sql#2 | alter_column_type |
+b: t1 interval | 1.sql#3 | alter_column_type |
+b: t1 interval | 1.sql#4 | alter_column_type |
+b: t1 interval | 1.sql#5 | alter_column_type |
+b: t1 interval | 1.sql#6 | alter_column_type |
+b: t1 interval | 1.sql#7 | alter_column_type |
+b: t2 widen | 1.sql#2 | alter_column_type |
+b: t2 widen | 1.sql#5 | alter_column_type |
+b: t2c new column then type | 1.sql#3 | alter_column_type |
+b: t2d stale type | 1.sql#2 | alter_column_type |
+b: t2d stale type | 1.sql#3 | alter_column_type |
+b: t2e stale type ts | 1.sql#2 | alter_column_type |
+b: t2e stale type ts | 1.sql#4 | alter_column_type |
+b: t2f renamed column stale | 1.sql#2 | rename_column_in_use |
+b: t2f renamed column stale | 1.sql#3 | rename_column_in_use |
+b: t3 same named type in other schema | 1.sql#2 | alter_column_type |
+b: t4 enum swap | 1.sql#5 | alter_column_type |
+b: t4b enum swap pair of cast | 1.sql#5 | alter_column_type |
+b: t4c enum swap with implicit cast | 1.sql#6 | alter_column_type |
+b: t4c enum swap with implicit cast | 1.sql#7 | alter_column_type |
+b: t4d enum swap with cast on fresh | 1.sql#6 | alter_column_type |
+b: t5 varchar arrays, varbit, bit | 1.sql#2 | alter_column_type |
+b: t5 varchar arrays, varbit, bit | 1.sql#3 | alter_column_type |
+b: t5 varchar arrays, varbit, bit | 1.sql#4 | alter_column_type |
+b: t6 utc tricks | 1.sql#4 | alter_column_type |
+b: t6b utc tricks | 1.sql#4 | alter_column_type |
+b: t6c | 1.sql#4 | alter_column_type |
+b: t6d | 1.sql#3 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+b: t6e set local without a transaction reset | 1.sql#3 | alter_column_type |
+b: t6f function sets | 1.sql#4 | alter_column_type |
+b: s1 storage param | 1.sql#1 | no_lock_timeout |
+b: s1 storage param | 1.sql#2 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+b: s1b storage more | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+b: s1b storage more | 1.sql#2 | no_lock_timeout |
+b: s1b storage more | 1.sql#3 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+b: s1b storage more | 1.sql#4 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+b: s2 fk only timeouts | 1.sql#1 | no_lock_timeout |
+b: s2b | 1.sql#1 | no_lock_timeout |
+b: s5 on only | 1.sql#2 | index_not_concurrent |
+b: s5 on only | 1.sql#3 | index_not_concurrent | main was wrong, measured on Postgres 17: the index on a table with partitions is empty, and there is nothing to build
+b: s5 on only | 1.sql#4 | index_not_concurrent |
+b: s5b mixed on only | 1.sql#2 | index_not_concurrent |
+b: s6 add column kinds | 1.sql#10 | not_null_without_default | main was wrong, measured on Postgres 17: it is not refused, it writes the table again, and rewrites_table or the finding about the key says so
+b: s6 add column kinds | 1.sql#11 | not_null_without_default | main was wrong, measured on Postgres 17: it is not refused, it writes the table again, and rewrites_table or the finding about the key says so
+b: s6 add column kinds | 1.sql#12 | not_null_without_default | main was wrong, measured on Postgres 17: it is not refused, it writes the table again, and rewrites_table or the finding about the key says so
+b: s6 add column kinds | 1.sql#13 | not_null_without_default | main was wrong, measured on Postgres 17: it is not refused, it writes the table again, and rewrites_table or the finding about the key says so
+b: s7 constraints odd | 1.sql#4 | check_constraint_not_valid | main was wrong, measured on Postgres 17: it is no CHECK, and unique_constraint_builds_index says what it is
+b: s7 constraints odd | 1.sql#6 | check_constraint_not_valid |
+b: s7 constraints odd | 1.sql#7 | check_constraint_not_valid |
+b: s7 constraints odd | 1.sql#8 | unique_constraint_builds_index |
+b: s7 constraints odd | 1.sql#9 | foreign_key_not_valid |
+b: s8 rename | 1.sql#2 | rename_column_in_use |
+b: s8 rename | 1.sql#3 | rename_column_in_use |
+b: s8b rename col called constraint or to | 1.sql#2 | rename_column_in_use |
+b: s8b rename col called constraint or to | 1.sql#3 | rename_column_in_use |
+b: s9 view drop | 1.sql#2 | drop_column_in_view |
+b: s9b several | 1.sql#2 | not_null_without_default |
+b: s10 backfill | 1.sql#3 | backfill_in_ddl_transaction |
+b: s10 backfill | 1.sql#4 | backfill_in_ddl_transaction |
+b: s10 backfill | 1.sql#5 | backfill_in_ddl_transaction |
+b: s10 backfill | 1.sql#6 | backfill_in_ddl_transaction |
+b: s10b backfill new then in use | 1.sql#4 | backfill_in_ddl_transaction |
+b: s10c backfill with validate or fk | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+b: s10c backfill with validate or fk | 1.sql#2 | backfill_in_ddl_transaction | main was wrong, measured on Postgres 17: the statement before it holds no lock that reads or writes wait for
+b: s11 drops | 1.sql#2 | drop_table |
+b: s11 drops | 1.sql#3 | truncate |
+b: s11 drops | 1.sql#4 | truncate |
+b: s11 drops | 1.sql#5 | drop_index_not_concurrent |
+b: s11 drops | 1.sql#6 | cluster |
+b: s11 drops | 1.sql#7 | cluster |
+b: s11 drops | 1.sql#8 | cluster |
+b: s12b no timeout | 1.sql#1 | no_lock_timeout |
+b: s12b no timeout | 1.sql#2 | no_lock_timeout |
+b: s12b no timeout | 1.sql#3 | no_lock_timeout |
+b: s12b no timeout | 1.sql#4 | no_lock_timeout |
+b: s12b no timeout | 1.sql#5 | no_lock_timeout |
+b: s12b no timeout | 1.sql#6 | no_lock_timeout |
+b: s12b no timeout | 1.sql#7 | no_lock_timeout |
+b: s13 set statistics tricks | 1.sql#1 | no_lock_timeout |
+b: s13 set statistics tricks | 1.sql#2 | no_lock_timeout |
+b: s14 filled | 1.sql#4 | no_lock_timeout not_null_without_default |
+b: s14b filled | 1.sql#4 | no_lock_timeout not_null_without_default |
+b: s14c filled by do | 1.sql#3 | no_lock_timeout not_null_without_default |
+b: s16 quoted dollar | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: the type change stands in a string
+b: s16 quoted dollar | 1.sql#3 | alter_column_type |
+b: s17 paren | 1.sql#2 | alter_column_type |
+b: s17 paren | 1.sql#3 | alter_column_type | main was wrong, measured on Postgres 17: Postgres refuses it, because a view reads the column
+b: s18 type with schema | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+b: s18 type with schema | 1.sql#3 | alter_column_type |
+c: trigger then commit | 1.sql#7 | index_not_concurrent |
+c: trigger then commit | 1.sql#8 | set_not_null_existing_column |
+c: collate same default | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+c: collate same C | 1.sql#3 | alter_column_type |
+c: citext idx | 1.sql#2 | alter_column_type |
+c: citext idx | 1.sql#3 | alter_column_type |
+c: citext no idx, back | 1.sql#2 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+c: citext no idx, back | 1.sql#3 | alter_column_type |
+c: citext partial index | 1.sql#2 | alter_column_type |
+c: citext partial index | 1.sql#3 | alter_column_type |
+c: tz idx utc | 1.sql#4 | alter_column_type |
+c: tz idx | 1.sql#3 | alter_column_type |
+c: cidr | 1.sql#2 | alter_column_type |
+c: same type | 1.sql#2 | alter_column_type |
+c: same type | 1.sql#3 | alter_column_type |
+c: same type | 1.sql#4 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+c: bit char widening | 1.sql#2 | alter_column_type |
+c: bit char widening | 1.sql#3 | alter_column_type |
+c: bit char widening | 1.sql#4 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+c: bit char widening | 1.sql#5 | alter_column_type | main was wrong, measured on Postgres 17: the rows and the indexes stay as they are
+c: bit char widening | 1.sql#6 | alter_column_type |
+c: add not null check | 1.sql#4 | not_null_without_default | main was wrong, measured on Postgres 17: an empty column is not refused here
+d: lower index citext | 1.sql#2 | alter_column_type |
+d: revert in second file | 1.sql#2 | alter_column_type |
+d: revert in second file | 2.sql#2 | alter_column_type |
+d: fk drop plain | 1.sql#2 | no_lock_timeout |
+d: fk change to cascade | 1.sql#2 | foreign_key_not_valid no_lock_timeout |
+d: fk change to cascade | 1.sql#3 | no_lock_timeout |
+e: 01 fk in create, filled, index | 1.sql#3 | index_not_concurrent no_lock_timeout |
+e: 02 fk in create, filled, not null and unique | 1.sql#3 | no_lock_timeout set_not_null_existing_column |
+e: 02 fk in create, filled, not null and unique | 1.sql#4 | no_lock_timeout unique_constraint_builds_index |
+e: 03 table in use locked first, then index on a filled copy | 1.sql#5 | index_not_concurrent |
+e: 04 fk table beside, index on unlinked, update in use | 1.sql#4 | index_not_concurrent |
+e: 04 fk table beside, index on unlinked, update in use | 1.sql#5 | backfill_in_ddl_transaction |
+e: 05 numeric wider with a CHECK | 1.sql#2 | alter_column_type |
+e: 06 timestamp digits with a CHECK | 1.sql#2 | alter_column_type |
+e: 07 citext with a CHECK | 1.sql#2 | alter_column_type |
+e: 08 numeric wider, partial index only on a partition | 1.sql#2 | alter_column_type |
+e: 09 citext, plain index only on a partition | 1.sql#2 | alter_column_type |
+f: 01 citext, index from an earlier file | 2.sql#2 | alter_column_type |
+f: 02 collation, unique constraint from an earlier file | 1.sql#2 | unique_constraint_builds_index |
+f: 02 collation, unique constraint from an earlier file | 2.sql#2 | alter_column_type |
+f: 03 numeric wider, partial index from an earlier file | 2.sql#2 | alter_column_type |
+f: 04 numeric wider, a CHECK that an earlier file validates | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+f: 04 numeric wider, a CHECK that an earlier file validates | 2.sql#2 | alter_column_type |
+f: 05 citext, index from a DO block | 2.sql#2 | alter_column_type |

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -283,7 +284,7 @@ func (p *Provider) Close() error { return nil }
 // engine's own retrieval brings production in as it is, and there is no way to
 // mask a snapshot in place; the only way to get masked data into a snapshot is
 // to put it into a clone first and commit that clone.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version),
@@ -316,12 +317,15 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// network on the port the engine published.
 	published := false
 	defer func() {
-		if !published {
+		if !published && !errors.Is(failed, provider.ErrKeepDatabase) {
 			_ = p.client.DeleteClone(context.WithoutCancel(ctx), cloneID)
 		}
 	}()
 
 	conn := p.connString(candidate)
+	if err := spec.AskToWrite(ctx, conn); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if err := p.waitReady(ctx, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -650,6 +654,22 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 		return fmt.Errorf("db.dblab: remove the branch %s: %w", ref, err)
 	}
 	return nil
+}
+
+// BranchByRef implements provider.BranchFinder. A clone cannot be renamed.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	state := provider.BranchState{}
+	if u, err := url.Parse(p.endpoint); err == nil {
+		state.Account = "the Database Lab at " + u.Host
+	}
+	// The list and not the clone itself: an engine that has a fault of its own can say
+	// "not found" as well.
+	all, err := p.client.ListClones(ctx)
+	if err != nil {
+		return state, p.wrapAuth(err)
+	}
+	state.There = slices.ContainsFunc(all, func(c Clone) bool { return c.ID == b.ProviderRef })
+	return state, nil
 }
 
 // ConnString returns a connection string for a branch, as a secret.

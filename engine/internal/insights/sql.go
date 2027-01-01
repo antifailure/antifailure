@@ -2,6 +2,7 @@ package insights
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -215,24 +216,6 @@ func foldUnquoted(sql string) string {
 	return out.String()
 }
 
-// nameIn is the name that a folded word begins with, without its schema. What follows with no
-// space between, such as a list of columns, is not part of it.
-func nameIn(word string) string {
-	begin, quoted := 0, false
-	for i := range len(word) {
-		switch c := word[i]; {
-		case c == '"':
-			quoted = !quoted
-		case quoted:
-		case c == '.':
-			begin = i + 1
-		case c == '(', c == ')', c == ',':
-			return unquote(word[begin:i])
-		}
-	}
-	return unquote(word[begin:])
-}
-
 // unquote strips one layer of double quotes from an identifier and lower cases
 // it when there were none, which is what Postgres itself does.
 func unquote(name string) string {
@@ -242,7 +225,17 @@ func unquote(name string) string {
 	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
 		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
 	}
-	return strings.ToLower(name)
+	return lowered(name)
+}
+
+// lowered is a name without quotes the way Postgres reads it. Only A to Z have a small letter there.
+func lowered(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, name)
 }
 
 // bareTable drops a schema qualifier, because pg_stat_user_tables reports
@@ -252,4 +245,81 @@ func bareTable(name string) string {
 		return name[i+1:]
 	}
 	return name
+}
+
+// masked puts a plain string in the place of each text between dollar signs, with the same length
+// and the same lines, so that the words of a function body are not taken for the statement. A name
+// that is written as U&"..." gets its plain spelling.
+func masked(sql string) string {
+	out := []byte(sql)
+	for i := 0; i < len(sql); {
+		switch c := sql[i]; {
+		case c == '\'' && isEscapeString(sql, i):
+			i = scanEscaped(sql, i)
+		case c == '"' && i > 1 && sql[i-1] == '&' && (sql[i-2] == 'U' || sql[i-2] == 'u') && (i == 2 || !isIdentByte(sql[i-3])):
+			name, end := plainName(sql, i)
+			if name != "" {
+				copy(out[i-2:end], name+strings.Repeat(" ", end-i+2-len(name)))
+			}
+			i = end
+		case c == '\'' || c == '"':
+			i = scanQuoted(sql, i, c)
+		case c == '$' && (i == 0 || !isIdentByte(sql[i-1])):
+			tag, from := dollarTag(sql, i)
+			at := strings.Index(sql[from:], tag)
+			if from == i || at < 0 {
+				i++
+				continue
+			}
+			end := from + at + len(tag)
+			for k := i; k < end; k++ {
+				if out[k] != '\n' {
+					out[k] = ' '
+				}
+			}
+			out[i], out[end-1] = '\'', '\''
+			i = end
+		default:
+			i++
+		}
+	}
+	return string(out)
+}
+
+var uescape = regexp.MustCompile(`(?i)^\s*UESCAPE\s*'([^'])'`)
+
+// plainName reads the name of a U&"..." that begins at i, in quotes, and returns where it ends. It
+// is empty when the name cannot be read.
+func plainName(sql string, i int) (string, int) {
+	end, escape := scanQuoted(sql, i, '"'), byte('\\')
+	text := sql[i+1 : max(i+1, end-1)]
+	if m := uescape.FindStringSubmatch(sql[end:]); m != nil {
+		escape, end = m[1][0], end+len(m[0])
+	}
+	var b strings.Builder
+	for k := 0; k < len(text); k++ {
+		digits := 4
+		switch {
+		case text[k] != escape:
+			b.WriteByte(text[k])
+			continue
+		case k+1 < len(text) && text[k+1] == escape:
+			b.WriteByte(escape)
+			k++
+			continue
+		case k+1 < len(text) && text[k+1] == '+':
+			digits = 6
+			k++
+		}
+		if k+digits >= len(text) {
+			return "", end
+		}
+		n, err := strconv.ParseUint(text[k+1:k+1+digits], 16, 32)
+		if err != nil || n == '"' {
+			return "", end
+		}
+		b.WriteRune(rune(n))
+		k += digits
+	}
+	return `"` + b.String() + `"`, end
 }

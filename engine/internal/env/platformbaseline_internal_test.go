@@ -71,15 +71,20 @@ type path struct {
 	run  func(t *testing.T, o *Orchestrator, url secrets.Value, baseline map[string]string) error
 }
 
+// keepsTokens leaves the table to the masking, which is what these tests look at. It
+// would be emptied first.
+var keepsTokens = &schema.Auth{KeepSessions: []string{"auth.refresh_tokens"}}
+
 func maskPaths() []path {
 	key := func(t *testing.T) *masking.Key { return maskEventsKey(t) }
 	return []path{
 		{"maskDatabase directly", func(t *testing.T, o *Orchestrator, url secrets.Value, b map[string]string) error {
+			o.opts.Manifest = &schema.Manifest{Name: "app", Auth: keepsTokens}
 			_, _, err := o.maskDatabase(t.Context(), maskPolicySession(t, o), url, key(t), supabaseRules(t), "h", b)
 			return err
 		}},
 		{"the refresh path's Mask hook", func(t *testing.T, o *Orchestrator, url secrets.Value, b map[string]string) error {
-			o.opts.Manifest = &schema.Manifest{Name: "app"}
+			o.opts.Manifest = &schema.Manifest{Name: "app", Auth: keepsTokens}
 			spec := o.refreshGoldenSpec(maskPolicySession(t, o), key(t), supabaseRules(t), "h", provenance{}, url, &GoldenResult{})
 			if b != nil {
 				spec.Baseline(b)
@@ -87,7 +92,7 @@ func maskPaths() []path {
 			return spec.Mask(t.Context(), url)
 		}},
 		{"the seeded golden path's Mask hook", func(t *testing.T, o *Orchestrator, url secrets.Value, b map[string]string) error {
-			o.opts.Manifest = &schema.Manifest{Name: "app"}
+			o.opts.Manifest = &schema.Manifest{Name: "app", Auth: keepsTokens}
 			spec := o.seedGoldenSpec(maskPolicySession(t, o), "", key(t), supabaseRules(t), "h", "digest")
 			if b != nil {
 				spec.Baseline(b)

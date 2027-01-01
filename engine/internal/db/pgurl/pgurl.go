@@ -329,7 +329,7 @@ func (p *Provider) Capabilities() provider.Caps {
 func (p *Provider) Close() error { return nil }
 
 // RefreshGolden loads, masks and verifies a candidate before publishing it.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version), "supported", strconv.Itoa(p.major))
@@ -365,12 +365,15 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// any error this function can return.
 	published := false
 	defer func() {
-		if !published {
+		if !published && !errors.Is(failed, provider.ErrKeepDatabase) {
 			_ = p.dropDatabase(context.WithoutCancel(ctx), candidate)
 		}
 	}()
 
 	conn := p.urlFor(candidate)
+	if err := spec.AskToWrite(ctx, conn); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if err := p.waitReady(ctx, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -644,6 +647,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, fmt.Errorf("db.pgurl: %s", why)
 	}
 	if err := p.closeOlder(ctx); err != nil {
+		return provider.Branch{}, err
+	}
+	// Somebody who deletes a database by hand leaves its login, which is proven to be of that
+	// database and would not be taken for the new one's.
+	if err := p.dropRole(ctx, name); err != nil && !errors.Is(err, errUnprovenRole) {
 		return provider.Branch{}, err
 	}
 	created := p.clock.Now().UTC()
@@ -1053,11 +1061,11 @@ func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 func (p *Provider) lookup(ctx context.Context, name string) (row, bool, error) {
 	var r row
 	var found bool
-	err := askAgainWhenDropped(func() (err error) { r, found, err = p.lookupOnce(ctx, name); return err })
+	err := askAgainWhenDropped(func() (err error) { r, found, err = p.lookupOnce(ctx, `WHERE d.datname = $1`, name); return err })
 	return r, found, err
 }
 
-func (p *Provider) lookupOnce(ctx context.Context, name string) (row, bool, error) {
+func (p *Provider) lookupOnce(ctx context.Context, where, name string) (row, bool, error) {
 	db, err := p.open()
 	if err != nil {
 		return row{}, false, err
@@ -1066,7 +1074,7 @@ func (p *Provider) lookupOnce(ctx context.Context, name string) (row, bool, erro
 
 	var r row
 	var comment string
-	err = db.QueryRowContext(ctx, databaseRows+`WHERE d.datname = $1`, name).Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment)
+	err = db.QueryRowContext(ctx, databaseRows+where, name).Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row{}, false, nil
 	}
@@ -1077,6 +1085,24 @@ func (p *Provider) lookupOnce(ctx context.Context, name string) (row, bool, erro
 		r.meta = meta{}
 	}
 	return r, true, nil
+}
+
+// BranchByRef implements provider.BranchFinder. The reference is the name of the database,
+// which the next one of the same environment gets as well, and which somebody can change.
+// The number that the server gives it is never used again, so with that one it is asked for.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, id string) (provider.BranchState, error) {
+	state := provider.BranchState{Account: "the server " + p.hostport}
+	where, value := `WHERE d.datname = $1`, b.ProviderRef
+	if id != "" {
+		where, value = `WHERE d.oid::text = $1`, id
+	}
+	var r row
+	err := askAgainWhenDropped(func() (err error) { r, state.There, err = p.lookupOnce(ctx, where, value); return err })
+	if err != nil || !state.There {
+		return state, err
+	}
+	state.Name, state.Renamed, state.ID = r.name, r.name != b.ProviderRef, strconv.FormatUint(uint64(r.oid), 10)
+	return state, nil
 }
 
 // createDatabase creates one, from a template when one is named.

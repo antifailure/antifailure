@@ -85,7 +85,12 @@ func TestLint_ATableIsTheSameOneInQuotes(t *testing.T) {
 				said := insights.Lint(insights.Split("1.sql", sql), schema, 1000)
 				require.True(t, slices.ContainsFunc(said, func(f insights.LintFinding) bool { return f.Rule == statement.rule }),
 					"%s: no %s", sql, statement.rule)
+				other := false
 				for _, f := range said {
+					if f.Rule == statement.rule && f.Table == "other" {
+						other = true // the second table of a list
+						continue
+					}
 					require.Equal(t, c.table, f.Table, "%s: %s", sql, f.Rule)
 					if f.Rule.Class() == insights.ClassAvailability { // the others count no rows
 						require.EqualValues(t, 900_000, f.Rows, "%s: %s", sql, f.Rule)
@@ -98,14 +103,14 @@ func TestLint_ATableIsTheSameOneInQuotes(t *testing.T) {
 						require.Contains(t, f.Detail, "takes on "+c.table+" is held", sql)
 					}
 				}
+				require.Equal(t, strings.HasSuffix(statement.sql, "other"), other, "%s: both tables of a list go", sql)
 			}
 		}
 	}
 }
 
-// The rules look for their words in the whole statement, names included. That warns once too
-// often, but it also warns about a primary key on unique_visitors, whose index is built under
-// a lock. In quotes it is the same.
+// A name can hold a word that the rules look for, such as unique_visitors. What is said about its
+// table does not depend on the quotes around it.
 func TestLint_AWordInANameCountsTheSameInQuotes(t *testing.T) {
 	t.Parallel()
 	all := []string{
@@ -139,16 +144,15 @@ func TestLint_AWordInANameCountsTheSameInQuotes(t *testing.T) {
 	require.Greater(t, found, 300)
 }
 
-// A name that is no plain word is not found in the database, but it is never cut into another
-// one: whoever reads the finding, or decides whether it may be shown, sees the whole name.
+// A name that is no plain word is never cut into another one: whoever reads the finding, or
+// decides whether it may be shown, sees the whole name as the database has it.
 func TestLint_AnOddNameStaysWhole(t *testing.T) {
 	t.Parallel()
 	for written, want := range map[string]string{
-		`"parts,old"`: "PARTS,OLD", `"parts,old",other`: "PARTS,OLD", `"v1.0"`: "V1.0", `"public"."v1.0",other`: "V1.0", `"a(b"`: "A(B",
-		`"say""hi"`: `say"hi`, `"1"",2"`: `1",2`, `"a.b"."c"`: "c", `orders,other`: "orders", `"orders",other`: "orders",
-		`"public"."Line Items"`: `"line`,  // the words of a statement are cut at every space
-		`items" ON "orders"`:    `items"`, // the end of such a name
-		`U&"orders"`:            `u&"orders"`,
+		`"parts,old"`: "parts,old", `"parts,old",other`: "parts,old", `"v1.0"`: "v1.0", `"public"."v1.0",other`: "v1.0", `"a(b"`: "a(b",
+		`"PARTS,Old"`: "PARTS,Old", `"say""hi"`: `say"hi`, `"1"",2"`: `1",2`, `"a.b"."c"`: "c", `orders,other`: "orders", `"orders",other`: "orders",
+		`"public"."Line Items"`: "Line Items",
+		`U&"orders"`:            "orders",
 	} {
 		for _, keyword := range []string{"DROP TABLE ", "TRUNCATE ", "DROP TABLE IF EXISTS "} {
 			said := lintOne(t, keyword+written)
@@ -173,27 +177,31 @@ func TestLint_DroppingATenantColumnIsFoundInQuotes(t *testing.T) {
 	}
 }
 
-// Whether a new type copies the table is not known for certain here, so in quotes nothing is
-// called harmless but what was so before. The gate drops the warning when the rehearsal saw a
-// short lock.
+// Postgres cuts the spaces at the end of a char(10) when it becomes a text, so it writes every
+// row again. A varchar(10) stays as it is. Quotes around a name change neither.
 func TestLint_ATypeChangeInQuotesKeepsItsWarning(t *testing.T) {
 	t.Parallel()
-	for sql, warns := range map[string]bool{
-		`ALTER TABLE users ALTER COLUMN code TYPE text`:                                  false,
-		`ALTER TABLE users ADD COLUMN kind public."Status", ALTER COLUMN code TYPE text`: false,
-		`ALTER TABLE users ALTER COLUMN code TYPE text USING "public"."users"."code"`:    false,
-		`ALTER TABLE "users" ALTER COLUMN code TYPE text`:                                true,
-		`ALTER TABLE users ALTER COLUMN "code" SET DATA TYPE text`:                       true,
-		`ALTER TABLE users ALTER age TYPE text, ALTER COLUMN "code" TYPE text`:           true,
-		"ALTER TABLE \"users\"\n  ALTER  COLUMN code\n  TYPE text":                       true,
-		`ALTER TABLE "public"."users" ALTER COLUMN "code" SET DATA TYPE VARCHAR(300)`:    true,
-		`ALTER TABLE "USERS" ALTER COLUMN "CODE" TYPE text`:                              false,
-		`ALTER TABLE "public"."USERS" ALTER COLUMN "CODE" TYPE text`:                     true,
-		`ALTER TABLE public."USERS" ALTER COLUMN "CODE" TYPE text`:                       true,
+	for _, sql := range []string{
+		`ALTER TABLE users ALTER COLUMN code TYPE text`,
+		`ALTER TABLE users ADD COLUMN kind public."Status", ALTER COLUMN code TYPE text`,
+		`ALTER TABLE users ALTER COLUMN code TYPE text USING "public"."users"."code"`,
+		`ALTER TABLE "users" ALTER COLUMN code TYPE text`,
+		`ALTER TABLE users ALTER COLUMN "code" SET DATA TYPE text`,
+		`ALTER TABLE users ALTER age TYPE text, ALTER COLUMN "code" TYPE text`,
+		"ALTER TABLE \"users\"\n  ALTER  COLUMN code\n  TYPE text",
+		`ALTER TABLE "public"."users" ALTER COLUMN "code" SET DATA TYPE VARCHAR(300)`,
+		`ALTER TABLE "USERS" ALTER COLUMN "CODE" TYPE text`,
+		`ALTER TABLE "public"."USERS" ALTER COLUMN "CODE" TYPE text`,
+		`ALTER TABLE public."USERS" ALTER COLUMN "CODE" TYPE text`,
 	} {
-		said := insights.Lint([]insights.Statement{{Migration: "1.sql", SQL: sql}},
-			insights.Schema{Columns: map[string]string{"users.code": "bpchar(10)", "USERS.CODE": "bpchar(10)"}, LockTimeout: "2s"}, 1000)
-		require.Equal(t, warns, len(said) == 1 && said[0].Rule == insights.RuleAlterColumnType, sql)
+		for was, warns := range map[string]bool{"bpchar(10)": true, "varchar(10)": false} {
+			said := insights.Lint([]insights.Statement{{Migration: "1.sql", SQL: sql}}, insights.Schema{
+				Columns:     map[string]string{"users.code": was, "users.age": "varchar(3)", "USERS.CODE": was},
+				LockTimeout: "2s",
+			}, 1000)
+			require.Equal(t, warns, len(said) == 1 && said[0].Rule == insights.RuleAlterColumnType, "%s: %s", was, sql)
+			require.Equal(t, warns, len(said) > 0, "%s: %s", was, sql)
+		}
 	}
 }
 

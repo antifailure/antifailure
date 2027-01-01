@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,15 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
+
+// didMu guards the lists of what was done, which a database and a runtime share.
+var didMu sync.Mutex
+
+func note(did *[]string, what string) {
+	didMu.Lock()
+	defer didMu.Unlock()
+	*did = append(*did, what)
+}
 
 // onceDB hands back the database that is there, as Docker, Neon and a Postgres server
 // do, and notes what it is asked.
@@ -37,6 +47,8 @@ func (d *onceDB) Branch(_ context.Context, version, envID string) (provider.Bran
 		d.between = nil
 		between()
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if b, ok := d.branches[envID]; ok {
 		return b, nil
 	}
@@ -47,19 +59,28 @@ func (d *onceDB) Branch(_ context.Context, version, envID string) (provider.Bran
 	b := provider.Branch{EnvID: envID, From: version, ProviderRef: fmt.Sprintf("database-%d", d.made), CreatedAt: guardNow.Add(time.Duration(d.made) * time.Minute)}
 	d.branches[envID] = b // as it is found from now on
 	b.New = true
-	*d.did = append(*d.did, "made "+b.ProviderRef)
+	note(d.did, "made "+b.ProviderRef)
 	return b, nil
 }
 
+func (d *onceDB) held(envID string) (provider.Branch, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b, there := d.branches[envID]
+	return b, there
+}
+
 func (d *onceDB) Destroy(ctx context.Context, b provider.Branch) error {
-	if held, there := d.branches[b.EnvID]; there {
-		*d.did = append(*d.did, "deleted "+held.ProviderRef)
+	if held, there := d.held(b.EnvID); there {
+		note(d.did, "deleted "+held.ProviderRef)
 	}
 	return d.fakeDB.Destroy(ctx, b)
 }
 
 func (d *onceDB) Inventory(context.Context) ([]provider.Resource, error) {
 	out := []provider.Resource{{Kind: "golden", ID: "gv_1"}}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for _, b := range d.branches {
 		out = append(out, provider.Resource{Kind: "branch", ID: b.ProviderRef, EnvID: b.EnvID, CreatedAt: b.CreatedAt})
 	}
@@ -83,11 +104,11 @@ type serverDB struct {
 }
 
 func (d *serverDB) CheckBranch(_ context.Context, envID string) (bool, error) {
-	_, there := d.branches[envID]
+	_, there := d.held(envID)
 	return there, d.refusal
 }
 func (d *serverDB) Destroy(ctx context.Context, b provider.Branch) error {
-	if _, there := d.branches[b.EnvID]; there && d.refusal != nil {
+	if _, there := d.held(b.EnvID); there && d.refusal != nil {
 		return d.refusal
 	}
 	return d.onceDB.Destroy(ctx, b)
@@ -118,7 +139,7 @@ func (d *onceStore) Destroy(ctx context.Context, b provider.Branch) error {
 	return d.db.Destroy(ctx, b)
 }
 func (d *onceStore) CheckBranch(_ context.Context, env string) (bool, error) {
-	_, there := d.db.branches[env]
+	_, there := d.db.held(env)
 	return there, d.refusal
 }
 
@@ -129,7 +150,7 @@ type stoppingRT struct {
 }
 
 func (r *stoppingRT) StopServices(context.Context, string) error {
-	*r.did = append(*r.did, "stopped the services")
+	note(r.did, "stopped the services")
 	if r.stopped != nil {
 		r.stopped()
 	}

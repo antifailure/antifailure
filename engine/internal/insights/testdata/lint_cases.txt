@@ -1,0 +1,365 @@
+Migrations, and what the rules in af test and af ci answer to each on the tables of lint_base.sql.
+
+=== name | risk, ok or quiet | what it is | the rules that speak
+
+"ok" is harmless on Postgres 17. One that has a rule behind it is a warning that main had already, or
+one that is meant to speak on every table. "quiet" is a risk that no rule names, and main did not
+either. What stands above "---- this" has run before.
+
+=== N01 | risk | timestamp to timestamptz, session not in UTC rewrites | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN created_at TYPE timestamptz;
+
+=== N02 | risk | collation change builds the index again under the lock | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN code TYPE text COLLATE "C";
+
+=== N03 | risk | ONLY, schema, USING | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE ONLY public.orders ALTER COLUMN qty TYPE numeric USING qty::numeric;
+
+=== N04 | risk | numeric scale changes, rewrites | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,3);
+
+=== N05 | risk | timestamp loses digits, rewrites | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER created_at TYPE timestamp(0);
+
+=== N06 | risk | json to jsonb rewrites | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN meta SET DATA TYPE jsonb USING meta::jsonb;
+
+=== N07 | risk | enum to text rewrites | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN state DROP DEFAULT, ALTER COLUMN state TYPE text;
+
+=== N08 | risk | check behind a foreign key that is NOT VALID | check_constraint_not_valid
+SET lock_timeout = '3s';
+ALTER TABLE orders ADD CONSTRAINT a FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID, ADD CONSTRAINT b CHECK (qty > 0);
+
+=== N09 | risk | drop of a new table and one in use | drop_table
+SET lock_timeout = '3s';
+CREATE TABLE zz (id int);
+DROP TABLE zz, plans;
+
+=== N10 | risk | table in use renamed, new one takes its name, index on the old one | index_not_concurrent
+SET lock_timeout = '3s';
+ALTER TABLE orders RENAME TO orders_old2;
+CREATE TABLE orders (id bigint PRIMARY KEY, qty int);
+CREATE INDEX i10 ON orders_old2 (qty);
+
+=== N11 | risk | IF NOT EXISTS on a table in use | index_not_concurrent set_not_null_existing_column
+SET lock_timeout = '3s';
+CREATE TABLE IF NOT EXISTS orders (id bigint PRIMARY KEY, qty int);
+CREATE INDEX i11 ON orders (qty);
+ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL;
+
+=== N12 | risk | new table of the same name in another schema, index on the one in use | index_not_concurrent
+SET lock_timeout = '3s';
+CREATE TABLE app.orders (id bigint PRIMARY KEY, qty int);
+CREATE INDEX i12 ON orders (qty);
+
+=== N13 | risk | new public table, the one in use is in app | index_not_concurrent
+SET lock_timeout = '3s';
+CREATE TABLE public.invoices (id bigint PRIMARY KEY, amount int);
+CREATE INDEX i13 ON app.invoices (amount);
+
+=== N14 | risk | temporary table of the same name | index_not_concurrent
+SET lock_timeout = '3s';
+CREATE TEMP TABLE orders (id bigint, qty int);
+CREATE INDEX i14 ON public.orders (qty);
+
+=== N15 | risk | new quoted Orders, index on orders | index_not_concurrent
+SET lock_timeout = '3s';
+CREATE TABLE "Orders" (id bigint, qty int);
+CREATE INDEX i15 ON orders (qty);
+
+=== N16 | risk | tenant column goes from the table in use, a new one of the same name in app | tenant_column_removed
+SET lock_timeout = '3s';
+CREATE TABLE app.docs (id bigint, org_id bigint);
+ALTER TABLE public.docs DROP COLUMN org_id;
+
+=== N17 | risk | tenant column goes from the renamed table in use | tenant_column_removed
+SET lock_timeout = '3s';
+ALTER TABLE docs RENAME TO docs_v1;
+CREATE TABLE docs (id bigint, org_id bigint);
+ALTER TABLE docs_v1 DROP COLUMN org_id;
+
+=== N18 | risk | new partition, then an index on the parent in use | index_not_concurrent
+SET lock_timeout = '3s';
+CREATE TABLE events_2030 PARTITION OF events FOR VALUES FROM ('2030-01-01') TO ('2031-01-01');
+CREATE INDEX i18 ON events (kind);
+
+=== N19 | risk | update of all rows in the file of an ADD COLUMN | backfill_in_ddl_transaction
+SET lock_timeout = '3s';
+ALTER TABLE orders ADD COLUMN region text;
+UPDATE orders o SET region = c.region FROM customers c WHERE c.id = o.customer_id;
+
+=== N20 | risk | swap, index on the table in use under its new name | check_constraint_not_valid
+SET lock_timeout = '3s';
+CREATE TABLE orders_new (id bigint PRIMARY KEY, qty int);
+ALTER TABLE orders RENAME TO orders_gone;
+ALTER TABLE orders_new RENAME TO orders;
+ALTER TABLE orders_gone ADD CONSTRAINT q CHECK (qty > 0);
+
+=== K01 | ok | numeric without limits keeps the rows | 
+SET lock_timeout = '3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric;
+
+=== K02 | ok | text to varchar without a length | 
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN code TYPE varchar;
+
+=== K03 | ok | varchar gets longer, lower case | 
+set lock_timeout = '3s';
+alter table orders alter note set data type character varying(255);
+
+=== K04 | ok | timestamp gets more digits | 
+SET lock_timeout = '3s';
+ALTER TABLE "Order" ALTER COLUMN "createdAt" TYPE TIMESTAMP(6);
+
+=== K05 | ok | everything on a new table | 
+CREATE TABLE tick (id int, a varchar(20), b int);
+CREATE INDEX tick_a ON tick (a);
+ALTER TABLE tick ALTER COLUMN a SET NOT NULL, ALTER COLUMN b TYPE bigint;
+ALTER TABLE tick ADD CONSTRAINT tick_c CHECK (b > 0);
+ALTER TABLE tick ADD CONSTRAINT tick_u UNIQUE (a);
+
+=== K06 | ok | table from a query, then its index | index_not_concurrent no_lock_timeout
+CREATE TABLE top AS SELECT customer_id, sum(total) AS s FROM orders GROUP BY 1;
+CREATE UNIQUE INDEX top_c ON top (customer_id);
+
+=== K07 | ok | columns named like commands | 
+SET lock_timeout = '3s';
+ALTER TABLE orders ADD COLUMN truncate_at timestamptz, ADD COLUMN drop_table boolean NOT NULL DEFAULT false, ADD COLUMN "check" text, ADD COLUMN "unique" boolean;
+
+=== K08 | ok | function text with a DROP TABLE and an index in it | 
+CREATE FUNCTION weekly() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DROP TABLE IF EXISTS plans; CREATE INDEX x ON orders (qty); END $$;
+
+=== K09 | ok | validates what is there | 
+ALTER TABLE orders ADD CONSTRAINT qp CHECK (qty > 0) NOT VALID;
+---- this
+ALTER TABLE orders VALIDATE CONSTRAINT qp;
+
+=== K10 | ok | unique constraint from an index that is there | 
+CREATE UNIQUE INDEX cust_mail ON customers (email);
+---- this
+SET lock_timeout = '3s';
+ALTER TABLE customers ADD CONSTRAINT cust_mail UNIQUE USING INDEX cust_mail;
+
+=== K11 | ok | not null proved by a check, no rows are read | set_not_null_existing_column
+ALTER TABLE orders ADD CONSTRAINT cnn CHECK (customer_id IS NOT NULL);
+---- this
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL;
+
+=== K12 | ok | tenant column goes from a new table | no_lock_timeout tenant_column_removed
+CREATE TABLE ndocs (id int, "org_id" int);
+ALTER TABLE ndocs DROP COLUMN "org_id";
+
+=== K13 | ok | upsert beside a new column | 
+SET lock_timeout = '3s';
+ALTER TABLE plans ADD COLUMN price int;
+INSERT INTO plans (id, label, price) VALUES ('free', 'Free', 0) ON CONFLICT (id) DO UPDATE SET price = excluded.price;
+
+=== K14 | ok | new partitioned table, partition, indexes | index_not_concurrent no_lock_timeout
+CREATE TABLE hits (at date NOT NULL, n int) PARTITION BY RANGE (at);
+CREATE TABLE hits_1 PARTITION OF hits FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE INDEX hits_n ON hits (n);
+CREATE INDEX hits_1_at ON hits_1 (at);
+
+=== K15 | ok | storage and statistics settings, no timeout needed | 
+ALTER TABLE orders SET (fillfactor = 80);
+ALTER TABLE orders ALTER COLUMN qty SET STATISTICS 500;
+
+=== K16 | ok | comment text with commands | 
+COMMENT ON TABLE orders IS 'run CREATE INDEX ON orders, then DROP TABLE plans; ALTER TABLE orders ADD COLUMN x int NOT NULL';
+
+=== K17 | ok | new table, new foreign key that is quick, with a timeout | 
+SET lock_timeout = '3s';
+CREATE TABLE lines (id int PRIMARY KEY, order_id bigint);
+ALTER TABLE lines ADD CONSTRAINT l_o FOREIGN KEY (order_id) REFERENCES orders (id) NOT VALID;
+
+=== K18 | ok | new table renamed, then indexed | index_not_concurrent no_lock_timeout
+CREATE TABLE tmp_a (id int, b int);
+ALTER TABLE tmp_a RENAME TO final_a;
+CREATE INDEX fa ON final_a (b);
+
+=== K19 | ok | new table in a new schema, unqualified by search_path | 
+CREATE SCHEMA shop;
+CREATE TABLE shop.carts (id int, b int);
+CREATE INDEX cb ON shop.carts (b);
+ALTER TABLE shop.carts ALTER COLUMN b SET NOT NULL;
+
+=== K20 | ok | two files of one change | index_not_concurrent no_lock_timeout not_null_without_default
+CREATE TABLE au (id int, actor text);
+---- this
+CREATE INDEX au_a ON au (actor);
+ALTER TABLE au ADD COLUMN must int NOT NULL;
+
+=== D01 | risk | copy has the name twice over: new table dropped, table in use renamed to its name | drop_table index_not_concurrent tenant_column_removed
+SET lock_timeout = '3s';
+CREATE TABLE docs_tmp (id bigint);
+DROP TABLE docs_tmp;
+ALTER TABLE docs RENAME TO docs_tmp;
+CREATE INDEX d1 ON docs_tmp (account_id);
+ALTER TABLE docs_tmp DROP COLUMN org_id;
+
+=== D02 | risk | swap through a third name, the old table gets the name of the new one | tenant_column_removed
+SET lock_timeout = '3s';
+CREATE TABLE docs_new (id bigint PRIMARY KEY, org_id bigint);
+ALTER TABLE docs RENAME TO docs_old;
+ALTER TABLE docs_new RENAME TO docs;
+ALTER TABLE docs_old RENAME TO docs_new;
+ALTER TABLE docs_new DROP COLUMN "org_id";
+
+=== D03 | risk | rolled back create, then the table in use takes the name | tenant_column_removed
+SET lock_timeout = '3s';
+BEGIN;
+CREATE TABLE docs_b (id bigint);
+ROLLBACK;
+ALTER TABLE docs RENAME TO docs_b;
+ALTER TABLE docs_b DROP COLUMN org_id;
+
+=== D04 | risk | drop and create under the same name | drop_table tenant_column_removed
+SET lock_timeout = '3s';
+DROP TABLE docs;
+CREATE TABLE docs (id bigint, org_id bigint);
+ALTER TABLE docs DROP COLUMN org_id;
+
+=== D05 | risk | text to citext on a column with an index | alter_column_type
+SET lock_timeout = '3s';
+CREATE EXTENSION IF NOT EXISTS citext;
+ALTER TABLE orders ALTER COLUMN code TYPE citext;
+
+=== D06 | risk | Drizzle, zone written out, server not in UTC | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE "orders" ALTER COLUMN "created_at" SET DATA TYPE timestamp with time zone;
+
+=== D07 | risk | the same with the zone set in the file | alter_column_type
+SET lock_timeout = '3s';
+SET timezone = 'Asia/Tokyo';
+ALTER TABLE "orders" ALTER COLUMN "created_at" SET DATA TYPE timestamp with time zone;
+
+=== D08 | risk | serial not null column, key on it | unique_constraint_builds_index
+SET lock_timeout = '3s';
+ALTER TABLE customers DROP CONSTRAINT customers_pkey, ADD COLUMN "newId" SERIAL NOT NULL, ADD CONSTRAINT customers_pkey PRIMARY KEY ("newId");
+
+=== D09 | risk | detach concurrently | no_lock_timeout
+DROP TABLE events_rest;
+---- this
+ALTER TABLE events DETACH PARTITION events_2024 CONCURRENTLY;
+
+=== D10 | risk | collation in the short form | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE orders ALTER code TYPE text COLLATE "C";
+
+=== D11 | quiet | new table attached to one in use, its rows read under the parents lock | 
+SET lock_timeout = '3s';
+CREATE TABLE events_31 (id bigint NOT NULL, at date NOT NULL, kind text);
+ALTER TABLE events ATTACH PARTITION events_31 FOR VALUES FROM ('2031-01-01') TO ('2032-01-01');
+
+=== D12 | risk | foreign key from a new table without a timeout | foreign_key_not_valid no_lock_timeout
+CREATE TABLE lines2 (id int PRIMARY KEY, order_id bigint);
+ALTER TABLE lines2 ADD CONSTRAINT l FOREIGN KEY (order_id) REFERENCES orders (id);
+
+=== D13 | risk | IF NOT EXISTS, schema written, table in use | tenant_column_removed
+SET lock_timeout = '3s';
+CREATE TABLE IF NOT EXISTS "public"."docs" ("id" bigint, "org_id" bigint);
+ALTER TABLE "public"."docs" DROP COLUMN "org_id";
+
+=== D14 | risk | policy that admits every row, on a new table | no_lock_timeout rls_policy_permissive
+CREATE TABLE np (id int, org_id int);
+ALTER TABLE np ENABLE ROW LEVEL SECURITY;
+CREATE POLICY p ON np USING (true);
+
+=== D15 | ok | rename swap leaves the new table in place | 
+SET lock_timeout = '3s';
+CREATE TABLE plans2 (id text PRIMARY KEY, a int);
+CREATE INDEX p2 ON plans2 (a);
+
+=== C01 | risk | char(36) to text copies every row | alter_column_type
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN c36 TYPE text;
+
+=== C02 | risk | USING AT TIME ZONE copies every row | alter_column_type
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN at TYPE timestamptz USING at AT TIME ZONE 'UTC';
+
+=== C03 | risk | is_default NOT NULL | not_null_without_default
+SET lock_timeout='3s';
+ALTER TABLE cl ADD COLUMN is_default boolean NOT NULL;
+
+=== C04 | risk | column called type | set_not_null_existing_column
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN type SET NOT NULL;
+
+=== C05 | risk | constraint called payments_checkout_id_key | unique_constraint_builds_index
+SET lock_timeout='3s';
+ALTER TABLE cl ADD CONSTRAINT payments_checkout_id_key UNIQUE (type);
+
+=== C06 | risk | second type change | alter_column_type
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN note TYPE text, ALTER COLUMN n TYPE bigint;
+
+=== C07 | risk | second NOT NULL behind a new column | alter_column_type set_not_null_existing_column
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN n TYPE bigint, ALTER COLUMN note SET NOT NULL;
+
+=== C08 | risk | second table of drop and truncate | drop_table truncate
+SET lock_timeout='3s';
+DROP TABLE cl, "Cq";
+TRUNCATE plans, customers;
+
+=== C09 | risk | UPDATE behind a WITH | backfill_in_ddl_transaction
+SET lock_timeout='3s';
+ALTER TABLE cl ADD COLUMN z int;
+WITH v AS (SELECT 1 AS a) UPDATE cl SET z = v.a FROM v;
+
+=== C10 | risk | quoted table, its rows | set_not_null_existing_column
+SET lock_timeout='3s';
+ALTER TABLE "Cq" ALTER COLUMN "x" SET NOT NULL;
+
+=== C11 | risk | table made by a DO block | index_not_concurrent no_lock_timeout
+DO $$ BEGIN CREATE TABLE dot (a int); END $$;
+CREATE INDEX dota ON dot (a);
+
+=== C12 | ok | VALIDATE and storage settings without a timeout | 
+ALTER TABLE cl ADD CONSTRAINT k CHECK (n > 0) NOT VALID;
+---- this
+ALTER TABLE cl VALIDATE CONSTRAINT k;
+ALTER TABLE cl SET (autovacuum_vacuum_scale_factor = 0.01);
+
+=== C13 | risk | drop and truncate of a new table stay findings | drop_table truncate
+SET lock_timeout='3s';
+CREATE TABLE nn (a int);
+TRUNCATE nn;
+DROP TABLE nn;
+
+=== C14 | risk | tenant column as one of several, without the word | tenant_column_removed
+SET lock_timeout='3s';
+ALTER TABLE docs DROP body, DROP "org_id";
+
+=== C15 | ok | table copied with AS, renamed, or a partition of a new one | index_not_concurrent
+SET lock_timeout='3s';
+CREATE TABLE cc1 AS SELECT * FROM plans;
+CREATE INDEX cc1i ON cc1 (label);
+
+=== L01 | risk | swap through a third name, unquoted column | tenant_column_removed
+SET lock_timeout = '3s';
+CREATE TABLE docs_new (id bigint PRIMARY KEY, org_id bigint);
+ALTER TABLE docs RENAME TO docs_old;
+ALTER TABLE docs_new RENAME TO docs;
+ALTER TABLE docs_old RENAME TO docs_new;
+ALTER TABLE docs_new DROP COLUMN org_id;
+
+=== L02 | risk | Drizzle zone, precision, quoted | alter_column_type
+SET lock_timeout = '3s';
+ALTER TABLE "Order" ALTER COLUMN "createdAt" SET DATA TYPE timestamp with time zone;
+
+=== D16 | risk | ON ONLY, and only the table of this name in another schema has partitions | index_not_concurrent
+CREATE TABLE app.cl (id int, type text) PARTITION BY RANGE (id);
+---- this
+SET lock_timeout = '3s';
+CREATE INDEX cl_type ON ONLY cl (type);

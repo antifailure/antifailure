@@ -29,6 +29,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -186,6 +187,8 @@ type fakeCopy struct {
 	// basePublished ran one image on both sides, and baseSameCode is why all did.
 	basePublished []string
 	baseSameCode  string
+	// sessions says what was emptied when the copy was made.
+	sessions *env.SessionsReport
 }
 
 func (f *fakeCopy) OpenAsOthers(context.Context, string, []env.WorkflowResult, *env.OthersReport) *env.OthersReport {
@@ -300,7 +303,7 @@ func (f *fakeCopy) result() *env.Result {
 	if !f.up {
 		return &env.Result{EnvID: "shop-1"}
 	}
-	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest",
+	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest", Sessions: f.sessions,
 		Services: append([]provider.RunningService{{Name: "web", Ready: true, ContainerID: f.before}}, f.extraServices...)}
 }
 
@@ -1223,6 +1226,29 @@ func TestRunChangeCheck_TheRowsBeforeAreAskedBeforeTheLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, f.didIt("rows before"))
 	require.Nil(t, f.seenTest.Before)
+}
+
+// What was emptied is no reason to hold a change. A table nobody could read is.
+func TestBothCommandsSayWhichSessionTablesWereEmptied(t *testing.T) {
+	for _, unread := range []string{"", "public.app_tokens"} {
+		forTest, forCI := newFakeCopy("app.js"), newFakeCopy("app.js")
+		done := personas.EmptiedSessions{Tables: []personas.TableRows{{Table: "public.sessions", Rows: 3}}}
+		if unread != "" {
+			done.Unread = []string{unread}
+		}
+		forTest.sessions, forCI.sessions = &env.SessionsReport{Branch: done}, &env.SessionsReport{Branch: done}
+		e := checkEnv(t, &bytes.Buffer{})
+		out, err := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		ci, err := afCI(t, context.Background(), forCI)
+		require.NoError(t, err)
+		for name, run := range map[string]report.Run{"af test": out.Run, "af ci": ci.Run} {
+			above, under, _ := strings.Cut(run.Markdown(), "<details>")
+			require.NotContains(t, above, "emptied: public.sessions, 3 rows", name)
+			require.Contains(t, under, "emptied: public.sessions, 3 rows", name)
+			require.Equal(t, unread != "", strings.Contains(above, "not read: public.app"), name)
+		}
+	}
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {

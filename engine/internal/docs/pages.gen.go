@@ -9,6 +9,1036 @@ package docs
 // that the answer an agent reads over MCP is the documentation for the
 // build it is talking to rather than whatever is on the website today.
 var Pages = map[string]string{
+	"compare/autosana.md": `---
+title: Antifailure vs Autosana
+description: Autosana tests phone apps and websites in plain English. Antifailure also builds the copy of your app, with safe data, that the tests run on.
+sidebar:
+  label: Autosana
+  order: 13
+---
+
+**The short answer.** Autosana tests phone apps and websites. You write the test in plain
+English, and an AI agent does the steps. You give it a phone app or a web address.
+Antifailure also builds the place to test: a temporary copy of your app and its data. It
+then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | Autosana | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in plain English. Its GitHub bot can also write them from your change | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At a web address you set, or on a phone app you upload | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment. Your own scripts can set it up first | A copy of your real Postgres data, with personal details replaced |
+| Phone apps | iPhone and Android, on virtual or real phones | iPhone, in the simulator on a Mac |
+| Browsers | Chrome, Firefox, Edge, WebKit and Chromium | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its own site says it is not a load testing tool | Sends traffic and shows which pages get slower |
+| Price | Free to start, then you pay for what you use | Free and open source on your own machines |
+
+## Why choose Antifailure over Autosana
+
+- It tests a web app together with the database behind it.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your Autosana web tests on the same computer, against the address of the
+copy.
+
+## Where this comes from
+
+These facts come from Autosana's own pages on [websites](https://docs.autosana.ai/web-testing),
+[phones](https://docs.autosana.ai/real-device-testing),
+[its GitHub bot](https://docs.autosana.ai/github-integration),
+[setup scripts](https://docs.autosana.ai/hooks),
+[load testing](https://autosana.ai/blogs/best-load-testing-tools),
+[recent changes](https://autosana.ai/product-updates) and
+[prices](https://autosana.ai/pricing). We checked them on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/coderabbit.md": `---
+title: Antifailure vs CodeRabbit
+description: CodeRabbit reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
+sidebar:
+  label: CodeRabbit
+  order: 2
+---
+
+**The short answer.** CodeRabbit reads each code change and writes comments on it. Its newer
+tool, Verify, also starts your app and uses it the way a person would. Antifailure starts a
+copy of your app too, and fills it with a safe copy of your real data. It also times your
+database changes and sends traffic to the copy.
+
+## Side by side
+
+| | CodeRabbit | Antifailure |
+| --- | --- | --- |
+| Reading the code | Its main job. Works on pull requests, in your editor and at the command line | Optional. Needs your own AI key |
+| Running the app | Verify starts it and uses it, mostly in a browser | Starts a copy and uses it in a browser |
+| Where it runs | On CodeRabbit's servers. Companies with 500 or more seats can run the reviews on their own | On your machine, in GitHub Actions or on your own Kubernetes |
+| The data | Test data that your own script loads. Its docs say to avoid real personal data | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Reads the file and warns about risky ones, such as those that lock a table | Runs them on the copy. Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | New customers pay for each review, from $1. Verify is billed by use | Free and open source on your own machines |
+
+## Why choose Antifailure over CodeRabbit
+
+- It tests on a copy of your real data, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It sends traffic to the copy and shows which pages get slower.
+
+## Use both
+
+They fit together. CodeRabbit comments on the code, and Antifailure tests it on a copy of
+your data. Both can [report on the same pull request](/docs/getting-started/pull-requests) in
+GitHub.
+
+## Where this comes from
+
+CodeRabbit's own pages on [Verify](https://docs.coderabbit.ai/verify), [setting it
+up](https://docs.coderabbit.ai/verify/setup), [its
+results](https://docs.coderabbit.ai/verify/results) and [database
+files](https://docs.coderabbit.ai/tools/squawk). Also its pages on [where it
+works](https://docs.coderabbit.ai/platforms/overview), [hosting it
+yourself](https://docs.coderabbit.ai/self-hosted/overview) and
+[prices](https://www.coderabbit.ai/pricing). We checked them on December 29, 2026. "Not in
+its docs" means that we looked and did not find it. If something here is wrong or old, [tell
+us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/cypress.md": `---
+title: Antifailure vs Cypress
+description: Cypress runs browser tests against an app that you start. Antifailure also builds the copy of your app and data, and can run your Cypress tests there.
+sidebar:
+  label: Cypress
+  order: 11
+---
+
+**The short answer.** Cypress runs browser tests against an app that you have already
+started. You write them in code, or as steps in plain English. Antifailure also builds the
+place to test: a temporary copy of your app and its data. It then tests your pages, your
+database changes and your speed there. It can run your Cypress tests too.
+
+## Side by side
+
+| | Cypress | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in JavaScript or TypeScript, or steps in plain English | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On your machine or a build server. You start your app first | On a new copy of your app that it makes and deletes |
+| The data | You fill and reset the database yourself | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Edge and Firefox. WebKit, the engine in Safari, is experimental | Chromium |
+| Phones | Web pages at phone size. It does not run on native phone apps | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its docs say it is not built for speed tests | Sends traffic and shows which pages get slower |
+| Price | The app is free and open source. Its cloud has free and paid plans | Free and open source on your own machines |
+
+## Why choose Antifailure over Cypress
+
+- You do not have to build and refill a test database by hand.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Each change gets its own copy of the app, which is deleted afterwards.
+
+## Use both
+
+They fit together. Add your Cypress tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Cypress's own pages on [what it does](https://docs.cypress.io/app/get-started/why-cypress),
+[its limits](https://docs.cypress.io/app/references/trade-offs),
+[browsers](https://docs.cypress.io/app/references/launching-browsers),
+[starting your app](https://docs.cypress.io/app/core-concepts/best-practices),
+[AI features](https://docs.cypress.io/cloud/features/cypress-ai-features),
+[phones, speed tests and cost](https://docs.cypress.io/app/faq) and
+[plans](https://www.cypress.io/pricing), checked on December 28, 2026. "Not in its docs"
+means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/gitguardian.md": `---
+title: Antifailure vs GitGuardian
+description: GitGuardian finds leaked keys and passwords in your code and its history. Antifailure tests each change on a temporary copy of your app.
+sidebar:
+  label: GitGuardian
+  order: 18
+---
+
+**The short answer.** GitGuardian finds leaked keys and passwords. It looks in your code,
+in every old version of it, and in tools such as Slack and Jira. It goes much deeper there
+than Antifailure, which has a small key check. Antifailure makes a temporary copy of your
+app and its data, and tests each change there.
+
+## Side by side
+
+| | GitGuardian | Antifailure |
+| --- | --- | --- |
+| What it looks for | Leaked keys and passwords | What a change breaks or slows down, and leaked keys |
+| Kinds of keys | More than 500, and passwords too | Private keys, and live keys from 11 companies |
+| Old versions of your code | Reads the full git history, up to a size set by your plan | Reads the files as they are now |
+| Outside your code | Slack, Jira and Confluence, mostly on paid plans, and public GitHub | Not checked |
+| Testing the app | Not in its docs | Agents do tasks in a real browser, from plain English |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free for up to 25 developers, then a price on request | Free and open source on your own machines |
+
+## Why choose Antifailure over GitGuardian
+
+- It uses your app, and shows if a change breaks something your customers do.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- One report covers the app, the database and new leaked keys.
+
+## Use both
+
+They fit together. GitGuardian looks through your history and your other tools.
+Antifailure does its own [key check](/docs/concepts/leaked-keys) on every run, so the same
+key may show up in both reports.
+
+## Where this comes from
+
+GitGuardian's own pages on
+[kinds of keys](https://docs.gitguardian.com/secrets-detection/secrets-detection-engine/quick_start),
+[git history](https://docs.gitguardian.com/internal-monitoring/integrate-sources/monitored-perimeter),
+[other tools](https://docs.gitguardian.com/self-hosting/management/application-management/non-vcs-sources),
+[plans](https://docs.gitguardian.com/platform/user-account/plan-usage),
+[public GitHub](https://docs.gitguardian.com/public-monitoring/sources/github),
+[keys that still work](https://docs.gitguardian.com/secrets-detection/customize-detection/validity-checks),
+[its command line tool](https://github.com/GitGuardian/ggshield) and
+[prices](https://www.gitguardian.com/pricing), checked on December 28, 2026. "Not in its
+docs" means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/greptile.md": `---
+title: Antifailure vs Greptile
+description: Greptile reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
+sidebar:
+  label: Greptile
+  order: 4
+---
+
+**The short answer.** Greptile reads each code change with the rest of your code in mind, and
+comments on it. Its TREX tool also starts your app and uses it the way a person would.
+Antifailure starts a copy of your app too, and fills it with a safe copy of your real data.
+It also times your database changes and sends traffic to the copy.
+
+## Side by side
+
+| | Greptile | Antifailure |
+| --- | --- | --- |
+| Reading the code | Its main job. Uses a map of all your code | Optional. Needs your own AI key |
+| Running the app | TREX starts it, uses it and gives you a video | Starts a copy, uses it and gives you a video |
+| What it can use | Web apps, desktop apps and command line tools | Web apps, desktop apps, command line tools and iPhone apps |
+| Where it runs | Reviews run in Greptile's cloud, or on your servers with an Enterprise license | On your machine, in GitHub Actions or on your own Kubernetes |
+| The data | Whatever your own script loads, or a private service you connect | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Ranked as critical risk. Lock times: Not in its docs | Runs them on the copy. Shows which ones lock a table or slow a query |
+| Traffic | Described in its blog. Not in its docs | Sends traffic and shows which pages get slower |
+| Price | $1 for each credit. A Base review takes 1 credit and a TREX run takes 3 | Free and open source on your own machines |
+
+## Why choose Antifailure over Greptile
+
+- It tests on a copy of your real data, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It sends traffic to the copy and shows which pages get slower.
+
+## Use both
+
+They fit together. Greptile comments on the code, and Antifailure tests it on a copy of your
+data. Both can [report on the same pull request](/docs/getting-started/pull-requests) in
+GitHub.
+
+## Where this comes from
+
+Greptile's own pages on [its
+reviews](https://www.greptile.com/docs/code-review/key-features),
+[TREX](https://www.greptile.com/docs/trex/overview), [setting up
+TREX](https://www.greptile.com/docs/trex/environments) and [what TREX can
+use](https://www.greptile.com/trex). Also its pages on [private
+services](https://www.greptile.com/changelog), [risk
+levels](https://www.greptile.com/docs/code-review/auto-approve-prs) and
+[traffic](https://www.greptile.com/blog/automating-code-validation), and on [where it
+works](https://www.greptile.com/docs/integrations/code-providers), [hosting it
+yourself](https://www.greptile.com/docs/self-hosting/deployment-options) and
+[prices](https://www.greptile.com/pricing). We checked them on December 28, 2026. "Not in
+its docs" means that we looked and did not find it. If something here is wrong or old, [tell
+us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/index.md": `---
+title: All comparisons
+description: How Antifailure differs from 19 other tools, such as CodeRabbit, Momentic and Neon. Each page says what both do and why you would choose Antifailure.
+sidebar:
+  label: All comparisons
+  order: 1
+---
+
+**The short answer.** Most tools look at one part of your app: its code, its pages, its data
+or its speed. Antifailure makes a temporary copy of your whole app, with a safe copy of your
+data. It tests each change there before your customers see it.
+
+Each page below puts Antifailure beside one other tool. It says what both do, and why
+you would choose Antifailure.
+
+## Tools that review your code
+
+- [CodeRabbit](/docs/compare/coderabbit)
+  Comments on each code change. Can also start your app and use it
+- [Greptile](/docs/compare/greptile)
+  Comments on each change with the rest of your code in mind. Can also start your app
+
+## Tools that test your app like a person would
+
+- [Momentic](/docs/compare/momentic)
+  Tests an app that is already running, from steps in plain English
+- [QA Wolf](/docs/compare/qa-wolf)
+  Writes and runs tests for web, phone and desktop apps. You can pay its engineers to do it
+- [Meticulous](/docs/compare/meticulous)
+  Records people using your app, and plays the visits back after a change
+- [mabl](/docs/compare/mabl)
+  A hosted tool for testing web pages, phone apps and APIs
+- [Autosana](/docs/compare/autosana)
+  Tests phone apps and websites, from steps in plain English
+
+## Tools for writing your own tests
+
+- [Playwright](/docs/compare/playwright)
+  Browser tests in code, in three browser families
+- [Cypress](/docs/compare/cypress)
+  Browser tests against an app that you have already started
+- [Selenium](/docs/compare/selenium)
+  Lets your code control a real browser, in many languages
+- [Puppeteer](/docs/compare/puppeteer)
+  A code library that controls Chrome or Firefox
+- [k6](/docs/compare/k6)
+  Sends traffic to an app and measures how it holds up
+
+## Tools for test data and test copies
+
+- [Neon](/docs/compare/neon)
+  Hosts Postgres databases, and copies one in seconds
+- [Signadot](/docs/compare/signadot)
+  Tests a changed service inside your Kubernetes cluster
+- [Tonic](/docs/compare/tonic)
+  Makes safe test data, from your real data or from nothing
+- [LocalStack](/docs/compare/localstack)
+  Imitates cloud services, such as Amazon S3, on your own machine
+- [Testcontainers](/docs/compare/testcontainers)
+  Starts the real tools that a test needs, such as a database
+
+## Tools that look for security problems
+
+- [Snyk](/docs/compare/snyk)
+  Looks for security problems in your code, your packages and your setup files
+- [GitGuardian](/docs/compare/gitguardian)
+  Finds leaked keys and passwords, also in old versions of your code
+
+## How we compare
+
+We wrote these pages, so check what matters to you. Each one links to the other company's own
+pages and says when we looked at them. The names belong to their owners. If something is wrong
+or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/k6.md": `---
+title: Antifailure vs k6
+description: k6 sends as much traffic as you want to an app and measures it. Antifailure makes a copy of your app first, then checks speed, pages and data.
+sidebar:
+  label: k6
+  order: 14
+---
+
+**The short answer.** k6 is a load testing tool from Grafana. You write a script, and
+it sends traffic to an address you give it. Antifailure also builds the place to test:
+a temporary copy of your app and its data. It then tests your speed, your pages and
+your database changes there.
+
+## Side by side
+
+| | k6 | Antifailure |
+| --- | --- | --- |
+| What you write | Scripts in JavaScript. You can also record them in k6 Studio | Tasks in plain English. Many checks need nothing written |
+| Where the traffic goes | To an address you set | To a copy of your app that it made, and nowhere else |
+| How much traffic | Up to 1 million simulated users at once in Grafana Cloud | Up to the rate your live app gets, for up to 15 minutes |
+| The data | Test data that you write or load from a file | A copy of your real Postgres data, with personal details replaced |
+| Before and after | Compares two runs of the same script, in Grafana Cloud | Sends the same traffic to your change and to the version before it |
+| Browser tests | Scripts for Chrome and browsers built on it | An agent does your tasks in Chromium, with a video |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Price | Free and open source. Grafana Cloud is free up to a monthly limit | Free and open source on your own machines |
+
+## Why choose Antifailure over k6
+
+- It shows if one change made a page slower, before you merge it.
+- It makes the safe copy of your app that the traffic goes to.
+- It checks your pages and your database changes in the same run.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your k6 script on the same computer, against the address of the copy.
+For everyday changes, the [load test in Antifailure](/docs/concepts/load) may be enough.
+
+## Where this comes from
+
+Grafana's own pages on [what k6 does](https://github.com/grafana/k6),
+[Grafana Cloud k6](https://grafana.com/products/cloud/performance-load-testing-k6/),
+[comparing runs](https://grafana.com/docs/grafana-cloud/testing/k6/analyze-results/test-comparison/),
+[test data](https://grafana.com/docs/k6/latest/examples/data-parameterization/),
+[browser tests](https://grafana.com/docs/k6/latest/using-k6-browser/) and
+[prices](https://grafana.com/pricing/), checked on December 28, 2026. "Not in its docs"
+means that we looked in the k6 docs and did not find it. If something here is wrong or
+old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/localstack.md": `---
+title: Antifailure vs LocalStack
+description: LocalStack imitates cloud services such as Amazon S3 on your machine. Antifailure copies your whole app to test it, and can run LocalStack inside.
+sidebar:
+  label: LocalStack
+  order: 19
+---
+
+**The short answer.** These tools do different jobs, and they work well together.
+LocalStack imitates cloud services, such as Amazon S3, on your own machine. Antifailure
+makes a temporary copy of your app and its data, and tests each change there. It can run
+LocalStack inside that copy.
+
+## Side by side
+
+| | LocalStack | Antifailure |
+| --- | --- | --- |
+| What it stands in for | Cloud services from Amazon and Snowflake, with Azure in preview | Your own app and its main database |
+| Amazon services | More than 30 on the free plan, more than 110 on the Ultimate plan | Nine, through LocalStack |
+| Other companies | Stand-ins for Stripe, Slack, Plaid and others, in beta | Stand-ins for services such as Stripe. Other calls are blocked unless you allow them |
+| A copy for each change | Can open a preview for each pull request, on paid plans with GitHub Actions | Makes a new copy, tests it and deletes it |
+| The data | What you put in it, or a snapshot you saved | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Account | Needed, also on the free plan | Not needed |
+| Price | Free for non-commercial use. Paid plans for business use | Free and open source on your own machines |
+
+## Why choose Antifailure over LocalStack
+
+- It tests your whole app on each change, with its pages and its data.
+- It makes a safe copy of your real Postgres data.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+[Antifailure can start LocalStack for you](/docs/guides/aws), and your app keeps its
+normal Amazon addresses. It runs the last free community version, which needs no account
+and gets no more updates. That covers nine services, such as S3 and SQS. For others, such
+as Lambda, use LocalStack by itself.
+
+## Where this comes from
+
+LocalStack's own pages on [plans](https://docs.localstack.cloud/aws/licensing/),
+[accounts](https://docs.localstack.cloud/aws/getting-started/auth-token/),
+[the move to one version](https://blog.localstack.cloud/the-road-ahead-for-localstack/),
+[Azure](https://blog.localstack.cloud/localstack-for-azure-public-preview/),
+[Snowflake](https://docs.localstack.cloud/snowflake/),
+[other companies](https://docs.localstack.cloud/aws/quickstart-library/app-emulators-quickstart/),
+[previews](https://docs.localstack.cloud/aws/tutorials/ephemeral-application-previews/)
+and [snapshots](https://docs.localstack.cloud/aws/capabilities/state-management/cloud-pods/),
+and its [archived project](https://github.com/localstack/localstack), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/mabl.md": `---
+title: Antifailure vs mabl
+description: mabl tests web pages, phone apps and APIs that are already running. Antifailure also builds the copy of your app, with safe data, to test on.
+sidebar:
+  label: mabl
+  order: 12
+---
+
+**The short answer.** mabl is a hosted tool for testing web pages, phone apps and APIs. An
+API is how two programs talk to each other. You give mabl the address of an app that is
+already running. Antifailure also builds the place to test: a temporary copy of your app
+and its data. It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | mabl | Antifailure |
+| --- | --- | --- |
+| What you write | A description in plain English, or steps you record by clicking | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At an address you set, from its cloud or your computer | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment. A test can add and remove rows | A copy of your real Postgres data, with personal details replaced |
+| Phone apps | iPhone and Android | iPhone, in the simulator on a Mac |
+| Browsers | Chrome, Edge, Firefox and WebKit, the engine behind Safari | Chromium |
+| Database changes | Not in its docs. A test can run your own database queries | Shows which ones lock a table or slow a query |
+| Traffic | Load tests that reuse your browser and API tests | Sends traffic shaped like production and shows which pages get slower |
+| Price | A yearly plan with credits for cloud runs. Runs on your computer are free. 14 day trial | Free and open source on your own machines |
+
+## Why choose Antifailure over mabl
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It tests on data that looks real, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your mabl tests on the same computer with mabl's command line tool. Give
+it the address of the copy.
+
+## Where this comes from
+
+These facts come from mabl's own pages on [prices](https://www.mabl.com/pricing),
+[browsers](https://help.mabl.com/hc/en-us/articles/17750883682964-Multibrowser-support),
+[phones](https://help.mabl.com/hc/en-us/articles/25267348403348-Mobile-device-and-OS-support),
+[database queries](https://help.mabl.com/hc/en-us/articles/27563301153428-How-to-test-with-database-queries),
+[load tests](https://help.mabl.com/hc/en-us/articles/19078248319636-Performance-testing-overview)
+and [running tests on your computer](https://help.mabl.com/hc/en-us/articles/19084071554452-Triggering-tests-from-the-mabl-CLI).
+We checked them on December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/meticulous.md": `---
+title: Antifailure vs Meticulous
+description: Meticulous plays recorded visits back and shows what changed on the page. Antifailure tests your pages, server and database on a safe copy.
+sidebar:
+  label: Meticulous
+  order: 7
+---
+
+**The short answer.** Meticulous records people using your app. When the code changes, it
+plays those visits back and shows you what looks different. Antifailure makes a temporary
+copy of your app and its data. It then tests your pages, your database changes and your
+speed there.
+
+## Side by side
+
+| | Meticulous | Antifailure |
+| --- | --- | --- |
+| What you write | Nothing. The tests come from recorded visits | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On Meticulous's servers | On your machine, in GitHub Actions or on your own Kubernetes |
+| How a page looks | Compares pictures from before and after the change | Can look for known mistakes, such as text that is cut off |
+| Your server | By default, its replies come from the recording. Database queries can be recorded too | Runs for real in the copy |
+| The data | Whatever was in the recorded visits. Passwords are hidden, and you can hide more | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs. A beta check flags pages that load more code or make more requests | Sends traffic and shows which pages get slower |
+
+## Why choose Antifailure over Meticulous
+
+- Your own server and a copy of your database run during the test.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Your data can stay on your own machines.
+
+## Use both
+
+They look at different things. Meticulous shows what changed on the page. Antifailure shows
+what a [database change](/docs/concepts/insights) or [more traffic](/docs/concepts/load) does
+to your app.
+
+## Where this comes from
+
+Meticulous's own pages on [how it works](https://www.meticulous.ai/how-it-works), [recorded
+replies](https://app.meticulous.ai/docs/concepts/network-recording-and-patching), [hiding
+data](https://app.meticulous.ai/docs/session-recording/redaction) and [where tests
+run](https://app.meticulous.ai/docs/frameworks/nextjs/app-router). Also its news on
+[recording the server and checking page
+speed](https://app.meticulous.ai/changelog/2026-07-06). We checked them on December 28,
+2026. "Not in its docs" means that we looked and did not find it. If something here is wrong
+or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/momentic.md": `---
+title: Antifailure vs Momentic
+description: Momentic tests web, phone and Mac apps with AI. Antifailure also builds the copy of your app, with safe data, that the tests run on.
+sidebar:
+  label: Momentic
+  order: 3
+---
+
+**The short answer.** Momentic tests an app that is already running. You write the steps in
+plain English, or let its AI tester, Mo, look for bugs by itself. Antifailure also builds the
+place to test: a temporary copy of your app and its data. It then tests your pages, your
+database changes and your speed there.
+
+## Side by side
+
+| | Momentic | Antifailure |
+| --- | --- | --- |
+| What you write | Test steps in plain English, or nothing with Mo | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On a web address or phone app you give it, from its cloud or your computer | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment you point it at | A copy of your real Postgres data, with personal details replaced |
+| Phone and desktop apps | iPhone, Android and Mac | iPhone in the simulator, Mac and Electron |
+| Browsers | Chromium and Chrome | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free plan with $50 of use a month. The next plan is $500 a month | Free and open source on your own machines |
+
+## Why choose Antifailure over Momentic
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Your data can stay on your own machines.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run Momentic on the same computer, against the address of the copy.
+
+## Where this comes from
+
+Momentic's own pages on [Mo](https://momentic.ai/mo),
+[environments](https://momentic.ai/docs/configuration/environments),
+[running on your computer](https://momentic.ai/docs/running-tests/running-locally),
+[browsers](https://momentic.ai/docs/browsers),
+[Android](https://momentic.ai/android-testing) and
+[prices](https://momentic.ai/pricing), checked on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/neon.md": `---
+title: Antifailure vs Neon
+description: Neon hosts Postgres databases and copies one in seconds. Antifailure also runs your app on a copy, and shows what a change breaks.
+sidebar:
+  label: Neon
+  order: 5
+---
+
+**The short answer.** Neon hosts Postgres databases. It can copy one in seconds, and calls
+that copy a branch. Antifailure also runs your app on a copy of your data. It applies
+your database change there and says what broke. It can use Neon, or Postgres from
+somewhere else.
+
+## Side by side
+
+| | Neon | Antifailure |
+| --- | --- | --- |
+| What gets copied | Your Postgres database, plus the files, sign-in and functions you keep on Neon | Your app, the services it needs and its Postgres database |
+| Speed of a copy | Seconds, at any size | The first copy takes longer for a large database. Later ones are quick on Neon or Docker |
+| Personal data | A feature called data anonymization, in beta. You pick the columns to replace | Replaces personal details, then scans a sample. A copy that fails is refused |
+| Database changes | You run the change on a branch. Neon shows how the tables differ | Runs the change, and shows what locks a table or slows a query |
+| Testing your pages | Guides for running your own Playwright or Cypress tests | Does tasks in a real browser. Can run your own tests too |
+| Traffic | A guide for sending traffic with k6, a separate tool | Sends traffic and shows which pages get slower |
+| Where it runs | In Neon's cloud, on AWS | On your machine, in GitHub Actions or on your own Kubernetes |
+| Price | Free plan. Paid plans charge for what you use | Free and open source on your own machines |
+
+## Why choose Antifailure over Neon
+
+- It shows what a [database change](/docs/concepts/insights) breaks in your app.
+- Your Postgres stays where it is, and your data can stay on your own machines.
+- It scans every copy for personal data before a test can use it.
+
+## Use both
+
+They fit together. [Set Neon as the database](/docs/providers/neon) in ` + "`" + `antifailure.yaml` + "`" + `,
+and each copy of your app gets its own Neon branch. Antifailure replaces the personal
+data with [its own rules](/docs/concepts/masking), then runs your app and checks your
+change there.
+
+## Where this comes from
+
+Neon's own pages on [branches](https://neon.com/docs/introduction/branching),
+[what a branch holds](https://neon.com/docs/concepts/branch-your-backend),
+[data anonymization](https://neon.com/docs/workflows/data-anonymization),
+[comparing tables](https://neon.com/docs/guides/schema-diff),
+[browser tests](https://neon.com/guides/e2e-playwright-tests-with-neon-branching),
+[traffic](https://neon.com/guides/k6-load-test-neon-branching),
+[going back in time](https://neon.com/docs/postgres/backup-restore/branch-restore),
+[regions](https://neon.com/docs/introduction/regions) and
+[prices](https://neon.com/docs/introduction/plans), checked on December 28, 2026. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/playwright.md": `---
+title: Antifailure vs Playwright
+description: Playwright runs browser tests that you write in code. Antifailure also builds a safe copy of your app and data, and can run those tests there.
+sidebar:
+  label: Playwright
+  order: 10
+---
+
+**The short answer.** Playwright is a tool for writing browser tests in code. It works in
+three browser families. Antifailure builds the place to test: a temporary copy of your app
+and its data. It then tests your pages, your database changes and your speed there. It
+uses Playwright to drive its own browser, and it can run your Playwright tests too.
+
+## Side by side
+
+| | Playwright | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in code. Its AI agents can plan, write and repair them | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At a web address you set. It can start your app's server first | On a new copy of your app that it makes and deletes |
+| The data | Yours to set up. Its docs say to control the data yourself | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chromium, Firefox and WebKit, the engine inside Safari | Chromium |
+| Phones | Copies phone screens and touch in a browser. Android support is experimental | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Playwright
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It shows what a [database change](/docs/concepts/insights) does before customers feel it.
+- It checks your pages before anyone has written a test for them.
+
+## Use both
+
+They fit together. Add your Playwright tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Playwright's own pages on [its test agents](https://playwright.dev/docs/test-agents),
+[browsers](https://playwright.dev/docs/browsers),
+[languages](https://playwright.dev/docs/languages),
+[starting a server](https://playwright.dev/docs/test-webserver),
+[test data](https://playwright.dev/docs/best-practices),
+[phone screens](https://playwright.dev/docs/emulation) and
+[Android](https://playwright.dev/docs/api/class-android), and
+[its license](https://github.com/microsoft/playwright/blob/main/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/puppeteer.md": `---
+title: Antifailure vs Puppeteer
+description: Puppeteer is a code library that controls a browser. Antifailure makes a copy of your app, with safe data, and tests each change on it for you.
+sidebar:
+  label: Puppeteer
+  order: 16
+---
+
+**The short answer.** Puppeteer is a free code library from the Chrome team. You write
+JavaScript, and it controls a Chrome or Firefox browser. Antifailure is a testing tool.
+It makes a temporary copy of your app and its data. It tests your change there and tells
+you what broke.
+
+## Side by side
+
+| | Puppeteer | Antifailure |
+| --- | --- | --- |
+| What you write | Each step, in JavaScript | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At any web address your script opens | On a new copy of your app that it makes and deletes |
+| Browsers | Chrome and Firefox | Chromium |
+| Phones | Can give the browser a phone's screen size | iPhone apps, in the simulator on a Mac |
+| Results | You add a test tool, such as Jest | One comment on the pull request in GitHub |
+| Video | You turn it on in your script | Recorded for each browser task |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Puppeteer
+
+- You describe a task in plain English, and do not write a script for each page.
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your Puppeteer scripts on the same computer, against the address of the
+copy. Antifailure can also run your test command for you, as a
+[check](/docs/reference/manifest#checks) that passes or fails.
+
+## Where this comes from
+
+Puppeteer's own pages on [what it does](https://pptr.dev/guides/what-is-puppeteer),
+[browsers](https://pptr.dev/supported-browsers),
+[phone sizes and video](https://pptr.dev/api/puppeteer.page),
+[test tools](https://pptr.dev/examples) and
+[common questions](https://pptr.dev/faq), and its
+[license](https://github.com/puppeteer/puppeteer/blob/main/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If something here
+is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues) and we
+will fix it.
+`,
+	"compare/qa-wolf.md": `---
+title: Antifailure vs QA Wolf
+description: QA Wolf writes and runs tests for your app, with a team if you want one. Antifailure also builds the copy of your app that the tests run on.
+sidebar:
+  label: QA Wolf
+  order: 6
+---
+
+**The short answer.** QA Wolf writes and runs tests for web, phone and desktop apps. You
+provide the test site or the app. You can use its tool yourself, or pay its engineers to
+do the work. Antifailure also builds the place to test: a temporary copy of your app and
+its data. It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | QA Wolf | Antifailure |
+| --- | --- | --- |
+| Who writes the tests | You and its AI agent, or its engineers if you buy the managed service | You, in plain English. Many checks need nothing written |
+| Where it runs | At the address of a test site or preview that you set up | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment you prepare | A copy of your real Postgres data, with personal details replaced |
+| Phone and desktop apps | iPhone, Android, Windows, Mac and Electron | iPhone in the simulator, Mac and Electron |
+| Browsers | Chrome, Firefox and WebKit, the engine behind Safari | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Load tests, on its enterprise plan | Sends traffic and shows which pages get slower |
+| Price | From $50 a month, billed yearly. You ask for a quote for the managed service | Free and open source on your own machines |
+
+## Why choose Antifailure over QA Wolf
+
+- It makes a safe place to test each change before it goes live.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- You can run everything on your own machines, without an account.
+
+## Use both
+
+They fit together. QA Wolf lets you export its web tests as Playwright code. Antifailure
+can run [your own test commands](/docs/reference/manifest#what-a-check-can-reach) on the
+copy it makes, and Playwright is one of them.
+
+## Where this comes from
+
+These facts come from QA Wolf's own pages on [prices](https://www.qawolf.com/pricing),
+[testing each deploy](https://docs.qawolf.com/triggers/deployments),
+[preparing an environment](https://docs.qawolf.com/prepare-environments-for-qa-wolf),
+[load tests](https://www.qawolf.com/education/playwright-load-testing) and
+[recent changes](https://www.qawolf.com/changelog). We checked them on December 28, 2026. "Not in its
+docs" means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/selenium.md": `---
+title: Antifailure vs Selenium
+description: Selenium controls real browsers from code that you write. Antifailure builds a copy of your app with safe data, and can run your Selenium tests on it.
+sidebar:
+  label: Selenium
+  order: 15
+---
+
+**The short answer.** Selenium lets your code control a real browser, in many languages.
+Its project also has an early tool that lets coding agents do the same. Antifailure builds
+the place to test: a temporary copy of your app and its data. It then tests your pages,
+your database changes and your speed there. It can run your Selenium tests too.
+
+## Side by side
+
+| | Selenium | Antifailure |
+| --- | --- | --- |
+| What you write | Code in Java, Python, C#, Ruby, JavaScript or Kotlin | Tasks in plain English. Many checks need nothing written |
+| Where it runs | In a browser on your machine, or on many machines with Selenium Grid | On a new copy of your app that it makes and deletes |
+| The data | Yours to load. Its docs say not to use Selenium for that | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Firefox, Edge and Safari | Chromium |
+| Phones | For Safari on iPhone, its docs point to Appium, another project | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its docs advise against using it for speed tests | Sends traffic and shows which pages get slower |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Selenium
+
+- You describe a task in plain English and get a video of it being done.
+- Your tests get realistic data, without your customers' personal details.
+- It shows which pages a change makes slower.
+
+## Use both
+
+They fit together. Add your Selenium tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Selenium's own pages on [browsers and languages](https://www.selenium.dev/),
+[Selenium Grid](https://www.selenium.dev/documentation/grid/),
+[test data](https://www.selenium.dev/documentation/test_practices/encouraged/generating_application_state/),
+[speed tests](https://www.selenium.dev/documentation/test_practices/discouraged/performance_testing/),
+[Safari](https://www.selenium.dev/documentation/webdriver/browsers/safari/),
+[its tool for coding agents](https://github.com/SeleniumHQ/mcp) and
+[its license](https://github.com/SeleniumHQ/selenium/blob/trunk/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/signadot.md": `---
+title: Antifailure vs Signadot
+description: Signadot tests the services you changed inside your Kubernetes cluster. Antifailure tests a separate copy of your app and its data for each change.
+sidebar:
+  label: Signadot
+  order: 8
+---
+
+**The short answer.** Signadot tests a change inside your Kubernetes cluster, the group
+of machines that runs your services. It starts the services you changed and shares the
+rest with a test environment you already have. It calls this a sandbox. Antifailure makes
+a separate copy of your app and its main database for each change. It tests that copy,
+then deletes it.
+
+## Side by side
+
+| | Signadot | Antifailure |
+| --- | --- | --- |
+| What it starts | The services you changed. The rest is shared | A copy of your app: its services and its main database |
+| Where it runs | In your Kubernetes cluster | On your machine with Docker, in GitHub Actions, or on Kubernetes |
+| The database | Shared by default. Can make a separate one, such as a Neon or Xata branch | A separate Postgres database for each copy |
+| Personal details | You choose the data. Its docs mention a cleaned copy of production | Replaced, then a sample is checked |
+| The tests | Runs your Playwright, Cypress and k6 tests. Coding agents can write checks too | Runs your tests. Agents also do tasks in plain English, in a real browser |
+| Database changes | Can run them on a separate database, with your own tests | Shows which ones lock a table or slow a query |
+| Traffic | Runs k6 load tests that you write | Sends traffic and shows which pages get slower |
+| Price | Free plan with 50 sandboxes a month. Business is $250 a month | Free and open source on your own machines |
+
+## Why choose Antifailure over Signadot
+
+- You do not need Kubernetes. [Docker on your machine](/docs/getting-started/quickstart) is
+  enough.
+- Each change gets a separate database, with personal details replaced.
+- It shows which [database changes](/docs/concepts/insights) will make customers wait.
+
+## Where this comes from
+
+Signadot's own pages on [sandboxes](https://www.signadot.com/docs/concepts/sandbox),
+[databases](https://www.signadot.com/docs/concepts/resources),
+[database changes](https://www.signadot.com/docs/tutorials/testing-database-schema-changes),
+[running tests](https://www.signadot.com/product/jobs/),
+[checks written by agents](https://www.signadot.com/product/plans/),
+[load tests](https://www.signadot.com/docs/tutorials/k6-load-testing),
+[working on a laptop](https://www.signadot.com/docs/reference/cli/local) and
+[prices](https://www.signadot.com/pricing/), checked on December 28, 2026. If something here
+is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will
+fix it.
+`,
+	"compare/snyk.md": `---
+title: Antifailure vs Snyk
+description: Snyk looks for security problems in your code and packages. Antifailure tests each change on a temporary copy of your app, with safe data.
+sidebar:
+  label: Snyk
+  order: 17
+---
+
+**The short answer.** Snyk looks for security problems in your code, your packages and
+your setup files. It covers many more languages than Antifailure, and it keeps watching
+after you merge. Antifailure makes a temporary copy of your app and its data. It then
+tests whether the app still works after your change.
+
+## Side by side
+
+| | Snyk | Antifailure |
+| --- | --- | --- |
+| What it looks for | Security problems in code, packages, containers and setup files | What a change breaks or slows down, and some security problems |
+| Packages with known problems | Many languages, including Java, PHP, Ruby and .NET | JavaScript, Go and Python |
+| After you merge | Checks your packages again, every day by default | Checks when you start a run |
+| Attacks on a running app | A scanner and AI agents, at a web address you set | A few kinds of attack, on a copy that it makes and deletes |
+| Everyday tasks, such as signing up | Not in its docs | Agents do them in a real browser, from plain English |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free plan with a monthly limit on tests, then paid plans | Free and open source on your own machines |
+
+## Why choose Antifailure over Snyk
+
+- It uses your app, and shows if a change breaks something your customers do.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It tests on a copy of your real data, with personal details replaced.
+
+## Use both
+
+They fit together. Let Snyk watch your code and packages, and let Antifailure try each
+change in a copy of your app. Antifailure also has its own, smaller
+[package check](/docs/concepts/vulnerable-packages).
+
+## Where this comes from
+
+Snyk's own pages on
+[languages](https://docs.snyk.io/supported-languages/supported-languages-package-managers-and-frameworks),
+[daily checks](https://docs.snyk.io/developer-tools/snyk-cli/commands/monitor),
+[pull requests with fixes](https://docs.snyk.io/scan-fix-and-prevent/fix/snyk-pull-or-merge-requests/enable-automatic-fix-prs),
+[its scanner](https://docs.snyk.io/scan-fix-and-prevent/scan-with-snyk/snyk-api-web),
+[its AI agents](https://snyk.io/evo/continuous-offensive-security/) and
+[prices](https://snyk.io/plans/), checked on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/testcontainers.md": `---
+title: Antifailure vs Testcontainers
+description: Testcontainers starts real databases and other tools for the tests you write in code. Antifailure tests a copy of your whole app, with safe data.
+sidebar:
+  label: Testcontainers
+  order: 20
+---
+
+**The short answer.** Testcontainers is a free library that you add to your test code. It
+starts the real tools a test needs, such as a database, and removes them when the test
+ends. Antifailure makes a temporary copy of your whole app and its data for each change.
+It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | Testcontainers | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in Java, Go, .NET, Node.js, Python and other languages | Tasks in plain English. Many checks need nothing written |
+| What it starts | Databases, browsers, or anything else that runs in Docker | A copy of your app: its services and its main database |
+| The data | What your test or a setup script puts in | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Firefox and Edge, driven by your test code | Chromium, driven by an agent, with a video and the steps |
+| Database changes | Can apply them to a test database with your own tool | Shows which ones lock a table or slow a query |
+| Traffic | Can run k6 load tests that you write | Sends traffic and shows which pages get slower |
+| Where it runs | Where Docker runs, or on Testcontainers Cloud | On your machine with Docker, in GitHub Actions, or on Kubernetes |
+| Price | Free and open source. Paid Docker plans include minutes on Testcontainers Cloud | Free and open source on your own machines |
+
+## Why choose Antifailure over Testcontainers
+
+- It tests the whole app, with little or no test code to write.
+- It tests on [a safe copy of your real data](/docs/concepts/masking).
+- It shows which database changes will make customers wait.
+
+## Use both
+
+They do different jobs. Use Testcontainers for small tests while you write code. Use
+Antifailure to [check the whole app](/docs/getting-started/pull-requests) on each pull
+request.
+
+## Where this comes from
+
+Testcontainers' own pages on [how it works](https://testcontainers.com/getting-started/),
+[the tools it can start](https://testcontainers.com/modules/),
+[browsers](https://github.com/testcontainers/testcontainers-java/blob/main/docs/modules/webdriver_containers.md),
+[database setup](https://github.com/testcontainers/testcontainers-java/blob/main/docs/modules/databases/jdbc.md),
+[load tests](https://testcontainers.com/modules/k6/) and
+[prices](https://testcontainers.com/cloud/pricing/), checked on December 28, 2026. If
+something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/tonic.md": `---
+title: Antifailure vs Tonic
+description: Tonic makes safe test data for many kinds of database. Antifailure makes a safe copy of your Postgres data, then tests your whole app on it.
+sidebar:
+  label: Tonic
+  order: 9
+---
+
+**The short answer.** Tonic makes safe test data. It can replace the personal details in a
+copy of your real data, or make up new data. Antifailure also replaces personal details,
+as one step of a test. It starts a temporary copy of your app on that data. It then tests
+your pages, your database changes and your speed.
+
+## Side by side
+
+| | Tonic | Antifailure |
+| --- | --- | --- |
+| What you get | Safe data to test with | A report on your change, tested on a copy of your app |
+| Personal details | Tonic Structural finds and replaces them | Replaces them, scans a sample, and refuses a copy that fails |
+| Databases | Postgres, MySQL, Oracle, SQL Server, MongoDB, Snowflake and more | Postgres. Some others can be added, such as MySQL and ClickHouse |
+| Temporary databases | Not among the products on its price page | Makes one for each change, together with your app |
+| Stand-ins for outside services | Tonic Fabricate can make them from a description | Ready-made ones for services such as Stripe |
+| Testing your app | Not in its docs | Agents do tasks in plain English, in a real browser |
+| Database changes | Tells you when the tables in your source data change | Shows which ones lock a table or slow a query |
+| Price | Fabricate has a free plan, then $29 a month. Structural has a custom price | Free and open source on your own machines |
+
+## Why choose Antifailure over Tonic
+
+- It makes [safe data](/docs/concepts/masking), and then tests your app with it.
+- It tests each change on a new copy, and puts the result on the pull request.
+- It runs your Postgres database changes on the copy and shows which ones will make
+  customers wait.
+
+## Use both
+
+Tonic Structural can write its safe data to a Postgres database. Antifailure can then
+[copy that database](/docs/providers/pgurl) for each test. It still does its own scan for
+personal details.
+
+## Where this comes from
+
+Tonic's own pages on [Structural](https://www.tonic.ai/products/tonic-structural),
+[its databases](https://docs.tonic.ai/app/setting-up-your-database/data-connector-summary),
+[changes to tables](https://docs.tonic.ai/app/generation/schema-changes),
+[Fabricate](https://www.tonic.ai/products/fabricate),
+[stand-ins](https://docs.tonic.ai/fabricate/data-agent-tools/project-api/data-agent-mock-api),
+[Textual](https://www.tonic.ai/products/textual)
+and [prices](https://www.tonic.ai/pricing), checked on December 29, 2026. "Not in its docs"
+means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
 	"concepts/agents.md": `---
 title: User flow tests
 description: Describe a task in plain English, and an agent does it in a real browser and tells you if it worked.
@@ -2084,6 +3114,7 @@ records before and after.
 ` + "`" + `af ci` + "`" + ` does this when your change touches a migration or a schema file, or when the database
 of your change is not the same as the one of the version before it. The records are counted before any
 workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+What Antifailure removes itself, such as real sessions and the references to them, does not count either. Other values in the same table still do.
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,
@@ -2147,13 +3178,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 ` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a ` + "`" + `DO` + "`" + ` block, a ` + "`" + `SELECT` + "`" + `, a renamed table or
+a ` + "`" + `COMMIT` + "`" + ` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. When a ` + "`" + `CHECK` + "`" + ` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new ` + "`" + `serial` + "`" + `, identity or ` + "`" + `STORED` + "`" + ` column has a value of its own in every row. Postgres writes the whole table again under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
 | **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
@@ -5218,7 +6255,7 @@ the verdict.
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
-| ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
+| ` + "`" + `migration_lint` + "`" + ` | Any of the eighteen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -15616,14 +16653,118 @@ The command runs once for each test user, with these variables:
 
 ## Real sessions are removed
 
-Masking does not remove session tokens, and a real one could still sign in as a customer.
-So Antifailure empties the session and token tables of the adapter in use. **If your app
-has its own, list them**, or they stay in the copy:
+A real session in the copy could still sign in as a customer. So Antifailure empties the
+session and token tables, whatever your test users are:
+
+1. When it makes a masked copy, before the copy can be used.
+2. In every branch of that copy, before a migration or your app runs on it.
+3. In the same branch once more, after your migrations have run.
+
+If a table cannot be emptied, the run stops with ` + "`" + `AF-DB-053` + "`" + ` and removes the environment.
+A database that Antifailure cannot prove it made is not deleted. The message then names it and
+says that it can still hold real people's sessions. Delete it where your databases are hosted,
+or empty its session tables there. Until then it counts against the change, in this run and in
+every later ` + "`" + `af down` + "`" + ` from the same checkout.
+
+A database that may be production itself is never emptied, deleted or replaced. The run stops,
+your services are removed and the database stays. Do not delete it before you have made sure
+that it is a copy. Antifailure compares the address of the copy with the one in
+` + "`" + `database.source_url_env` + "`" + `:
+
+- **The two are the same.** Changing the address does not take this back, because one server can
+  have several names. If the database really is a copy, delete it where your databases are hosted
+  and run ` + "`" + `af up` + "`" + ` again. If it may be production, leave it there, correct your settings, and use
+  another git branch for the app copy, for example with ` + "`" + `af up --branch <name>` + "`" + `.
+- **The two cannot be compared.** Correct the address and run ` + "`" + `af up` + "`" + ` again, which compares them
+  once more. If it is a copy, delete it where your databases are hosted and run the command again.
+
+Before a database is deleted, Antifailure also asks your provider for that very database. If
+somebody renamed it, or made it the main branch of its Neon or Xata project, it is not deleted,
+and the message says what it is called now. If the provider does not answer, or your settings
+name another project now, nothing is emptied or deleted either: run the command again later. If you
+changed the database provider or its project on purpose, run ` + "`" + `af down` + "`" + ` once with the old settings.
+
+A new masked copy is compared in the same way before anything is written to it. If it may be
+production, the refresh stops and the database is not deleted. An ` + "`" + `af up` + "`" + ` that made the refresh
+because it was due stops too, and an app copy that is up stays up. Correct your settings, and delete
+the new copy where your databases are hosted, once you are sure that it is not production. A
+later refresh can remove a new copy that was kept, once it is some hours old (with Docker after 15
+minutes), and only if it carries the name or the mark that Antifailure gives its copies.
+
+Without the login of production there is nothing to compare, and ` + "`" + `af down` + "`" + ` removes a database
+that this checkout made as usual, unless an earlier run found that it may be production.
+
+Antifailure knows the tables of Supabase Auth, Auth.js, Better Auth, Lucia,
+` + "`" + `connect-pg-simple` + "`" + `, Django, Rails, Laravel, Doorkeeper and Phoenix. In the ` + "`" + `accounts` + "`" + ` table
+of Auth.js and Better Auth it clears the provider's tokens and keeps the rows. It never
+guesses about another table. The report of ` + "`" + `af ci` + "`" + ` and the output of ` + "`" + `af up` + "`" + ` say what was
+emptied, with the number of rows, and name what looks like it holds sessions and was not.
+
+**List your own tables**, or they stay in the copy:
 
 ` + "`" + "`" + "`" + `yaml
 auth:
   sessions: [app_sessions, api_tokens]
+  keep_sessions: [visits]
 ` + "`" + "`" + "`" + `
+
+` + "`" + `keep_sessions` + "`" + ` is for a table that looks like it holds sessions and does not, also for one of
+yours that looks exactly like a framework's. It is never emptied, and the report names it. If it
+would lose rows all the same, because they are deleted together with a session, the run stops
+before anything is emptied. The message names both tables and what to change.
+
+- **Do not list a table of revoked tokens.** When it is empty, those tokens are valid again.
+- If a migration renames a table in ` + "`" + `sessions` + "`" + `, list both names. The old one is emptied
+  before the migration runs. A table that has only its new name in the list is emptied after
+  your services have started, and the report says so.
+- Names have to match in upper and lower case. If the copy has no table with a name in
+  ` + "`" + `sessions` + "`" + `, the output says so. Such a copy is not published to a store. To publish one,
+  list only tables that your production database has.
+- List tables, not views. If a name in ` + "`" + `sessions` + "`" + ` is a view, the run stops, because the
+  sessions are in the tables behind it.
+- If a migration renames a table and leaves a view under the old name, the run stops, also
+  with both names in the list. Rename the table without the view first. When production has
+  the new name, take the old one out of the list. Then a later migration can add the view.
+- Only Postgres is emptied. If a MySQL datastore has a table that looks like it holds
+  sessions, the report names it. Give its columns a masking rule.
+- The check with the previous release uses the lists of both releases.
+- A change to either list needs a new masked copy. Run ` + "`" + `af golden refresh` + "`" + `.
+- ` + "`" + `af up` + "`" + ` on an environment that is running signs everybody out of it.
+
+If another table refers to a session, its foreign key decides what happens to those rows,
+as when a session ends in your app. A reference that forbids the removal is set to null. The
+report names each table that lost rows or a reference. If a reference cannot be null, the run
+stops and names the table to add to ` + "`" + `auth.sessions` + "`" + `.
+
+Row level security does not get in the way when the login of the copy owns the table, even
+with ` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + `. Antifailure lifts the force while it empties the table and
+puts it back. A login that may not see every row stops the run.
+
+A materialized view over one of these tables is filled again. If that fails, the run stops
+and names the view. If a view calls a function of your app, or can store statistics of the
+database, nobody can say whether it is clean. In an environment the report names that view if
+there were sessions to remove, and again at every later start on the same database. Such a
+copy is not published, and the check with the previous release stops.
+
+The query planner keeps values of a column in its statistics. Antifailure takes them again
+for every table and view that it emptied. If an old value can be left there, or your login
+cannot see whether one is, the run stops and names the table.
+
+Your own triggers and rules do not run while sessions are removed. One that keeps a history
+would write the tokens down again. Your foreign keys go on working, and each trigger is as it
+was afterwards. If the login may not switch one off, the run stops and names it.
+
+A masked copy that an older version made is not used, because it can hold sessions. ` + "`" + `af up` + "`" + `
+says so. Make a new one with ` + "`" + `af golden refresh` + "`" + `, then remove the old one with ` + "`" + `af golden gc --yes` + "`" + `.
+
+### Sessions without a table
+
+Some apps keep no session in the database. They sign it, as a JWT or a cookie, or they keep
+it in Redis. Emptying tables does nothing for those. A session signed with your production
+secret is valid in any environment that has the same secret, and one signed in the
+environment is valid in production. **Give the environment a secret of its own** for names
+such as ` + "`" + `JWT_SECRET` + "`" + `, ` + "`" + `AUTH_SECRET` + "`" + ` and ` + "`" + `SECRET_KEY_BASE` + "`" + `. Antifailure passes on the value
+it finds and does not check whose it is. See [secrets](/docs/guides/secrets).
 
 ## Emailed codes on a Supabase branch
 
@@ -26915,6 +28056,18 @@ Antifailure could not reach {target} ({detail}).
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/databases](/docs/providers/databases) |
 
+### AF-DB-053
+
+The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}
+
+**What to do.** Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/personas](/docs/guides/personas) |
+
 ## Detection
 
 ### AF-DET-001
@@ -28420,6 +29573,7 @@ on the insights page, beside the rest of what a rehearsal measures.
 | ` + "`" + `LINT-020` + "`" + ` | ` + "`" + `broad_grant` + "`" + ` | Table privilege granted to PUBLIC, anon or authenticated. |
 | ` + "`" + `LINT-021` + "`" + ` | ` + "`" + `tenant_column_removed` + "`" + ` | Tenant scoping column dropped. |
 | ` + "`" + `LINT-022` + "`" + ` | ` + "`" + `db_role_privilege_broadened` + "`" + ` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| ` + "`" + `LINT-023` + "`" + ` | ` + "`" + `rewrites_table` + "`" + ` | Change that writes the whole table again. |
 `,
 	"reference/manifest.md": `---
 title: Manifest reference
@@ -29159,7 +30313,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the eighteen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -30687,6 +31841,7 @@ How personas come to exist. Absent from most manifests, because detection answer
 | ` + "`" + `adapter` + "`" + ` | ` + "`" + `auto` + "`" + `, ` + "`" + `direct` + "`" + `, ` + "`" + `supabase` + "`" + `, ` + "`" + `supabase_api` + "`" + `, ` + "`" + `nextauth` + "`" + `, ` + "`" + `clerk` + "`" + `, ` + "`" + `auth0` + "`" + `, ` + "`" + `workos` + "`" + `, ` + "`" + `seed` + "`" + ` | no | Which authentication scheme personas are created in. auto picks it from the dependency list and the live schema. Defaults to ` + "`" + `auto` + "`" + `. |
 | ` + "`" + `connection` + "`" + ` | string | no | The Auth0 database connection users are created in. Defaults to Username-Password-Authentication. Max length 128. |
 | ` + "`" + `domain` + "`" + ` | string | no | The tenant, for Auth0, for example dev-abc123.us.auth0.com. Max length 253. |
+| ` + "`" + `keep_sessions` + "`" + ` | list of string | no | Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them. Max items 50. |
 | ` + "`" + `password` + "`" + ` | [password rules](#password-rules) | no | The application's password policy, so the generated password satisfies it. |
 | ` + "`" + `sandbox` + "`" + ` | boolean | no | That the configured tenant is a sandbox, development or staging tenant rather than the production one. A hosted adapter refuses to create anybody without this, because the only tenant it could otherwise fall back to is the real one. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `seed` + "`" + ` | string | no | The command the seed adapter runs, once per persona, with the persona in the environment as AF_PERSONA_NAME, AF_PERSONA_EMAIL, AF_PERSONA_PASSWORD, AF_PERSONA_TOTP_SECRET, AF_PERSONA_ROLE, AF_PERSONA_LOGIN and AF_PERSONA_ATTRIBUTES. It must be idempotent, because it runs again on every branch. Max length 2000. |
@@ -31199,7 +32354,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |

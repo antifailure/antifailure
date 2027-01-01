@@ -15,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -341,6 +342,10 @@ type stagedRelease struct {
 	branch  provider.Branch
 	direct  secrets.Value
 	applied []insights.Migration
+	// rules are those of both releases, and emptied is what they emptied before the
+	// personas were made.
+	rules   personas.SessionRules
+	emptied personas.EmptiedSessions
 	// cold says that nobody could use the release before those migrations ran.
 	cold string
 }
@@ -425,6 +430,13 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		return nil, release, merr
 	}
+	// By the names of both releases. The golden can be one that this change's manifest
+	// describes, and a table can have the name that only one of them knows.
+	rules := bothRules(o.sessionRules(), prev.sessionRules())
+	first, err := o.emptySessionsBy(ctx, s, branch, rules, false)
+	if err != nil {
+		return nil, release, err
+	}
 
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
@@ -443,6 +455,14 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	}
 	if migrateErr != nil {
 		return nil, release, migrateErr
+	}
+	// Again after the migrations, so under the names they left, and before anything starts on it and the personas are made.
+	emptied, err := o.emptySessionsBy(ctx, s, branch, rules, false)
+	if err != nil {
+		return nil, release, err
+	}
+	if views := append(first.Views, emptied.Views...); len(views) > 0 {
+		return nil, release, errors.New("a stored view was " + viewsNotCleaned(views))
 	}
 
 	// After the migrations rather than before, which is the order af up uses:
@@ -493,6 +513,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		personas:    prev.personaDocs(provisioned),
 		visitorOnly: provisioned.VisitorOnly(),
 		branch:      branch, direct: direct, applied: applied,
+		rules: rules, emptied: emptied,
 	}, release, nil
 }
 
@@ -964,7 +985,7 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 		if err := o.destroyDatabase(ctx, s, envID); err == nil {
 			o.closeBranchRecords(ctx, s, envID)
 		} else if !errors.Is(err, errNoBranchMadeHere) {
-			td.Pending = append(td.Pending, o.keptDatabase(ctx, s, envID, err))
+			o.keptDatabase(ctx, s, envID, td, err)
 		}
 	}
 	o.pruneWorktree(parent)
