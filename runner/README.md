@@ -59,10 +59,13 @@ and `AF_CHOICE_COPIES=postgres-v1` in the service environment. Use only a
 disposable cluster with one primary store, no source URL and no other writers.
 This is an explicit service adapter, not automatic isolation for existing apps.
 
-Prepare an idle `af_choice_seed` database with small synthetic tables. Use
-`choicecopy.Postgres.Handler()` with a pgx admin config for `postgres` on
-`127.0.0.1` (no fallback hosts, role with CREATEDB). Each choice gets a new
-database cloned from that seed. Serve requests only through the connection
+Prepare an idle `af_choice_seed` database with small synthetic tables. For
+`choicecopy.Postgres.Handler()` inside the local service, parse the injected
+`DATABASE_URL` with pgx and change only `cfg.Database` to `"postgres"` for
+`Admin`. The branch is at `db:5432` inside Docker, not the host loopback.
+A host-side fixture can use `127.0.0.1`. Both need CREATEDB and no fallback
+hosts. Each choice gets a new database cloned from that seed.
+Serve requests only through the connection
 provided to `Serve`. Have `Snapshot` read the relevant rows in a stable order
 and `Check` compare those bytes with the approved choice as above.
 The adapter reads committed rows on a new connection before dropping the copy.

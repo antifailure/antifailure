@@ -171,3 +171,25 @@ console.log('1. Pickup\n2. Delivery');
 	require.Zero(t, remaining)
 	t.Logf("%d distinct databases; starts %v; original %s; copies remaining %d", len(seen), starts, original, remaining)
 }
+
+func TestChoicePostgresRequiresOneDisposableService(t *testing.T) {
+	const url = "http://127.0.0.1:45678"
+	m := &schema.Manifest{
+		Database:   &schema.Database{Provider: schema.DBDocker},
+		Datastores: []schema.Datastore{{Name: schema.PrimaryDatastore, Engine: "postgres", Provider: string(schema.DBDocker), Stance: schema.StanceGolden}},
+		Services:   []schema.Service{{Name: "store", Kind: schema.ServiceWeb, Env: []schema.EnvVar{{Name: "AF_CHOICE_COPIES", Value: "postgres-v1"}}}},
+	}
+	status := &Result{URL: url, Services: []provider.RunningService{{Name: "store", Kind: "web", Ready: true, URL: url}}}
+	require.Equal(t, "postgres-v1", choiceService(m, status))
+	status.Services[0].Instances = 2
+	require.Empty(t, choiceService(m, status))
+	status.Services[0].Instances = 1
+	m.Database.SourceURLEnv = "SHARED_SOURCE"
+	require.Empty(t, choiceService(m, status))
+	m.Database.SourceURLEnv = ""
+	m.Services[0].Env = nil
+	require.Empty(t, choiceService(m, status))
+	m.Services[0].Env = []schema.EnvVar{{Name: "AF_CHOICE_COPIES", Value: "postgres-v1"}}
+	m.Services = append(m.Services, schema.Service{Name: "worker"})
+	require.Empty(t, choiceService(m, status))
+}

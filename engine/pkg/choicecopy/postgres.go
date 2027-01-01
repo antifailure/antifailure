@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -25,10 +26,31 @@ type Postgres struct {
 	Check    func(Choice, []byte) (bool, error)
 }
 
+// Docker services see the selected branch as db:5432, not host loopback.
+// Only admit the local runtime's injected URL with the admin database changed.
+func localAdmin(cfg *pgx.ConnConfig) bool {
+	if cfg == nil || cfg.Database != "postgres" || len(cfg.Fallbacks) != 0 {
+		return false
+	}
+	if cfg.Host == "127.0.0.1" {
+		return true
+	}
+	raw := os.Getenv("DATABASE_URL")
+	if cfg.Host != "db" || cfg.Port != 5432 || raw == "" || cfg.ConnString() != raw ||
+		os.Getenv("ANTIFAILURE") != "1" || os.Getenv("AF_ENV_ID") == "" ||
+		os.Getenv("AF_CHOICE_COPIES") != "postgres-v1" {
+		return false
+	}
+	branch, err := pgx.ParseConfig(raw)
+	return err == nil && branch.Host == cfg.Host && branch.Port == cfg.Port &&
+		branch.Database == "antifailure" && branch.User == "antifailure" &&
+		branch.User == cfg.User && branch.Password == cfg.Password && len(branch.Fallbacks) == 0
+}
+
 // Handler accepts only choice traffic. Missing wiring never falls back to a
 // shared database. Use one handler per job and AF_CHOICE_COPIES=postgres-v1.
 func (p Postgres) Handler() http.Handler {
-	if p.Admin == nil || p.Admin.Host != "127.0.0.1" || len(p.Admin.Fallbacks) != 0 || p.Admin.Database != "postgres" || p.Serve == nil || p.Check == nil || p.Snapshot == nil {
+	if !localAdmin(p.Admin) || p.Serve == nil || p.Check == nil || p.Snapshot == nil {
 		return http.NotFoundHandler()
 	}
 	p.Admin = p.Admin.Copy()
