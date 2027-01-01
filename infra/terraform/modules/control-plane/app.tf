@@ -604,21 +604,34 @@ resource "azurerm_container_app" "this" {
       }
 
       dynamic "env" {
-        for_each = var.workflow_model == null ? {} : {
-          AF_AZURE_OPENAI_ENDPOINT   = var.workflow_model.endpoint
-          AF_AZURE_OPENAI_DEPLOYMENT = var.workflow_model.deployment
-        }
+        for_each = var.azure_openai_endpoint == "" ? [] : [var.azure_openai_endpoint]
         content {
-          name  = env.key
+          name  = "AF_AZURE_OPENAI_ENDPOINT"
           value = env.value
         }
       }
 
       dynamic "env" {
-        for_each = var.workflow_model[*]
+        for_each = var.azure_openai_deployment == "" ? [] : [var.azure_openai_deployment]
+        content {
+          name  = "AF_AZURE_OPENAI_DEPLOYMENT"
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.azure_openai_secret_name == "" ? [] : [var.azure_openai_secret_name]
         content {
           name        = "AF_AZURE_OPENAI_KEY"
-          secret_name = env.value.secret_name
+          secret_name = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.workflow_daily_limit == "" ? [] : [var.workflow_daily_limit]
+        content {
+          name  = "AF_WORKFLOW_DAILY_LIMIT"
+          value = env.value
         }
       }
 

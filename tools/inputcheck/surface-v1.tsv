@@ -170,6 +170,11 @@ helm	value	tolerations	list	optional
 helm	value	topologySpreadConstraints	list	optional
 helm	value	websiteAI.existingSecret	string	optional
 helm	value	websiteAI.secretKey	string	optional
+helm	value	workflowModel.dailyLimit	string	optional
+helm	value	workflowModel.deployment	string	optional
+helm	value	workflowModel.endpoint	string	optional
+helm	value	workflowModel.existingSecret	string	optional
+helm	value	workflowModel.secretKey	string	optional
 terraform:modules/alerting	output	action_group_id	-	-
 terraform:modules/alerting	output	alert_names	-	-
 terraform:modules/alerting	variable	alert_emails	list(string)	optional
@@ -218,6 +223,9 @@ terraform:modules/control-plane	variable	app_cpu	number	optional
 terraform:modules/control-plane	variable	app_memory	string	optional
 terraform:modules/control-plane	variable	artifact_org_quota_mib	number	optional
 terraform:modules/control-plane	variable	assign_deployer_secret_officer	bool	optional
+terraform:modules/control-plane	variable	azure_openai_deployment	string	optional
+terraform:modules/control-plane	variable	azure_openai_endpoint	string	optional
+terraform:modules/control-plane	variable	azure_openai_secret_name	string	optional
 terraform:modules/control-plane	variable	backup_retention_days	number	optional
 terraform:modules/control-plane	variable	cms_anthropic_secret_name	string	optional
 terraform:modules/control-plane	variable	concurrent_requests	number	optional
@@ -294,6 +302,7 @@ terraform:modules/control-plane	variable	stripe_webhook_secret_secret_name	strin
 terraform:modules/control-plane	variable	tags	map(string)	optional
 terraform:modules/control-plane	variable	trusted_proxy_hops	number	optional
 terraform:modules/control-plane	variable	vnet_cidr	string	optional
+terraform:modules/control-plane	variable	workflow_daily_limit	string	optional
 terraform:modules/foundation	output	location	-	-
 terraform:modules/foundation	output	log_analytics_id	-	-
 terraform:modules/foundation	output	resource_group_id	-	-
@@ -331,6 +340,9 @@ terraform:stacks/control-plane	variable	analytics_retention_days	number	optional
 terraform:stacks/control-plane	variable	app_base_url	string	optional
 terraform:stacks/control-plane	variable	artifact_org_quota_mib	number	optional
 terraform:stacks/control-plane	variable	assign_deployer_secret_officer	bool	optional
+terraform:stacks/control-plane	variable	azure_openai_deployment	string	optional
+terraform:stacks/control-plane	variable	azure_openai_endpoint	string	optional
+terraform:stacks/control-plane	variable	azure_openai_secret_name	string	optional
 terraform:stacks/control-plane	variable	backup_retention_days	number	optional
 terraform:stacks/control-plane	variable	budget_contact_emails	list(string)	optional
 terraform:stacks/control-plane	variable	cd_principal_id	string	optional
@@ -397,6 +409,7 @@ terraform:stacks/control-plane	variable	stripe_secret_key_secret_name	string	opt
 terraform:stacks/control-plane	variable	stripe_webhook_secret_secret_name	string	optional
 terraform:stacks/control-plane	variable	subscription_id	string	required
 terraform:stacks/control-plane	variable	trusted_proxy_hops	number	optional
+terraform:stacks/control-plane	variable	workflow_daily_limit	string	optional
 terraform:stacks/tfstate	output	backend_hcl	-	-
 terraform:stacks/tfstate	variable	cd_principal_id	string	optional
 terraform:stacks/tfstate	variable	ci_principal_id	string	optional
