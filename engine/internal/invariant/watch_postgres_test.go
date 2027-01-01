@@ -344,7 +344,9 @@ func TestWriteEvidenceIncludesSecondColumn(t *testing.T) {
 			} else {
 				exec(t, app, "INSERT INTO orders (status) VALUES (repeat('x', 2000) || 'a')")
 			}
-			result := invariant.Settle(t.Context(), dial, exp, opts)[0]
+			settled := invariant.Settle(t.Context(), dial, exp, opts)
+			invariant.ObserveWrites(t.Context(), dial, settled, opts)
+			result := settled[0]
 			require.NoError(t, result.Err)
 			require.True(t, result.Met)
 			got := result.Evidence()
@@ -353,7 +355,7 @@ func TestWriteEvidenceIncludesSecondColumn(t *testing.T) {
 				saved = got
 			case "before":
 				require.NotEqual(t, saved.Before, got.Before)
-				require.Equal(t, saved.Observed, got.Observed)
+				require.NotEqual(t, saved.Observed, got.Observed)
 			case "after":
 				require.Equal(t, saved.Before, got.Before)
 				require.NotEqual(t, saved.Observed, got.Observed)
@@ -362,4 +364,23 @@ func TestWriteEvidenceIncludesSecondColumn(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWriteEvidenceAfterStagedDuplicates(t *testing.T) {
+	app, dial := shop(t)
+	opts := invariant.Options{Redact: redact.New()}
+	rules := []schema.Invariant{{Name: "paid", SQL: "SELECT status FROM orders WHERE status='paid'"}}
+	initial := invariant.Expect(t.Context(), dial, rules, opts)
+	add := "INSERT INTO orders (status) VALUES ('paid')"
+	exec(t, app, add)
+	early := invariant.Settle(t.Context(), dial, initial, opts)
+	require.True(t, early[0].Met)
+	invariant.ObserveWrites(t.Context(), dial, early, opts)
+	single := early[0].Evidence()
+	exec(t, app, add)
+	late := invariant.Settle(t.Context(), dial, initial, opts)
+	invariant.ObserveWrites(t.Context(), dial, early, opts)
+	invariant.ObserveWrites(t.Context(), dial, late, opts)
+	require.NotEqual(t, single.Observed, early[0].Evidence().Observed)
+	require.Equal(t, early[0].Evidence(), late[0].Evidence())
 }

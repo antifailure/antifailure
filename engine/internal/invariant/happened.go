@@ -35,7 +35,7 @@ type Expected struct {
 	// WasThere is how many rows the statement returned before the workflows.
 	WasThere int64
 
-	observed  []string
+	after     *before
 	before    *before
 	beforeErr error
 	pace      pace
@@ -57,33 +57,40 @@ type WriteEvidence struct {
 	Observed   string `json:"observed"`
 }
 
+// ObserveWrites samples the same projection after all workflows and waits.
+// The first successful poll still decides the verdict, even if a later
+// transaction changes or removes that row.
+func ObserveWrites(ctx context.Context, connect Connector, settled []Expected, o Options) {
+	rules := make([]schema.Invariant, len(settled))
+	for i, e := range settled {
+		rules[i] = e.Invariant
+	}
+	for i, final := range Expect(ctx, connect, rules, o) {
+		settled[i].after = final.before
+	}
+}
+
 func (e Expected) Evidence() WriteEvidence {
-	fingerprint := func(value any) string {
-		data, _ := json.Marshal(value) // only strings and integer slices below
-		return fmt.Sprintf("%x", sha256.Sum256(data))
-	}
 	rule := e.Invariant
-	evidence := WriteEvidence{
-		Definition: fingerprint([]string{rule.Name, rule.SQL, rule.Wait, rule.Timeout}),
-		Before:     "unavailable", Observed: "unavailable",
+	data, _ := json.Marshal([]string{rule.Name, rule.SQL, rule.Wait, rule.Timeout})
+	return WriteEvidence{
+		Definition: fmt.Sprintf("%x", sha256.Sum256(data)),
+		Before:     e.before.fingerprint(),
+		Observed:   e.after.fingerprint(),
 	}
-	if e.before != nil {
-		if e.before.count > maxDigests {
-			evidence.Before = "count-only"
-		} else {
-			ids := slices.Clone(e.before.digests)
-			slices.Sort(ids)
-			evidence.Before = fingerprint(ids)
-		}
+}
+
+func (b *before) fingerprint() string {
+	if b == nil {
+		return "unavailable"
 	}
-	if len(e.observed) > 0 {
-		rows := slices.Clone(e.observed)
-		slices.Sort(rows)
-		evidence.Observed = fingerprint(rows)
-	} else if e.Met {
-		evidence.Observed = "count-only"
+	if b.count > maxDigests {
+		return fmt.Sprintf("count-only:%d", b.count)
 	}
-	return evidence
+	ids := slices.Clone(b.digests)
+	slices.Sort(ids)
+	data, _ := json.Marshal(ids)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // maxDigests bounds what is remembered. The comparison is a hashed lookup in
@@ -170,7 +177,6 @@ func (e *Expected) ask(ctx context.Context, s *session, o Options) {
 	var got answer
 	few := o
 	few.MaxRows = DefaultMaxRows
-	few.wholeRowID = true
 	met := false
 	sql := e.Invariant.SQL
 	e.Err = s.read(ctx, e.Invariant.Name, o.timeout(), func(ctx context.Context, tx pgx.Tx) error {
@@ -205,7 +211,6 @@ func (e *Expected) ask(ctx context.Context, s *session, o Options) {
 		e.Err = fmt.Errorf("it could not be asked before the workflows, so whether these rows are new is not known: %w", e.beforeErr)
 		return
 	}
-	e.observed = got.ids
 	e.Met, e.At, e.Columns, e.Rows = true, time.Now(), got.columns, got.rows
 }
 

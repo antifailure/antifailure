@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -203,4 +204,14 @@ func TestSubmissionEvidenceDifference(t *testing.T) {
 	b[1] = "ownership-unrecorded"
 	require.True(t, validBrowser(b))
 	require.Contains(t, firstEvent("browser", a, b), "Save new decisions")
+}
+
+func TestDecisionFileRejectsPartialWriteMatch(t *testing.T) {
+	var f decisionFile
+	f.Writes = append(f.Writes, invariant.WriteEvidence{Before: "count-only:20001", Observed: "count-only:20002"})
+	require.Contains(t, f.difference(f), "comparison incomplete")
+	f.Writes[0].Before = "full"
+	require.Contains(t, f.difference(f), "comparison incomplete")
+	f.Writes[0].Observed = "unavailable"
+	require.Contains(t, f.difference(f), "evidence unavailable")
 }

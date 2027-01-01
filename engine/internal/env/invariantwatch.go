@@ -182,10 +182,11 @@ type invariantWatch struct {
 	done  func()
 	// narrowed is set when only some workflows run, so what they were not
 	// asked to do is not a finding.
-	narrowed bool
-	feature  string
-	expected []invariant.Expected
-	err      error
+	recordWrites bool
+	narrowed     bool
+	feature      string
+	expected     []invariant.Expected
+	err          error
 }
 
 // watchInvariants starts the asking. Nil when the manifest declares nothing to
@@ -196,7 +197,7 @@ func (o *Orchestrator) watchInvariants(ctx context.Context, opts TestOptions) *i
 	if len(all) == 0 {
 		return nil
 	}
-	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0 && opts.Feature == "" && opts.Decisions == nil, feature: opts.Feature}
+	w := &invariantWatch{o: o, recordWrites: opts.Decisions != nil, narrowed: len(opts.Only) > 0 && opts.Feature == "" && opts.Decisions == nil, feature: opts.Feature}
 	if !w.narrowed {
 		before := opts.Before
 		if before == nil {
@@ -288,7 +289,11 @@ func (o *Orchestrator) askFinal(ctx context.Context, r *TestReport, w *invariant
 		if err != nil {
 			connect, done = unreachable(err), func() {}
 		}
-		r.MustHappen = mustHappenResults(invariant.Settle(ctx, connect, expected, o.askOptions()), o.opts.Redactor)
+		settled := invariant.Settle(ctx, connect, expected, o.askOptions())
+		if baseline != nil || (w != nil && w.recordWrites) {
+			invariant.ObserveWrites(ctx, connect, settled, o.askOptions())
+		}
+		r.MustHappen = mustHappenResults(settled, o.opts.Redactor)
 		done()
 	}
 
