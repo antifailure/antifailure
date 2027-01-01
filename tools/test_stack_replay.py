@@ -144,7 +144,7 @@ class StackReplay(unittest.TestCase):
                       '{"timeout_ms": 900}', '{"timeout_ms": 15}')
 
     def test_browser_worker(self):
-        self.exercise(ROOT / "tools/testdata/receipts", "order", "mode", "working", "duplicate")
+        self.exercise(ROOT / "tools/internal/testdata/receipts", "order", "mode", "working", "duplicate")
 
 
 if __name__ == "__main__":
