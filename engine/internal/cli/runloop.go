@@ -56,7 +56,7 @@ func (t runTree) phases(out *checked, loop *phaseLoop, throwaway bool) iter.Seq[
 		if !yield(prepareCopy) {
 			return
 		}
-		if out.UpErr != nil {
+		if out.UpErr != nil || out.failedMigration {
 			yield(finishRun)
 			return
 		}
