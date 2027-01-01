@@ -8,8 +8,8 @@ before testing the app is not proof that the app broke.
 
 For a new team with no results, choose **Connect GitHub** if available.
 Select the test repository, review and merge the workflow GitHub proposes,
-then open the change to test. After GitHub returns you to setup, leave it
-open to watch for a result, or go to **Runs**. You don't need to choose
+then open the change to test. Return to the original tab to watch for
+a result, or go to **Runs**. You don't need to choose
 a plan. For other ways to run checks, use the options below the shortcut.
 
 ## Record a trial

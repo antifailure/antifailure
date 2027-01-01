@@ -739,6 +739,38 @@ const LEDES: Record<Step, string> = {
   benefits: "Antifailure runs without an account. Reporting here adds these.",
 };
 
+function RepositoryShortcut({ installUrl }: { installUrl: string }) {
+  const state = useConnections();
+  useInterval(state.status === "ready" && !state.data.rows.length && !state.refreshing, 15000, state.reload);
+  const { reload } = state;
+  useEffect(() => {
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [reload]);
+
+  if (state.status !== "ready" || state.data.repositories || state.data.rows.length) {
+    return (
+      <>
+        <ConnectionLine state={state} />
+        {state.data?.rows.some((row) => row.state === "present") ? (
+          <p>Open a pull request in a connected repository to start a check.</p>
+        ) : null}
+        <LinkButton href="/environments" variant="secondary">Review repository setup</LinkButton>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>Check a pull request on your current plan. The GitHub App needs write access to propose a workflow. Review and merge it, then open a pull request to run the check.</p>
+      <a href={installUrl} target="_blank" rel="noopener noreferrer"
+        className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ink px-4 font-medium text-white hover:bg-[#2b2b2b]">
+        <GitHubMark />Connect GitHub in a new tab
+      </a>
+      <p>Return to this tab to see the setup pull request and your first result.</p>
+    </>
+  );
+}
+
 function FirstResult({ orgId, installUrl, watching }: {
   orgId: string;
   installUrl?: string;
@@ -756,7 +788,7 @@ function FirstResult({ orgId, installUrl, watching }: {
     return rows.find((row) => row.value === "fail") ?? null;
   }, [orgId, runId]);
   const finding = details.data;
-  useInterval(watching && recent.status === "ready" && !result && !recent.refreshing, 15000, recent.reload);
+  useInterval(recent.status === "ready" && !result && !recent.refreshing, 15000, recent.reload);
 
   if (recent.status === "loading") return null;
   return (
@@ -773,10 +805,7 @@ function FirstResult({ orgId, installUrl, watching }: {
           <Button variant="secondary" onClick={recent.reload}>Try again</Button>
         </>
       ) : !watching && recent.data?.empty && installUrl ? (
-        <>
-          <p>Check a pull request on your current plan. The GitHub App needs write access to propose a workflow. Review and merge it, then open a pull request to run the check.</p>
-          <LinkButton href={installUrl}><GitHubMark />Connect GitHub</LinkButton>
-        </>
+        <RepositoryShortcut key={orgId} installUrl={installUrl} />
       ) : (
         <>
           <p>{recent.data?.empty
