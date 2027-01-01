@@ -86,6 +86,8 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     assert.deepEqual(await run(habits, page('<button form="mail" disabled>Save</button><button form="mail" title="Delete">Save</button>'), api), { kinds: [], missing: '' });
     const shifted = page('<button form="mail">Add</button><form id="other"><input type="number"><button>Save</button></form><script>draft.oninput=()=>timer.remove()</script>');
     assert.deepEqual(await run(habits, shifted, api), { kinds: [], missing: '' });
+    const shadow = page('<button form="mail">Save</button><script>mail.append(document.createElement("div"));mail.lastChild.attachShadow({mode:"open"}).innerHTML="<input type=number value=42>"</script>');
+    assert.deepEqual(await run(habits, shadow, api), { kinds: [], missing: '' });
     assert.deepEqual(posts, []);
     const lost = '<form hidden></form>' + page('<button form="mail">Save</button>');
     assert.deepEqual(await run(habits, lost, api), { kinds: ['not_kept'], missing: '' });
