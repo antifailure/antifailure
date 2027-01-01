@@ -75,7 +75,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
     settle: { budgetMs: 200, quietMs: 10 },
-    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), control: at.control, name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
+    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), ...(at.control ? { control: at.control } : {}), name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
   return { ...r!.outcome, steps: r!.steps, asked, clicks };
 }
