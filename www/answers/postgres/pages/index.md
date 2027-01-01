@@ -1,14 +1,15 @@
 ---
 title: Postgres schema changes, and which ones lock your table
-description: How long reads and writes wait during common Postgres schema changes on 10 million rows, and the way to do each one that blocks nobody.
+description: Compare read and write waits for ten Postgres schema changes on 10 million rows. Learn how to shorten waits and check the result on your own table.
 change: All schema changes
 ---
 **Some schema changes take a moment. Others stop every query until they are done.** You cannot see that in
 the SQL. So we ran each change on 10 million rows while one session kept reading and another kept writing,
 and wrote down how long they had to wait.
 
-Each page has the statement, the time on Postgres 15 to 19, the way that blocks nobody, and the error you
-get when your data does not fit.
+Each guide shows the SQL, timings on Postgres 15 to 19 and a query to check the result.
+Even the faster approach can take a lock. Compare how long a read or write waited, not just how
+long the migration took.
 
 {{list}}
 
@@ -21,8 +22,8 @@ these numbers can and cannot tell you.
    for a long query, and every later query waits behind the change.
 2. **One step, one transaction.** Postgres keeps a lock until the transaction ends. Two safe steps in one
    transaction [can block like the slow one](/answers/postgres/add-check-constraint).
-3. **Check your own data first.** Duplicates, empty values and orphans stop a migration halfway. A test
-   database does not have them.
+3. **Check your own data first.** Duplicate keys, nulls or orders with missing customers can stop a
+   migration. A small test database may not include those rows.
 
 ## When a migration stops
 
