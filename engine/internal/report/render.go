@@ -341,6 +341,9 @@ func findingBlock(f Finding, again, since string) string {
 	if again != "" || fix != "" {
 		b.WriteString("\n")
 	}
+	if f.FixLine != "" {
+		b.WriteString(codeSpan(f.FixLine) + "\n\n")
+	}
 	return b.String()
 }
 
@@ -481,7 +484,7 @@ func (r Run) checksSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
-	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), func(f Finding) bool { return f.Rule == ruleCheckFailed })
+	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), isCheckFailed)
 	for _, verdict := range []string{VerdictFail, VerdictFlaky, VerdictBlocked, VerdictUnverified} {
 		if verdict == VerdictFail && above {
 			continue

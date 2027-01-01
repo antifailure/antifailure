@@ -72,6 +72,9 @@ async function start(binary) {
       "--no-default-browser-check",
       "--no-sandbox",
       "--hide-scrollbars",
+      // Without it Chrome asks macOS for its key in the login keychain. A window
+      // asks the person at the Mac for their password and the check hangs.
+      "--use-mock-keychain",
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },

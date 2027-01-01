@@ -82,6 +82,9 @@ func TestInit_ASQLDirectoryOnAGeneratedImageGetsNoPsqlMigrate(t *testing.T) {
 	require.NotRegexp(t, `(?m)^\s+migrate:`, body)
 	require.Contains(t, body, "psql")
 	require.Contains(t, body, "No migrate command was written")
+	flat := strings.ReplaceAll(body, "\n# ", " ")
+	require.Contains(t, flat, "starts with a database that has no tables", "nothing is copied, so nothing has them")
+	require.NotContains(t, flat, "already has the schema")
 }
 
 func TestInit_ASQLDirectoryWithADockerfileThatInstallsPsqlKeepsIt(t *testing.T) {

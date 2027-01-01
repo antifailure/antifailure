@@ -18,7 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // Every test here is one run of the whole of af ci, and it looks at as much as one run
@@ -284,9 +284,7 @@ func onChange(t *testing.T, base, edits files) result {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	// The run is on somebody's own computer, also when a CI job runs the test.
-	markers := map[string]bool{}
-	env.InCI(func(k string) string { markers[k] = true; return "" })
+	owncomputer.Use(t)
 	dir := t.TempDir()
 	put := func(all files) {
 		for name, body := range all {
@@ -301,13 +299,7 @@ func onChange(t *testing.T, base, edits files) result {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
 		var out cilive.Buffer
-		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir,
-			Getenv: func(name string) string {
-				if markers[name] {
-					return ""
-				}
-				return os.Getenv(name)
-			}})
+		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir})
 		return code, out.String()
 	}
 	t.Cleanup(func() {

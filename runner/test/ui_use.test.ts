@@ -303,6 +303,19 @@ test('a field that shows a short name is given one', LIMIT, async () => {
   assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false], shown.missing);
   assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true], date.missing);
 });
+// A busy computer holds a page that draws itself again for longer. The first time here is
+// such a moment, and only the shortest of three says what the page itself does.
+test('a few frames that a busy computer held on the screen once are no message', LIMIT, async () => {
+  // The first answer to each press of the check is slow to go, the later ones are not.
+  const flash = (all: boolean, more = '') => on(`<h1>Tests</h1><button onclick="${more}fetch('/verify',{method:'POST',body:'x'}).then((r)=>{o.textContent='No saved tests of this kind';setTimeout(()=>{o.textContent='Three tests'},r.status===200?15:400)})">Exploration</button><p id="o"></p><p id="q"></p>`, (_, turn) => Promise.resolve(all || turn === 1 ? 201 : 200));
+  // Beside the flash, and after it, stands something that really goes too soon.
+  // The last is held for longer the second time, and its first time is the true one.
+  const longer = on(`<h1>Tests</h1><button onclick="fetch('/verify',{method:'POST',body:'x'}).then((r)=>{o.textContent='Your workload was saved today';setTimeout(()=>{o.textContent=''},r.status===200?1100:400)})">Exploration</button><p id="o"></p>`, (_, turn) => Promise.resolve(turn === 1 ? 201 : 200));
+  const [once, always, both, late] = await Promise.all([flash(false), flash(true), flash(false, "setTimeout(()=>{q.textContent='Your workload was saved for tonight';setTimeout(()=>{q.textContent=''},450)},300);"), longer]);
+  const said = (r: typeof once) => r.details.filter((d) => d.startsWith('message_too_brief')).map((d) => /"([^"]*)"/.exec(d)![1]);
+  assert.deepEqual([said(once), said(always), said(both), said(late)], [[], ['No saved tests of this kind'], ['Your workload was saved for tonight'], ['Your workload was saved today']]);
+});
+
 test('the name of a person is not typed where an address goes', LIMIT, async () => {
   const form = (field: string) => on(`<h1>Invoices</h1><form id="f" novalidate onsubmit="event.preventDefault();const bad=!n.validity.valid;n.setAttribute('aria-invalid',bad);o.textContent=bad?'That is not valid.':'Saved.'"><label>${field}</label><button>Save</button></form><p id="o" role="status"></p>`);
   const [mail, name] = await Promise.all([form('Email address <input id="n" type="email" placeholder="accounts@yourcompany.com">'), form('Full name <input id="n" pattern="[A-Za-z ]+">')]);
@@ -314,6 +327,14 @@ test('a message that goes too soon, and a page that only drew itself again', LIM
   const [soon, redrawn, fair] = await Promise.all([shown(400), shown(15), shown(9_000)]);
   assert.ok(soon.kinds.includes('message_too_brief'), soon.kinds.join());
   assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
+});
+
+// A list says it is empty, loads, and says so again: what stays can be read.
+test('a message that is there again at the end is not too short, and one that comes twice and goes is', LIMIT, async () => {
+  const list = (end: string) => on(`<h1>Tests</h1><button onclick="const say=(t,ms)=>setTimeout(()=>{o.textContent=t},ms);say('No saved tests of the kind: Scenario',0);say('',160);say('No saved tests of the kind: Scenario',500);${end}">Scenario</button><p id="o"></p>`);
+  const [stays, goes] = await Promise.all([list(''), list("say('',700)")]);
+  assert.ok(!stays.kinds.includes('message_too_brief'), stays.kinds.join());
+  assert.ok(goes.kinds.includes('message_too_brief'), goes.kinds.join());
 });
 
 // The menu names its parts again a moment after it is opened, as one that is

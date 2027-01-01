@@ -26,6 +26,12 @@ func withUsers(r *Records) *Records {
 	return r
 }
 
+func TestRemovalLineInSQLRehearsal(t *testing.T) {
+	var r Rehearsal
+	r.compareRecords(held(9, 9).snap, held(6, 6).snap)
+	require.Contains(t, r.Explain(), "If this is intended, add this line to the migration.\n-- antifailure: removes records from public.orders because <reason>\n")
+}
+
 func TestCompareStarts(t *testing.T) {
 	steady := []*Records{held(9, 9), held(9, 9), held(9, 9)}
 	const line = "antifailure: removes records from orders because they are old"
@@ -92,7 +98,7 @@ func TestCompareStarts(t *testing.T) {
 			require.Equal(t, compared, r.RecordsCompared)
 		})
 	}
-	require.Contains(t, CompareStarts(steady, held(6, 6), nil, nil).Records[0].Detail, "behind its comment sign")
+	require.Contains(t, CompareStarts(steady, held(6, 6), nil, nil).RecordSummary(), "behind its comment sign")
 	more := withUsers(held(12, 12))
 	more.snap.tables[1].count = 6
 	r := CompareStarts([]*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}, more, nil, nil)

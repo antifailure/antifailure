@@ -36,13 +36,14 @@ const SECTION_TITLES: Record<RouteSection, string> = {
   root: "Start here",
   product: "Product",
   solutions: "Use cases",
+  compare: "Comparisons with other tools",
   company: "Company",
   writing: "Writing",
   legal: "Legal",
   utility: "Utility",
 };
 
-const ORDER: RouteSection[] = ["root", "product", "solutions", "writing", "company", "legal"];
+const ORDER: RouteSection[] = ["root", "product", "solutions", "compare", "writing", "company", "legal"];
 
 export function GET() {
   const lines: string[] = [];

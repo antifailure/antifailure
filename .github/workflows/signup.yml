@@ -10,25 +10,19 @@ name: Sign-up
 # throughout. The deploy was green throughout. Nothing was wrong with any file
 # in the repository. The only thing that could have told anybody was a request.
 #
-# WHAT THE FRONT DOOR IS NOW, because this file spent eight days asserting a
-# page that had been deliberately replaced. Self-serve organization creation was
-# taken off the site: every "Start free" button had been pointing a stranger at
-# a door that does not open, and #467 replaced it with a demo request. So there
-# are two doors and they are different doors:
+# THE THREE DOORS.
 #
-#   /signin is how somebody who already has an organization gets back in. It
-#   carries one link, at the control plane's GitHub exchange.
+#   /signin is how somebody who already has an organization gets back in, and
+#   /signup is how a stranger starts alone. Each is a page with one link, at the
+#   control plane's GitHub exchange.
 #
-#   /request-demo is how a stranger asks for access. It is a form, and it posts
+#   /request-demo is how a stranger asks to be shown. It is a form, and it posts
 #   to POST /v1/leads on the control plane from the browser, cross origin.
 #
-#   /signup is neither any more. It is a 301 to /request-demo, in
-#   public/staticwebapp.config.json and as a MovedPage under the host config, so
-#   a bookmark and an indexed link still land somewhere true.
-#
-# THE FAILURE THIS FILE IS THE SUBJECT OF. The step below used to fetch /signup
-# with `curl -sSL`, follow that 301 without noticing it, and grade the demo page
-# against an assertion written for a self-serve sign-up page. It then announced
+# THE FAILURE THIS FILE IS THE SUBJECT OF. While /signup was a 301 to
+# /request-demo, a step used to fetch it with `curl -sSL`, follow that 301
+# without noticing it, and grade the demo page against an assertion written for
+# a self-serve sign-up page. It then announced
 # THE SIGN-UP PAGE HAS NO WAY IN every morning for over a week while both doors
 # were open and working. That is worse than having no check at all: a red mark
 # that is known to be wrong teaches everybody to stop reading red marks, and the
@@ -245,8 +239,8 @@ jobs:
           if [ "$status" != "200" ]; then
             echo "::error::GET /request-demo returned $status rather than 200. This is the site's"
             echo "::error::front door for somebody who does not have an organization yet: the header,"
-            echo "::error::the hero, the pricing page and the footer all lead here, and /signup 301s"
-            echo "::error::to it. The page is www/app/request-demo/page.tsx."
+            echo "::error::the hero, the pricing page and the footer all lead here."
+            echo "::error::The page is www/app/request-demo/page.tsx."
             exit 1
           fi
 
@@ -373,45 +367,25 @@ jobs:
           esac
           echo "the leads route answers the preflight for $site and is registered for POST"
 
-      - name: The old sign-up URL still lands somewhere true
+      - name: The sign-up page offers the same door
         run: |
           set -uo pipefail
           site=https://antifailure.dev
 
-          # Asserted rather than followed. /signup was the front door for as
-          # long as the product had self-serve sign-up, so it is in bookmarks,
-          # in link previews and in whatever anybody wrote down at the time. It
-          # earns a 301 rather than a 404 for as long as that is true, and the
-          # 301 is the thing that is easy to drop by accident: it lives in
-          # www/public/staticwebapp.config.json, which the host reads and no
-          # test in this repository evaluates.
-          status=$(curl -sS -m 20 -o /dev/null -D /tmp/signup-head.txt -w '%{http_code}' "$site/signup") || status=000
-          location=$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' /tmp/signup-head.txt | tr -d '\r' | head -1)
-
-          if [ "$status" = "404" ]; then
-            echo "::error::/signup IS A 404. It was the site's front door and it is still linked to"
-            echo "::error::from outside, so it has to land somewhere. The 301 to /request-demo is the"
-            echo "::error::route entry in www/public/staticwebapp.config.json, and the page behind it"
-            echo "::error::is the MovedPage at www/app/signup/page.tsx for hosts that do not read"
-            echo "::error::that file. Something dropped both."
+          # No -L, for the reason given on /signin.
+          status=$(curl -sS -m 20 -o /tmp/signup.html -w '%{http_code}' "$site/signup") || status=000
+          if [ "$status" != "200" ]; then
+            echo "::error::GET /signup returned $status rather than 200. The header's Sign up button"
+            echo "::error::leads here, and it is how a stranger starts alone. The page is"
+            echo "::error::www/app/signup/page.tsx. A 301 means a redirect came back into"
+            echo "::error::www/public/staticwebapp.config.json, which the host reads before the page."
             exit 1
           fi
-          if [ "$status" != "301" ]; then
-            echo "::error::/signup returned $status, expected a 301 to /request-demo. A 200 here means"
-            echo "::error::the redirect is gone and the MovedPage is being served in its place, which"
-            echo "::error::is a real page telling somebody to go somewhere else rather than taking"
-            echo "::error::them there, and it splits the indexable result in two."
-            cat /tmp/signup-head.txt || true
+          if ! grep -qF 'href="https://app.antifailure.dev/auth/github"' /tmp/signup.html; then
+            echo "::error::THE SIGN-UP PAGE HAS NO WAY IN. /signup renders without an anchor at"
+            echo "::error::https://app.antifailure.dev/auth/github. The address is built the same way"
+            echo "::error::as on /signin, by AuthScreen."
+            grep -oE 'href="[^"]*auth[^"]*"' /tmp/signup.html | sort -u | head -5
             exit 1
           fi
-          case "$location" in
-            /request-demo|https://antifailure.dev/request-demo) ;;
-            *)
-              echo "::error::/signup redirects to ${location:-nowhere} rather than /request-demo. That"
-              echo "::error::is where the site's own copy, its sitemap and its canonical link all say"
-              echo "::error::a stranger goes; the route entry in www/public/staticwebapp.config.json"
-              echo "::error::disagrees with them."
-              exit 1
-              ;;
-          esac
-          echo "/signup 301s to /request-demo, so an old link still reaches the door that is open"
+          echo "/signup renders with an anchor at the control plane's GitHub exchange"

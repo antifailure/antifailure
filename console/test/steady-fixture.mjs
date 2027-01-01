@@ -121,6 +121,15 @@ const billing = {
   hostedRequiredPlan: null,
 };
 
+const changed = (i) => ({
+  id: `c${i}`, repository, number: 1482 - i, headSha: "9f2c41aa07be66d1", title: `Fix the checkout total ${i}`, branch: `fix/checkout-${i}`, author: "ada",
+  state: "open", answer: i % 3 ? "ready" : "not_ready", result: i % 3 ? "passed" : "failed", updatedAt: at(i), broke: i % 3 ? 0 : 2, notChecked: 0, failedEarlier: 0,
+});
+
+const token = (i) => ({
+  id: `t${i}`, name: `laptop ${i}`, prefix: "af_12", kind: "cli", created_at: at(i), last_used_at: at(i), revoked_at: i > 2 ? at(0) : null, expires_at: at(-60),
+});
+
 const chain = { ok: true, entries: 4120, head: "9f2c41aa07be66d1", problems: [] };
 
 const busy = {
@@ -202,6 +211,8 @@ const busy = {
   "org.artifactStorage": { enabled: true, retentionDays: 14, usedBytes: 900_000_000, kept: 31, quotaBytes: 100_000_000_000, minRetentionDays: 1, maxRetentionDays: 90 },
   "org.billingContact": { contact: { email: "billing@example.com", name: "Accounts", updatedBy: "person-0", updatedAt: at(3) }, onFileWithStripe: "old@example.com", hasCustomer: true },
   "sessions.list": times(9, (i) => ({ id: `s${i}`, person: `person-${i}`, name: null, ip: "192.0.2.1", userAgent: "Mozilla/5.0 (Macintosh)", startedAt: at(i, 2), lastSeenAt: at(i), expiresAt: at(-9), revokedAt: null, expired: false, isYou: i === 0 })),
+  "/enterprise/changes": { entitled: true, canExport: true, rows: times(14, changed), next: null, total: 14 },
+  "tokens.list": times(6, token),
   "/console/api/providers": {
     sealing: true,
     mayManage: true,
@@ -241,6 +252,8 @@ const fresh = {
   "org.artifactStorage": { ...busy["org.artifactStorage"], enabled: false, usedBytes: 0, kept: 0 },
   "org.billingContact": { contact: null, onFileWithStripe: null, hasCustomer: false },
   "sessions.list": busy["sessions.list"].slice(0, 1),
+  "/enterprise/changes": { entitled: true, canExport: true, rows: [], next: null, total: 0 },
+  "tokens.list": [],
   "/console/api/providers": { sealing: true, mayManage: true, role: "owner", keys: [], budgets: [] },
 };
 
