@@ -152,16 +152,16 @@ export class DecisionPath {
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
-  platform(surface: string, stage: 'goal' | 'choice' | 'result' | 'setup' | 'appium-unavailable', ...observation: unknown[]): boolean {
+  platform(surface: string, stage: 'goal' | 'choice' | 'result' | 'setup' | 'appium-unavailable' | 'missing-control', ...observation: unknown[]): boolean {
     // Older traces stored only the fingerprint. Preserve their comparison
     // while labelling new events with a bounded, non-sensitive stage.
     const legacy = this.#expected?.some(event => /^platform [a-f0-9]{64}$/.test(event));
     const digest = fingerprint(JSON.stringify([surface, ...observation]));
-    if (stage === 'appium-unavailable') {
-      // Old blocked recordings already hashed readiness into the goal.
+    if (stage === 'appium-unavailable' || stage === 'missing-control') {
+      const oldStage = stage === 'missing-control' ? 'result' : 'goal';
       const prior = this.#expected?.[this.#events.length];
-      if (prior === `platform ${digest}` || prior === `platform goal ${digest}`) return this.#note(prior);
-      return this.#note(`platform appium-unavailable ${digest}`);
+      if (prior === `platform ${digest}` || prior === `platform ${oldStage} ${digest}`) return this.#note(prior);
+      return this.#note(`platform ${stage} ${digest}`);
     }
     const prefix = legacy ? 'platform' : `platform ${stage}`;
     return this.#note(`${prefix} ${digest}`);
@@ -171,7 +171,9 @@ export class DecisionPath {
     const target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source
       : action.kind === 'goto' ? route(action.url) : '';
-    return this.platform(surface, action.kind === 'done' || action.kind === 'stuck' ? 'result' : 'choice', page.title, page.text, page.controls, page.fields, action.kind, target);
+    const stage = action.kind === 'stuck' && action.missingControl ? 'missing-control'
+      : action.kind === 'done' || action.kind === 'stuck' ? 'result' : 'choice';
+    return this.platform(surface, stage, page.title, page.text, page.controls, page.fields, action.kind, target);
   }
 
   goal(name: string, seed: string, description: string): boolean {

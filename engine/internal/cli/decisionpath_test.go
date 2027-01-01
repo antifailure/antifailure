@@ -291,3 +291,11 @@ func TestAppiumReadinessMismatch(t *testing.T) {
 		require.Equal(t, "platform event 1: Appium unavailable or not ready before launch", firstEvent("browser", []string{prefix + pathID("ready")}, blocked))
 	}
 }
+
+func TestMissingOpeningControlDifference(t *testing.T) {
+	goal := "platform goal " + pathID("goal")
+	healthy := []string{goal, "platform choice " + pathID("choice")}
+	missing := []string{goal, "platform missing-control " + pathID("missing")}
+	require.Equal(t, "platform event 2: configured goal 1, opening control missing or ambiguous before click", firstEvent("browser", healthy, missing))
+	require.Contains(t, firstEvent("browser", missing, healthy), "opening control now available")
+}

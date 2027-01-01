@@ -1075,11 +1075,14 @@ test('approved desktop goals reopen the menu and compare the chosen result', asy
 });
 
 test('a missing named opening button blocks a written desktop task', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const path = new DecisionPath();
   const surface = scripted([screen({ controls: ['Cancel'] })]);
   const [result] = await runDesktop({
     app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface,
-    workflows: [{ name: 'save', description: 'Press Save.', expect: ['"Saved"'] }],
+    path, workflows: [{ name: 'save', description: 'Press Save.', expect: ['"Saved"'] }],
   });
   assert.equal(result!.outcome.verdict, 'blocked');
+  assert.match(path.events.at(-1)!, /^platform missing-control [a-f0-9]{64}$/);
   assert.deepEqual(surface.acted, []);
 });

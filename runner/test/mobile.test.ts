@@ -803,13 +803,16 @@ test('Appium disappearing on replay retains a blocked result and the first diffe
 });
 
 test('a missing named opening button blocks a written phone task', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const path = new DecisionPath();
   const server = await appium(0, PHONE_LOADING, phoneJournal('other'));
   try {
     const [result] = await runMobile({
       platform: fixturePhone, serverURL: server.url, artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
-      workflows: [{ ...READ_ON_PHONE, description: 'Press Save.' }],
+      path, workflows: [{ ...READ_ON_PHONE, description: 'Press Save.' }],
     });
     assert.equal(result!.outcome.verdict, 'blocked');
+    assert.match(path.events.at(-1)!, /^platform missing-control [a-f0-9]{64}$/);
   } finally {
     server.close();
   }
