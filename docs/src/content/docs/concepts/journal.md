@@ -95,7 +95,11 @@ cannot see there that a state file came with the archive, so it believes that fi
 
 ## When two checkouts share a name
 
-An environment's name comes from the project name and the branch. Two clones of one
+An environment's name comes from the project name and the branch. A CI job for a pull
+request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses `pr:` and the number, such
+as `pr:42`, in place of the branch. No branch can have that name, because git allows no
+colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
+the branch. `AF_BRANCH` sets another name for every command. Two clones of one
 project, or two projects with the same name, get the same name on the same branch.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a

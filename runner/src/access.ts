@@ -129,7 +129,6 @@ export async function openAs<S extends AccessSession>(
     try {
       login = await signIn(session.page(), persona, {
         baseURL: job.baseURL,
-        ...(persona.signInPath ? { signInPath: persona.signInPath } : {}),
         ...(job.inbox ? { inbox: job.inbox } : {}),
       });
     } catch (err) {

@@ -336,6 +336,54 @@ func TestUploadEvidence_SendsNothingWhenThisMachineSaysLocal(t *testing.T) {
 	require.Empty(t, cp.uploads)
 }
 
+// A fork's code decides what its pages show, on every system and not only where
+// GitHub's event says so. github.fork_policy: always lets such a run happen.
+func TestUploadEvidence_KeepsTheRecordingsOfAForkOnEverySystem(t *testing.T) {
+	azure := map[string]string{
+		"TF_BUILD": "True", "SYSTEM_PULLREQUEST_PULLREQUESTID": "42", "SYSTEM_PULLREQUEST_TARGETBRANCH": "refs/heads/main",
+	}
+	jenkins := map[string]string{"JENKINS_URL": "https://ci.example/", "CHANGE_ID": "42", "CHANGE_TARGET": "main"}
+	github := func(head string) map[string]string {
+		event := filepath.Join(t.TempDir(), "event.json")
+		require.NoError(t, os.WriteFile(event, []byte(`{"number":42,"pull_request":{"number":42,"head":{"sha":"abc","repo":{"full_name":"`+
+			head+`"}},"base":{"ref":"main"}},"repository":{"full_name":"acme/shop","default_branch":"main"}}`), 0o600))
+		return map[string]string{
+			"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": event,
+			"GITHUB_BASE_REF": "main", "GITHUB_REF": "refs/pull/42/merge",
+		}
+	}
+	for name, c := range map[string]struct {
+		vars map[string]string
+		kept string // why nothing was sent, or empty when the recordings are sent
+	}{
+		"GitLab, a fork":                {changed(gitlabMR(), "CI_MERGE_REQUEST_SOURCE_PROJECT_ID", "99"), "this merge request comes from a fork"},
+		"GitLab, not said":              {changed(gitlabMR(), "CI_MERGE_REQUEST_SOURCE_PROJECT_ID", ""), "GitLab CI did not say whether this merge request comes from a fork"},
+		"Azure, a fork":                 {changed(azure, "SYSTEM_PULLREQUEST_ISFORK", "True"), "this pull request comes from a fork"},
+		"Azure, not said":               {azure, "Azure Pipelines did not say whether this pull request comes from a fork"},
+		"Jenkins, a fork":               {changed(jenkins, "CHANGE_FORK", "stranger"), "this pull request comes from a fork"},
+		"GitHub, a fork":                {github("stranger/shop"), "this pull request comes from a fork"},
+		"GitLab, the repository's own":  {gitlabMR(), ""},
+		"Azure, the repository's own":   {changed(azure, "SYSTEM_PULLREQUEST_ISFORK", "False"), ""},
+		"Jenkins, the repository's own": {jenkins, ""},
+		"GitHub, the repository's own":  {github("acme/shop"), ""},
+		"Azure, a push to a branch":     {map[string]string{"TF_BUILD": "True", "BUILD_SOURCEBRANCH": "refs/heads/main"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noWaiting(t)
+			cp := newFakeControlPlane(t)
+			notes := newEvidenceRun(t, cp.srv.URL, c.vars).upload(t)
+			cp.mu.Lock()
+			defer cp.mu.Unlock()
+			if c.kept == "" {
+				require.Len(t, cp.uploads, 3, "%v", notes)
+				return
+			}
+			require.Equal(t, []string{"the run's recordings stayed on this machine, because " + c.kept}, notes)
+			require.Empty(t, cp.uploads)
+		})
+	}
+}
+
 func TestUploadEvidence_SaysNothingWithNoControlPlane(t *testing.T) {
 	run := newEvidenceRun(t, "", nil)
 	require.Nil(t, run.upload(t))

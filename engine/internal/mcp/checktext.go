@@ -106,6 +106,8 @@ var ruleTexts = map[string]ruleText{
 		readInTerminal},
 	env.RuleInvariantHealed: {"A data rule was broken for a while during the workflows.",
 		"If the data may never look like this, make the change in one transaction and add always: true to the rule. If it may for a moment, give the rule a timeout. " + readInTerminal},
+	env.RuleServerError: {"A page answered with an error of the server while a task went on and passed.",
+		"Open read_service_logs with find_tools. If the task is meant to meet this error, nothing has to change."},
 	env.RuleMustHappen: {"Something that this run was meant to do did not happen, or nobody could see whether it did.",
 		"Check that a workflow still reaches it. " + readInTerminal},
 	"cleanup": {"Something was left behind when the copy was deleted.",

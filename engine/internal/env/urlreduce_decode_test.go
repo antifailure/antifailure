@@ -103,3 +103,19 @@ func TestReduceObservedRequestsKeepsAnAbsentObservationAbsent(t *testing.T) {
 		t.Fatalf("nil exploration requests came back as %#v", got)
 	}
 }
+
+// A page that failed is reported by its address, which can hold what a sign in minted.
+func TestDecodeTestReport_ReducesTheAddressOfAPageThatFailed(t *testing.T) {
+	report, err := decodeTestReport([]byte(`{"results":[{"workflow":"reports","serverErrors":[
+		{"page":"/reports","status":500},
+		{"page":"/reset/3f2504e0-4f89-41d3-9a0c-0305e82c3301?key=3f2504e0-4f89-41d3-9a0c-0305e82c3301","status":502},
+		{"page":"","status":503}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := report.Results[0].ServerErrors
+	if len(got) != 3 || got[0] != (ServerError{"/reports", 500}) || !strings.HasPrefix(got[1].Page, "/reset/:token") ||
+		strings.Contains(got[1].Page, "3f2504e0") || got[2] != (ServerError{"/:token", 503}) {
+		t.Fatalf("%+v", got)
+	}
+}

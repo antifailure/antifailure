@@ -472,6 +472,21 @@ func TestRehearse_DetectsARewriteFromTheDatabaseRatherThanTheStatement(t *testin
 	require.Contains(t, r.Explain(), "rewrote")
 }
 
+// The gate looks a rewritten table up under this name, among the locks and the row counts.
+func TestRehearse_NamesARewrittenTableAsTheCatalogueDoes(t *testing.T) {
+	db, done := requireDatabase(t, "insightsrewritename")
+	defer done()
+	_, err := db.conn.Exec(context.Background(),
+		`CREATE TABLE "Order" (n int); CREATE SCHEMA old; CREATE TABLE old."lines, v1.0" (n int)`)
+	require.NoError(t, err)
+
+	r := rehearse(t, db, map[string]string{
+		"001_widen.sql": `ALTER TABLE "Order" ALTER COLUMN n TYPE bigint; ALTER TABLE old."lines, v1.0" ALTER COLUMN n TYPE bigint;`,
+	})
+	require.False(t, r.Failed, r.Error)
+	require.Equal(t, []string{"Order", "lines, v1.0"}, r.Rewrote())
+}
+
 func TestRehearse_DoesNotClaimARewriteWhenPostgresSkipsIt(t *testing.T) {
 	db, done := requireDatabase(t, "insightsnorewrite")
 	defer done()

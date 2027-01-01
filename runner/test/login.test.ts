@@ -386,3 +386,23 @@ test('signInWithLink with plain Error from waitFor returns blocked with fixed en
   assert.equal(result.detail, 'The environment could not make the sign in for owner.');
   assert.ok(!result.detail.includes('CODE-CANARY-3'), 'canary must not appear in detail');
 });
+
+test('a page with an address field and no sign of a sign in is tried last, not refused', async () => {
+  // Nothing here recognises the button on any page. The first page with the
+  // field is still the best there is, once the others have been looked at.
+  const page = new FakePage(/dashboard/i);
+  page.signInAt = ['/start', '/signin'];
+  const asked: string[] = [];
+  const shy = Object.assign(page, {
+    async has(field: RegExp) {
+      return field.source !== FIELD.password.source
+        && (page.signInAt ?? []).some((path) => page.current.endsWith(path));
+    },
+    async beside() { asked.push(new URL(page.current).pathname); return false; },
+    async text() { return 'Dashboard'; },
+  });
+  const result = await signIn(shy, owner, { baseURL: 'https://app.test', signInPath: '/start' });
+  assert.equal(result.ok, true, result.detail);
+  assert.deepEqual(asked.slice(0, 2), ['/start', '/signin'], 'every page with the field was asked');
+  assert.equal(page.visited.at(-1), 'https://app.test/start');
+});
