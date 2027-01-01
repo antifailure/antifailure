@@ -121,6 +121,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/termimg` draws real images in a terminal, and says plainly when it cannot.
 - `engine/internal/testutil/branchowner` checks that a built in datastore gives a branch only to the checkout that made it, against a real server.
 - `engine/internal/testutil/fakes` holds the shared test doubles CONTRIBUTING.md promises: fakes for the engine's external dependencies that can inject faults.
+- `engine/internal/testutil/owncomputer` lets a test run af as on somebody's own computer, also when a CI job runs the test.
 - `engine/internal/textwrap` breaks a line of prose to fit a terminal.
 - `engine/internal/traffic` answers the question a load test could not ask: of everything production serves, how much of it does this run actually send.
 - `engine/internal/uiinspect` holds what an inspection of the interface found, and what each finding does to a check.

@@ -73,7 +73,13 @@ test('what every page shares is said once, and what each page has is not', () =>
   assert.equal(gather(on('dead_control', 'a', 'b', 'c')).length, 3);
 });
 
-test('second tries begin while the last first ones still go, a few in all, the longest first', async () => {
+// On a clock of its own: how long each one took decides the order, and a machine that
+// stands still for a moment would change that.
+test('second tries begin while the last first ones still go, a few in all, the longest first', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let over = false;
+  const clock = (async () => { while (!over) { await new Promise((r) => setImmediate(r)); ctx.mock.timers.tick(5); } })();
+  ctx.after(async () => { over = true; await clock; });
   const log: string[] = []; let going = 0; let most = 0;
   const act = async (name: string, ms: number) => { log.push(name); going++; if (name.startsWith('again')) most = Math.max(most, going); await new Promise((r) => setTimeout(r, ms)); going--; log.push(`${name} over`); };
   const items = [['long', 1_000], ['a', 100], ['b', 160], ['c', 220], ['d', 280], ['e', 20], ['f', 20]] as const;
@@ -194,6 +200,7 @@ test('one that never stops refusing is said to be unjudged, and still not blamed
 });
 
 // Like a page that hides what stands below a late answer, and gives up after a while.
+// Time is what this is not about: a slow machine needed more than 40 seconds for the page.
 const jumps = async (refuse: (load: number) => boolean, late = 0) => {
   const loads = new Set<string>(); let refused = 0;
   const app: Server = createServer((q, r) => {
@@ -207,15 +214,16 @@ const jumps = async (refuse: (load: number) => boolean, late = 0) => {
   });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
   try {
-    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, maxMs: 40_000, conditions: [] } });
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, maxMs: 180_000, conditions: [] } });
+    assert.deepEqual(r.missing.filter((m) => /time ran out/i.test(m)), [], 'the inspection had the time it needs');
     return { refused, seen: [r.findings.some((f) => f.kind === 'layout_shift'), r.missing.filter((m) => /^How far .*not judged/.test(m)).length] };
   } finally { app.closeAllConnections(); app.close(); }
 };
-test('a page that jumps because the inspection held its answer back is not blamed, and that is said once', { timeout: 90_000 }, async () => {
+test('a page that jumps because the inspection held its answer back is not blamed, and that is said once', { timeout: 240_000 }, async () => {
   const r = await jumps(() => true); assert.ok(r.refused > 1, 'the control: more than one load was held'); assert.deepEqual(r.seen, [false, 1]);
 });
-test('a page that jumps by itself is reported', { timeout: 90_000 }, async () => assert.deepEqual((await jumps(() => false, 1_000)).seen, [true, 0]));
-test('and also when only its first load was held', { timeout: 90_000 }, async () => {
+test('a page that jumps by itself is reported', { timeout: 240_000 }, async () => assert.deepEqual((await jumps(() => false, 1_000)).seen, [true, 0]));
+test('and also when only its first load was held', { timeout: 240_000 }, async () => {
   const r = await jumps((n) => n === 1, 1_000); assert.equal(r.refused, 1, 'the control'); assert.deepEqual(r.seen, [true, 0]);
 });
 

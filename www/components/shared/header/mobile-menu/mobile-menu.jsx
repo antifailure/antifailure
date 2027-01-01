@@ -13,6 +13,7 @@ import { cn } from '@/utils/cn';
 import Burger from '@/components/shared/header/burger';
 import MenuBanner from '@/components/shared/header/menu-banner';
 import MenuFeatureCards from '@/components/shared/header/menu-feature-cards';
+import ToolMark from '@/components/shared/header/tool-mark';
 import { useHeaderActions, useHeaderMenus } from '@/components/shared/use-site-menus';
 
 const ANIMATION_DURATION = 0.2;
@@ -60,7 +61,10 @@ const MobileMenuItem = ({ id: menuId, text, href, sections }) => {
                   {sections.map(({ id: sectionId, title, items, variant }) => (
                     <li
                       key={sectionId}
-                      className={cn(variant === 'cards' && 'flex flex-col md:col-span-full')}
+                      className={cn(
+                        variant === 'cards' && 'flex flex-col md:col-span-full',
+                        variant === 'tools' && 'col-span-full'
+                      )}
                     >
                       {title && (
                         <h3 className="mb-5 text-[10px] leading-none tracking-snug text-gray-new-50 uppercase">
@@ -74,15 +78,19 @@ const MobileMenuItem = ({ id: menuId, text, href, sections }) => {
 
                         />
                       ) : (
-                        <ul className="flex flex-col gap-5">
-                          {items.map(({ id, title, description, href: to, isExternal }) => (
+                        <ul className={cn('flex flex-col gap-5', variant === 'tools' && 'grid grid-cols-[auto_auto] gap-x-4 gap-y-0')}>
+                          {items.map(({ id, title, description, href: to, icon, isExternal }) => (
                             <li key={id}>
                               <Link
-                                className="grid gap-y-2 text-[13px] leading-tight tracking-snug text-gray-new-40 dark:text-gray-new-60"
+                                className={cn(
+                                  'grid gap-y-2 text-[13px] leading-tight tracking-snug text-gray-new-40 dark:text-gray-new-60',
+                                  variant === 'tools' && 'h-11 content-center'
+                                )}
                                 to={to}
                                 isExternal={isExternal}
                               >
                                 <span className="flex items-center gap-x-2 text-lg leading-none font-medium tracking-extra-tight text-black-pure dark:text-white sm:text-base">
+                                  {icon && <ToolMark file={icon} />}
                                   {title}
                                 </span>
 
@@ -131,7 +139,7 @@ const MobileMenu = () => {
           }}
         >
           <div
-            className={cn('relative h-full pt-14 pb-[101px] sm:pb-[125px]', {
+            className={cn('relative h-full pt-14 pb-[165px] sm:pb-[141px]', {
               'pt-[104px]': hasTopbar,
             })}
           >
@@ -140,13 +148,18 @@ const MobileMenu = () => {
                 <MobileMenuItem key={item.id} {...item} />
               ))}
             </ul>
-            <div className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-gray-new-94 bg-white p-8 dark:border-gray-new-20 dark:bg-black-pure sm:grid-cols-1 sm:p-5">
+            <div className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-gray-new-94 bg-white p-8 dark:border-gray-new-20 dark:bg-black-pure sm:gap-x-3 sm:p-5">
               {actions.map(({ id, text, href }, index) => (
                 <Button
                   key={id}
-                  className={cn('h-11 px-[18px]', index === 0 && 'border border-gray-new-40')}
+                  className={cn(
+                    'h-11 px-[18px]',
+                    index < actions.length - 1
+                      ? 'border border-gray-new-40'
+                      : actions.length % 2 === 1 && 'col-span-2'
+                  )}
                   to={href}
-                  theme={index === 0 ? 'transparent' : 'white-filled-multi'}
+                  theme={index < actions.length - 1 ? 'transparent' : 'white-filled-multi'}
                   size="xxs"
                 >
                   <span data-cms-key={`header.actions.${id}.text`}>{text}</span>

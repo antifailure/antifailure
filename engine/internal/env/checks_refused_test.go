@@ -12,6 +12,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -44,7 +45,7 @@ func TestRunChecks_CheckNamingAnEgressCredentialIsBlocked(t *testing.T) {
 	// git history to hold, so on a CI pull_request run, where GITHUB_BASE_REF is
 	// set, every check was blocked for the missing base instead of for what
 	// this test is about. checks_base_test.go covers the pull request path.
-	t.Setenv("GITHUB_BASE_REF", "")
+	owncomputer.Use(t)
 	t.Setenv("FOO_BAR_BAZ", "egress-credential-value-0001")
 	marker := filepath.Join(t.TempDir(), "ran")
 
@@ -72,7 +73,7 @@ func TestRunChecks_PrintedValueOfADeclaredNameIsRedacted(t *testing.T) {
 	}
 	const value = "plain-looking-value-98765"
 	// Outside a pull request, as above.
-	t.Setenv("GITHUB_BASE_REF", "")
+	owncomputer.Use(t)
 	t.Setenv("PLAIN_SETTING_NAME", value)
 
 	m := &schema.Manifest{Name: "shop", Checks: []schema.Check{{

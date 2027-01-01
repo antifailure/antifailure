@@ -72,12 +72,14 @@ after(async () => { await answerWithin('closing the browser', 60_000, browser.cl
 
 // Everybody walks with the same account. Once one of them has turned the timer on, the
 // button is gone for the rest, on a page that also lists a run that failed last week.
+// What the page says late, it says when told to: after the walk has read what stood there
+// before its last step. On a clock a slow machine read it too late, and it was old.
 test('a button that did its work earlier is not broken because the page lists an old failure', LONG, async () => {
   const run = async (later: string) => {
     let on = false;
     const app = createServer((q, r) => {
       if (q.url === '/api/on') { on = true; r.end('{}'); return; }
-      const late = `<script>setTimeout(()=>{o.textContent='${later}'},700)</script>`;
+      const late = `<script>window.late=()=>{o.textContent='${later}'}</script>`;
       r.writeHead(200, { 'content-type': 'text/html' });
       r.end(`<!doctype html><html lang="en"><body>${q.url === '/alerts' ? `<h1>Alerts</h1><p>Monday: the run failed.</p><p id="o"></p>${on ? `<button>Turn off</button>${later ? late : ''}` : `<button onclick="fetch('/api/on').then(()=>location.reload())">Turn on</button>`}` : '<h1>Home</h1><a href="/alerts">Alerts</a>'}</body></html>`);
     });
@@ -85,7 +87,13 @@ test('a button that did its work earlier is not broken because the page lists an
     try {
       const map = await mapFlows({ open, starts: [`http://127.0.0.1:${(app.address() as { port: number }).port}/`], seed: 's' });
       const t = map.transitions.find((x) => x.action.name === 'Turn on')!; assert.ok(on && t?.to, 'the control: the map turned it on');
-      const r = await takeWalks({ open, map: { ...map, transitions: [t] }, changed: ['/alerts'], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 1 });
+      const told = async () => {
+        const w = await open(); const [did, read] = [w.watch.did.bind(w.watch), w.pw.evaluate.bind(w.pw) as (f: () => unknown) => Promise<unknown>]; let due = false;
+        w.watch.did = (action: string) => { did(action); due = true; };
+        w.pw.evaluate = (async (f: () => unknown) => { const got = await read(f); if (due) { due = false; await read(() => (window as unknown as { late?: () => void }).late?.()); } return got; }) as typeof w.pw.evaluate;
+        return w;
+      };
+      const r = await takeWalks({ open: told, map: { ...map, transitions: [t] }, changed: ['/alerts'], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 1 });
       assert.equal(r.walks, 1, 'the control: the walk was taken');
       return r.observations.map((f) => `${f.kind} ${f.control ?? ''}`);
     } finally { app.closeAllConnections(); app.close(); }
