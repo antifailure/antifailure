@@ -86,6 +86,10 @@ func TestCopyQueueThirdRoute(t *testing.T) {
 	require.Zero(t, uncached.Pending)
 	require.Equal(t, len(paths), uncached.Started)
 	require.Equal(t, full.Routes, uncached.Results)
+	results := uncached.checks()
+	require.Equal(t, check.VerdictFail, results[2].Verdict)
+	require.Contains(t, results[2].Detail, "wrong recipient")
+	require.Equal(t, check.VerdictPass, results[0].Verdict)
 	var changed copyProgress
 	changed.run(paths, store, "changed", "order-bank", opts, m, func(*journeyFile) error { return errors.New("interrupted") })
 	require.Zero(t, changed.Resumed)
@@ -99,4 +103,17 @@ func TestBlockedDelivery(t *testing.T) {
 	require.True(t, blockedDelivery(results))
 	results[1].Verdict = check.VerdictFail
 	require.False(t, blockedDelivery(results))
+}
+
+func TestOrdinaryDeliveryPlan(t *testing.T) {
+	m := orderCopy().m
+	for _, command := range []string{"af test", "af ci"} {
+		full := everything(m, false)
+		isolated, name := deliveryPlan(m, full, checkOptions{command: command})
+		require.Equal(t, "order-bank", name)
+		require.Equal(t, []string{"order-submit", "order-bank", "order-count", "order-delivery"}, isolated.Only)
+		full.Checks = []string{"order-bank"}
+		_, name = deliveryPlan(m, full, checkOptions{command: command})
+		require.Empty(t, name)
+	}
 }

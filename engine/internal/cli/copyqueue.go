@@ -125,3 +125,52 @@ func blockedDelivery(results []check.Result) bool {
 	}
 	return false
 }
+
+// The ordinary run keeps its full plan (including policy and migration
+// checks). Only the isolated confirmations use the narrower replay plan.
+func deliveryPlan(m *schema.Manifest, plan checkPlan, opts checkOptions) (checkPlan, string) {
+	if opts.decisions != nil || !plan.App || len(m.Checks) < 2 || opts.command == "af test" && opts.branch != "" {
+		return checkPlan{}, ""
+	}
+	scope := "app"
+	if plan.Feature != "" {
+		scope = plan.Scope
+	}
+	isolated, err := decisionPlan(m, CheckOptions{Scope: scope})
+	if err != nil || len(isolated.Only) < 3 || len(plan.Only) > 0 && !slices.Equal(plan.Only, isolated.Only) {
+		return checkPlan{}, ""
+	}
+	for _, name := range isolated.Only[1:] {
+		if plan.Checks != nil && !slices.Contains(plan.Checks, name) {
+			return checkPlan{}, ""
+		}
+	}
+	adapter, err := selectedAdapter(m, isolated)
+	if err != nil {
+		return checkPlan{}, ""
+	}
+	return isolated, adapter
+}
+
+func (p copyProgress) checks() []check.Result {
+	var results []check.Result
+	for i, route := range p.Results {
+		result := check.Result{Name: fmt.Sprintf("isolated route %d", i+1), Verdict: check.VerdictPass, Detail: "Verified on a fresh copy"}
+		if route.Copy.Verdict == report.VerdictFail {
+			result.Verdict = check.VerdictFail
+			result.Detail = "Failed on a fresh copy"
+			for _, label := range route.Copy.Notifications {
+				if label == "wrong recipient" {
+					result.Detail = "Notification delivered to the wrong recipient on a fresh copy"
+					break
+				}
+			}
+		}
+		results = append(results, result)
+	}
+	if p.Pending > 0 {
+		results = append(results, check.Result{Name: "isolated routes", Verdict: check.VerdictBlocked,
+			Detail: fmt.Sprintf("%d routes could not be verified on fresh copies", p.Pending)})
+	}
+	return results
+}

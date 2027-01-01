@@ -463,6 +463,11 @@ func runPhases(
 	}
 	out.Plan = out.Plan.withFeatureMigrations(m, os.DirFS(root))
 	plan := out.Plan
+	isolated, adapter := deliveryPlan(m, plan, opts)
+	if adapter != "" {
+		plan.pathSelection = &check.PathSelection{Collect: true}
+		opts.decisions = &env.DecisionPath{}
+	}
 	tree := runTree{plan, run, m}
 	tree.start()
 	// Decision runs name their tasks to avoid unrelated probes. They still
@@ -576,6 +581,24 @@ func runPhases(
 		// verdict are in the run that gets written.
 		pending.join(e, run)
 		tearDown()
+		if adapter != "" && len(plan.pathSelection.Endings) > 1 && !blockedDelivery(out.Checks) {
+			// One worker can choose a healthy sibling from a shared queue.
+			// Confirm each ending before computing findings or writing the report.
+			paths := plan.pathSelection.Endings
+			settings := CheckOptions{Scope: isolated.Scope, Attempts: opts.attempts, Runner: opts.runner}
+			discovery := *out
+			discovery.Plan = isolated
+			var progress copyProgress
+			progress.run(paths, nil, "", adapter, settings, m, func(record *journeyFile) error {
+				return record.confirmCopy(ctx, e, root, m, isolated, settings, &discovery)
+			})
+			results := progress.checks()
+			out.Checks = append(out.Checks, results...)
+			run.Checks = append(run.Checks, reportChecks(results, e.Clock.Now())...)
+			if progress.Pending > 0 {
+				run.RequiredBlocked++
+			}
+		}
 		addLeftover(e, run, inspected.leftover)
 		addLeftoverOf(e, run, "records environment", records.leftover)
 		addLeftoverOf(e, run, "migration base", migrationLeft)
