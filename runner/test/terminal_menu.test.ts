@@ -164,18 +164,21 @@ test('a new receipt above a stationary repeated line survives a redraw', async t
 test('opening choices require fresh, unambiguous approval and never use a saved key', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'af-open-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const run = async (screen: string, expected?: string[], alternativeControls = ['Delivery']) => {
+  const run = async (screen: string, expected?: string[], alternativeControls = ['Delivery'], receipt = 'Finished') => {
     writeFileSync(join(cwd, 'screens'), JSON.stringify([screen]));
     writeFileSync(join(cwd, 'keys'), '');
     const path = new DecisionPath(expected);
     const [result] = await runTerminal({ cwd, path, workflows: [{
       name: 'fulfillment', command: process.execPath, args: ['-e', reader],
-      control: 'Pickup', alternativeControls, expect: ['"Finished"'], never: ['FATAL'],
+      control: 'Pickup', alternativeControls, expect: [JSON.stringify(receipt)], never: ['FATAL'],
       screen: { rows: 24, cols: 80 }, maxMs: 8000,
     }] });
     return { keys: readFileSync(join(cwd, 'keys'), 'utf8'), path, outcome: result!.outcome };
   };
   const menu = '6. Pickup\n3. Delivery\n5. Delete';
+  const stale = await run('Old receipt' + '\n'.repeat(30) + menu, undefined, ['Delivery'], 'Old receipt');
+  assert.equal(stale.keys, '63');
+  assert.notEqual(stale.outcome.verdict, 'pass');
   const saved = await run(menu);
   assert.equal(saved.keys, '63');
   assert.equal(saved.outcome.verdict, 'pass', saved.outcome.detail);

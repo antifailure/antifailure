@@ -691,7 +691,7 @@ async function driveOnAScreen(
   let lastRecorded = '';
   const capture = () => {
     const now = screen.screen();
-    shown.push(now);
+    shown.push(opening ? screen.everything() : now);
     // Only a screen that CHANGED and has something on it is worth a step. A
     // program that ignores a key would otherwise fill the report with the same
     // grid ten times over, and a program that has restored the terminal on its
