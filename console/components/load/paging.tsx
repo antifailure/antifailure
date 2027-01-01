@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { Button } from "@/components/ui";
 import { LIST_CAP, type Windowed } from "@/lib/load";
-import { latestWins } from "@/lib/latest";
+import { latestWins, sameDeps } from "@/lib/latest";
 
 /**
  * A list that says how much of itself you are looking at.
@@ -37,7 +37,8 @@ import { latestWins } from "@/lib/latest";
  * gap is shorter than a frame; at four hundred milliseconds, an ordinary
  * hosted round trip, it is a flash of nothing every time somebody starts a
  * run. A dependency changing IS a new subject and does blank, because the rows
- * on screen are then about something else.
+ * on screen are then about something else. It blanks from the first render
+ * after the change, not from the effect that asks again.
  */
 interface Windowing<T> {
   status: "loading" | "ready" | "error";
@@ -73,6 +74,8 @@ export function useWindow<T>(
   }>({ status: "loading", items: [], error: null, more: false, limit: initialLimit });
   const [widening, setWidening] = useState(false);
   const [widenError, setWidenError] = useState<string | null>(null);
+  /** The dependencies the state above belongs to. */
+  const [subject, setSubject] = useState([...deps, initialLimit]);
 
   const alive = useRef(true);
   const run = useRef(fetch);
@@ -138,6 +141,7 @@ export function useWindow<T>(
     alive.current = true;
     loaded.current = false;
     setWidening(false);
+    setSubject([...deps, initialLimit]);
     fetchAt(initialLimit, true);
     return () => {
       alive.current = false;
@@ -147,14 +151,15 @@ export function useWindow<T>(
 
   const widen = useCallback(() => fetchAt(LIST_CAP, false), [fetchAt]);
 
+  const stale = !sameDeps(subject, [...deps, initialLimit]);
   return {
-    status: state.status,
-    items: state.items,
-    error: state.error,
-    more: state.more,
-    atCap: state.limit >= LIST_CAP,
-    widening,
-    widenError,
+    status: stale ? "loading" : state.status,
+    items: stale ? [] : state.items,
+    error: stale ? null : state.error,
+    more: !stale && state.more,
+    atCap: !stale && state.limit >= LIST_CAP,
+    widening: !stale && widening,
+    widenError: stale ? null : widenError,
     widen,
     // Not a blanking reload. Somebody who has just started a run is looking at
     // the table it is about to appear in, and replacing it with a skeleton to

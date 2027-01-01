@@ -153,12 +153,22 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 	}
 	// With several web services one can fail and the others still have an answer.
 	if r.report != nil {
+		if r.report.VisitorOnly {
+			run.VisitorsOnly()
+		}
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
 		for _, s := range uiinspect.Summaries(r.report, ui) {
 			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
 		}
+		for _, s := range uiinspect.StillLoading(r.report) {
+			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
+		}
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
+		for _, u := range uiinspect.NotAsked(r.report) {
+			u.Reason = e.Redactor.String(u.Reason)
+			run.Unfinished = append(run.Unfinished, u)
 		}
 		// A note of its own, because a long note loses its end in the comment.
 		for _, n := range r.report.NotOpened {

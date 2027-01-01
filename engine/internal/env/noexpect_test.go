@@ -25,6 +25,7 @@ func openingServer(t *testing.T) *httptest.Server {
 		text   string
 	}{
 		"/fine":    {200, "<h1>Orders</h1><p>Ada Lovelace</p>"},
+		"/login":   {200, "<form><button>Sign in</button></form>"},
 		"/crashed": {500, "<h1>This page could not load</h1>"},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,4 +103,17 @@ func TestAWorkflowWithNoExpectGetsANormalAnswerFromTheRealRunner(t *testing.T) {
 	out, err := o.invokeRunner(context.Background(), runner, openingJob(t, o, openingServer(t).URL))
 	require.NoError(t, err)
 	requireNormalAnswers(t, byWorkflow(t, out))
+}
+
+func TestOpeningTheStartPageLeavesTheFormAlone(t *testing.T) {
+	runner := requireRunner(t)
+	o := orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app", Workflows: []schema.Workflow{
+		{Name: "home", Description: "Open the start page.", StartPath: "/login"},
+	}})
+	out, err := o.invokeRunner(t.Context(), runner, openingJob(t, o, openingServer(t).URL))
+	require.NoError(t, err)
+	r := byWorkflow(t, out)["home"]
+	require.Equal(t, "unverified", r.Outcome.Verdict)
+	require.Contains(t, r.Visited, "/login")
+	require.NotContains(t, strings.Join(r.Steps, "\n"), "Press ")
 }

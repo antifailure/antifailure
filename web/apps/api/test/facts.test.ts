@@ -121,6 +121,7 @@ test('each gap kind in the engine has a report that produces that gap', async ()
     gapSkipped: [{ Skipped: 'Refused' }, 'Refused'],
     gapStopped: [{ Stopped: 'Stopped' }, 'Stopped'],
     gapUnfinished: [{ unfinished: [{ check: 'Restore' }] }, 'Restore'],
+    gapNotCompared: [{ unfinished: [{ check: 'Problems not compared', reason: 'The manifest changed' }] }, 'The manifest changed'],
     gapNeverRan: [{ Declared: 2 }, '2 returned'],
     gapNoWorkflow: [{ Declared: 0 }, 'No tasks'],
     gapWorkflow: [{ Workflows: [{ Name: 'Buy', Verdict: 'blocked' }] }, 'Buy'],

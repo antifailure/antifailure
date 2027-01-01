@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/personas"
 )
 
 // Verification reads back every column of every table and looks for anything
@@ -177,6 +179,14 @@ type Report struct {
 	// Kept names the columns that hold what production holds and are not plainly
 	// harmless.
 	Kept []KeptColumn `json:"kept,omitempty"`
+	// Applied records the original decisions, before the scan reads the replacements.
+	// See PackApplied.
+	Applied string `json:"applied,omitempty"`
+	// Sessions says which tables that hold sign ins were emptied before this golden
+	// was published, and which were left. Nil for one made before that was done.
+	Sessions *personas.EmptiedSessions `json:"sessions,omitempty"`
+	// Limits are the time limits of production, for the test of a migration on this copy.
+	Limits *ProductionLimits `json:"production_limits,omitempty"`
 }
 
 // ReplacedKeys says how many different keys inside the JSON of a column were replaced,

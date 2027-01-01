@@ -195,7 +195,7 @@ func explainDatabase(m *schema.Manifest, width int) string {
 	fmt.Fprintf(&b, "  masking      %s\n", value(d.MaskingRules+
 		" if present, else the built in rules", 15, width))
 	if d.Migrations != nil {
-		ledger := "the ledger probed at schema_migrations or migrations"
+		ledger := "pending read from the migration tool's own table"
 		if d.Migrations.Table != "" {
 			ledger = "pending read from " + d.Migrations.Table
 		}
@@ -532,6 +532,18 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 		for _, g := range m.Explore.Goals {
 			fmt.Fprintf(&b, "  %-24s as %-14s seed %s, up to %d steps\n",
 				g.Name, g.Persona, g.Seed, g.Budget.Steps)
+		}
+	}
+
+	if ui := m.UI; ui != nil {
+		b.WriteString("\nInterface\n")
+		switch {
+		case !deref(ui.Enabled):
+			b.WriteString("  off\n")
+		case ui.Duration != "":
+			fmt.Fprintf(&b, "  limit        %s\n", ui.Duration)
+		default:
+			fmt.Fprintf(&b, "  time         %s\n", value(DefaultUIDuration+", up to "+DefaultUILimit+" to finish page checks", 15, width))
 		}
 	}
 

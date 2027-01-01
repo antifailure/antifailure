@@ -550,8 +550,8 @@ func TestBuildpacks_GenerateSomethingThatActuallyBuilds(t *testing.T) {
 				Service: tc.name, Context: c, EnvID: "env-buildpack", Dockerfile: bp.Dockerfile,
 			})
 			if err != nil {
-				t.Fatalf("the generated Dockerfile does not build:\n%s\n\n%s",
-					bp.Dockerfile, strings.Join(res.Log, "\n"))
+				t.Fatalf("the generated Dockerfile does not build: %v\n%s\n\n%s",
+					err, bp.Dockerfile, strings.Join(res.Log, "\n"))
 			}
 			require.NotEmpty(t, res.ImageRef)
 		})

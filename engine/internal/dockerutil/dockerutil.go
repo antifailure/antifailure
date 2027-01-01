@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -482,16 +483,80 @@ func IsPortTaken(err error) bool {
 		strings.Contains(msg, "address already in use")
 }
 
-type containerStarter interface {
+// ContainerStarter is what starting a container again needs of Docker.
+type ContainerStarter interface {
+	ContainerInspect(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ContainerStart(context.Context, string, client.ContainerStartOptions) (client.ContainerStartResult, error)
+	NetworkConnect(context.Context, string, client.NetworkConnectOptions) (client.NetworkConnectResult, error)
 }
+
+// Networks are the ones a container was on before a start of it failed.
+type Networks map[string]*network.EndpointSettings
 
 // StartAgain gives a passing connection time to close. Clients already
 // know this container's address, so we cannot pick another port.
-func StartAgain(ctx context.Context, cli containerStarter, id string) error {
+//
+// Docker 29.0 to 29.9 takes a container off its network when a start fails on a taken
+// port. Every later start then succeeds, and the container has no port for the rest of
+// its life (https://github.com/moby/moby/issues/51758). So it is put back each time.
+//
+// had starts out empty. A caller that tries again after a failure passes the same one, so
+// that what this try could not put back is put back by the next. A container that was
+// taken off a network on purpose before the first try stays off it.
+func StartAgain(ctx context.Context, cli ContainerStarter, id string, had Networks) error {
+	c, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	maps.Copy(had, networksOf(c.Container))
+	return startAgain(ctx, cli, id, had)
+}
+
+// StartShared is StartAgain for a server that many runs share and that nothing takes off
+// its network on purpose. One that is on none was left so by an earlier failed start, and
+// is put back too, also while it runs. Nothing in it is lost.
+func StartShared(ctx context.Context, cli ContainerStarter, c container.InspectResponse) error {
+	had := networksOf(c)
+	if LostItsNetwork(c) {
+		// The network it was made for. Not NetworkName, which on Windows answers for a
+		// Windows Docker.
+		name := string(c.HostConfig.NetworkMode)
+		if name == network.NetworkDefault {
+			name = network.NetworkBridge
+		}
+		had = Networks{name: nil}
+		// Before the start: a stopped container needs no port to join.
+		if err := BackOnNetworks(ctx, cli, c.ID, had); err != nil && !IsPortTaken(err) {
+			return err
+		}
+	}
+	return startAgain(ctx, cli, c.ID, had)
+}
+
+// LostItsNetwork reports a container that is on no network and was made to be on one.
+func LostItsNetwork(c container.InspectResponse) bool {
+	if c.HostConfig == nil || c.NetworkSettings == nil || len(c.NetworkSettings.Networks) > 0 {
+		return false
+	}
+	mode := c.HostConfig.NetworkMode
+	return mode != "" && mode.IsPrivate() && !mode.IsNone()
+}
+
+func networksOf(c container.InspectResponse) Networks {
+	if c.NetworkSettings == nil {
+		return nil
+	}
+	return c.NetworkSettings.Networks
+}
+
+func startAgain(ctx context.Context, cli ContainerStarter, id string, had Networks) error {
 	until := time.Now().Add(10 * time.Second)
 	for {
 		_, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+		// After a start that worked as well: the one that failed can be another run's.
+		if err == nil || IsPortTaken(err) {
+			err = errors.Join(err, BackOnNetworks(ctx, cli, id, had))
+		}
 		if !IsPortTaken(err) || !time.Now().Before(until) {
 			return err
 		}
@@ -501,6 +566,42 @@ func StartAgain(ctx context.Context, cli containerStarter, id string) error {
 		case <-time.After(min(500*time.Millisecond, time.Until(until))):
 		}
 	}
+}
+
+// BackOnNetworks connects the container to each network of had that it is not on. For one
+// that somebody is removing the error is a conflict, and for one that is gone not found.
+func BackOnNetworks(ctx context.Context, cli ContainerStarter, id string, had Networks) error {
+	if len(had) == 0 {
+		return nil
+	}
+	now, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	var failed error
+	for name, was := range had {
+		if _, on := networksOf(now.Container)[name]; on {
+			continue
+		}
+		var how *network.EndpointSettings
+		if was != nil {
+			// What was asked for, without the addresses the last start got.
+			how = &network.EndpointSettings{
+				IPAMConfig: was.IPAMConfig, Links: was.Links, Aliases: was.Aliases,
+				DriverOpts: was.DriverOpts, GwPriority: was.GwPriority,
+			}
+		}
+		_, err := cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: id, EndpointConfig: how})
+		if err != nil && strings.Contains(err.Error(), "is marked for removal") {
+			// A start answers this with a conflict, and a connect with no kind of error.
+			err = cerrdefs.ErrConflict.WithMessage(err.Error())
+		}
+		// Another run can have been first.
+		if err != nil && !strings.Contains(err.Error(), "already exists in network") {
+			failed = errors.Join(failed, fmt.Errorf("putting the container back on the network %s: %w", name, err))
+		}
+	}
+	return failed
 }
 
 // maxPort is the last number that can be a TCP port.
@@ -514,9 +615,11 @@ func NewPortAllocator(from int, list listContainers) *PortAllocator {
 	return &PortAllocator{from: from, taken: map[int]bool{}, list: list}
 }
 
-// A container needs its port both before its first start and during an outage.
+// A container needs its port before its first start, while it runs and during an
+// outage. The ports of running ones are in here because one can stop between this
+// list and the listen probe. The value says that the container does not run.
 // A failed list leaves the usual listen probe and bind retries in place.
-func (a *PortAllocator) stoppedPorts(ctx context.Context) map[int]bool {
+func (a *PortAllocator) ourPorts(ctx context.Context) map[int]bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	list, err := a.list(ctx, client.ContainerListOptions{All: true, Filters: Filter()})
@@ -525,11 +628,11 @@ func (a *PortAllocator) stoppedPorts(ctx context.Context) map[int]bool {
 	}
 	held := make(map[int]bool)
 	for _, c := range list.Items {
-		if c.State == "running" || !IsOurs(c.Labels) {
+		if !IsOurs(c.Labels) {
 			continue
 		}
 		if p, err := strconv.Atoi(c.Labels[LabelHostPort]); err == nil && p > 0 && p <= maxPort {
-			held[p] = true
+			held[p] = held[p] || c.State != "running"
 		}
 	}
 	return held
@@ -540,11 +643,12 @@ func (a *PortAllocator) Free(ctx context.Context) (int, error) {
 	return a.Prefer(ctx, 0)
 }
 
-// Prefer tries a caller's reservation first unless another container needs it.
+// Prefer tries a caller's reservation first unless a stopped container needs it. A
+// running one may be the caller's own, which it is about to replace.
 func (a *PortAllocator) Prefer(ctx context.Context, preferred int) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	held := a.stoppedPorts(ctx)
+	held := a.ourPorts(ctx)
 	if preferred > 0 && preferred <= maxPort && !held[preferred] && !a.taken[preferred] {
 		a.taken[preferred] = true
 		return preferred, nil
@@ -562,7 +666,7 @@ func (a *PortAllocator) Prefer(ctx context.Context, preferred int) (int, error) 
 			"range", fmt.Sprintf("%d-%d", a.from, a.from+span))
 	}
 	for p := a.from; p < end; p++ {
-		if a.taken[p] || held[p] {
+		if _, ours := held[p]; ours || a.taken[p] {
 			continue
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))

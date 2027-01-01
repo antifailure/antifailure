@@ -65,11 +65,64 @@
         },
         "decided": true
       }
-    ]
+    ],
+    "applied": "cGFja2Vk",
+    "sessions": {
+      "emptied": [
+        {
+          "table": "public.sessions",
+          "rows": 40
+        }
+      ],
+      "removed_with_them": [
+        {
+          "table": "public.carts",
+          "rows": 2
+        }
+      ],
+      "unlinked": [
+        "public.orders"
+      ],
+      "tokens_cleared": [
+        {
+          "table": "public.accounts",
+          "rows": 3
+        }
+      ],
+      "kept": [
+        "public.visits"
+      ],
+      "not_emptied": [
+        "public.device_tokens"
+      ],
+      "columns_not_cleared": [
+        "public.users.magic_code"
+      ],
+      "not_read": [
+        "public.gate_tokens"
+      ],
+      "missing": [
+        "app_logins"
+      ]
+    },
+    "production_limits": {
+      "statement_timeout": {
+        "ms": 30000,
+        "source": "user",
+        "others_ms": 15000,
+        "some_longer": true
+      },
+      "lock_timeout": {
+        "ms": 2000,
+        "source": "database user",
+        "others_ms": 15000,
+        "some_longer": true
+      }
+    }
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "hENtE1YSjC1Pmi1+cxqlrqBdwGxhfZdW+scP+m6vZ+qqDWK2CqCXAcRiURnrnU8NLZS+wuT63vsXPypnmvWFAw=="
+  "signature": "g6uUgfqQo5np4KI+8ZbiQqMQujRf7FmEDKIfR3h49JfWfvDATbmQBgcJg43bxNM/U/xZBmnNGTHh8d0eT2TVDg=="
 }

@@ -140,7 +140,7 @@ func TestReviewChange_NoModelKeyIsSkippedNotClean(t *testing.T) {
 	notes := doc["notes"].([]string)
 	require.Contains(t, notes,
 		"code review skipped: no model key is set. Set one with 'af model set' to "+
-			"look for bugs in the lines that the change adds.",
+			"look for bugs in the lines that the change adds and removes.",
 		"the honest no-key skip note appears")
 }
 

@@ -91,10 +91,11 @@ func (o *Orchestrator) audit(ctx context.Context, entry extension.AuditEntry) {
 //
 // AF_ORG is the same variable the enterprise binary checks the licence against,
 // so an installation that has a licence at all has this set and every entry
-// carries it. AF_ACTOR is the explicit answer and GITHUB_ACTOR is the one a
-// GitHub Actions runner sets for free, which is where most of these run. The
-// operating system user is deliberately NOT consulted: on a CI runner it is
-// `runner` for everybody, which reads as an attribution and is not one.
+// carries it. AF_ACTOR is the explicit answer. GITHUB_ACTOR and GITLAB_USER_LOGIN
+// are the ones two CI systems set for free, and both name whoever started the job.
+// The others name the author of the change or give a number, and neither is that
+// person. The operating system user is deliberately NOT consulted: on a CI runner
+// it is `runner` for everybody, which reads as an attribution and is not one.
 func (o *Orchestrator) auditIdentity() (org, actor string) {
 	getenv := o.opts.Getenv
 	if getenv == nil {
@@ -103,6 +104,9 @@ func (o *Orchestrator) auditIdentity() (org, actor string) {
 	actor = getenv("AF_ACTOR")
 	if actor == "" {
 		actor = getenv("GITHUB_ACTOR")
+	}
+	if actor == "" {
+		actor = getenv("GITLAB_USER_LOGIN")
 	}
 	return getenv("AF_ORG"), actor
 }

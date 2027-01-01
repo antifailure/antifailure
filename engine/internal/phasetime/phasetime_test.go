@@ -478,3 +478,24 @@ func TestIsSubPhase(t *testing.T) {
 	require.True(t, phasetime.IsSubPhase("database/create"))
 	require.False(t, phasetime.IsSubPhase("database"))
 }
+
+// tickingClock moves on a second every time somebody looks at it, like a busy machine
+// that stops between two lines of code.
+type tickingClock struct{ *clock.Fake }
+
+func (c tickingClock) Now() time.Time {
+	c.Advance(time.Second)
+	return c.Fake.Now()
+}
+
+func (c tickingClock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
+
+// A start read with a second look put the end of a phase later than it was, so a phase
+// that began after it could be reported as having ended before it.
+func TestRun_TheEndOfAPhaseIsWhenItEnded(t *testing.T) {
+	r := phasetime.New(tickingClock{clock.NewFake(epoch)}, nil)
+	require.NoError(t, r.Run("one", func() error { return nil }))
+	one := r.Timings()[0]
+	require.Equal(t, 1.0, one.Start)
+	require.Equal(t, 2.0, one.Start+one.Seconds)
+}

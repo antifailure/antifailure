@@ -29,6 +29,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -57,6 +58,7 @@ type fakeCopy struct {
 	// refused is an upErr from before anything was made.
 	refused   bool
 	oldRunner string
+	noRunner  bool
 	// during is called when the workflows run, for a test that interrupts them.
 	during func()
 	// stopping is called while the copy is removed.
@@ -77,6 +79,7 @@ type fakeCopy struct {
 	// baseTried is a base twin that came with baseErr.
 	baseTried        *env.BaselineTwin
 	rehearsedRecords bool
+	rehearsal        *insights.Full
 
 	results   []env.WorkflowResult
 	migration []report.Finding
@@ -128,8 +131,11 @@ type fakeCopy struct {
 	seenTest   env.TestOptions
 	// browserNotes and unwatched are what the test browser had to say.
 	browserNotes, unwatched []string
+	migrationBase           env.MigrationBase
+	migrationSQL            insights.MigrationSet
 	// maskedNote names the columns that were replaced only because no rule names them.
-	maskedNote string
+	maskedNote  string
+	failedStart *env.Result
 	// openDatabase is the warning about a database that others can open.
 	openDatabase string
 	// services and baseServices are what became of the services here and on the
@@ -172,6 +178,7 @@ type fakeCopy struct {
 	pagesErr       error
 	commit         string
 	pagesAfter     string
+	ui             *uiinspect.Report
 	inspected      []report.Finding
 	// others and baseOthers are what one user could open of another's.
 	others, baseOthers *env.OthersReport
@@ -180,6 +187,8 @@ type fakeCopy struct {
 	// basePublished ran one image on both sides, and baseSameCode is why all did.
 	basePublished []string
 	baseSameCode  string
+	// sessions says what was emptied when the copy was made.
+	sessions *env.SessionsReport
 }
 
 func (f *fakeCopy) OpenAsOthers(context.Context, string, []env.WorkflowResult, *env.OthersReport) *env.OthersReport {
@@ -233,6 +242,8 @@ func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
 func (f *fakeCopy) MarkNoCache()                    {}
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
 
+func (f *fakeCopy) RegisterSecrets(context.Context, *redact.Redactor) []string { return nil }
+
 // CommitOf names the commit after the branch, so that a test can tell the two
 // apart. commit is one that the project really has, for what asks git about it.
 func (f *fakeCopy) CommitOf(_ context.Context, name string) string {
@@ -270,12 +281,20 @@ func (f *fakeCopy) NotNew() string { return f.notNew }
 func (f *fakeCopy) LeftOutNotes() []string                     { return f.leftOut }
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
+func (f *fakeCopy) StartMigrationBase(_ context.Context, opts env.BaselineTwinOptions, failure env.MigrationExit) env.MigrationBase {
+	f.did("migration-base")
+	f.seenGolden = opts.Golden
+	base := f.migrationBase
+	base.CodeSource = f.migrationSQL.FailureCodeSource(failure.Where, nil)
+	return base
+}
 func (f *fakeCopy) OldRunnerNote(override string) string {
 	if override != "" {
 		return ""
 	}
 	return f.oldRunner
 }
+func (f *fakeCopy) NoRunner(override string) bool  { return f.noRunner && override == "" }
 func (f *fakeCopy) BrowserNotes() []string         { return f.browserNotes }
 func (f *fakeCopy) BrowserUnwatched() []string     { return f.unwatched }
 func (f *fakeCopy) Unchanged(context.Context) bool { return f.unchanged }
@@ -284,7 +303,7 @@ func (f *fakeCopy) result() *env.Result {
 	if !f.up {
 		return &env.Result{EnvID: "shop-1"}
 	}
-	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest",
+	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest", Sessions: f.sessions,
 		Services: append([]provider.RunningService{{Name: "web", Ready: true, ContainerID: f.before}}, f.extraServices...)}
 }
 
@@ -296,6 +315,9 @@ func (f *fakeCopy) Status(context.Context) (*env.Result, error) {
 func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 	f.did("up")
 	if f.upErr != nil {
+		if f.failedStart != nil {
+			return f.failedStart, f.upErr
+		}
 		return &env.Result{Made: !f.refused}, f.upErr
 	}
 	if ctx.Err() != nil {
@@ -374,6 +396,8 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 			rep.Failed++
 		case report.VerdictBlocked:
 			rep.Blocked++
+		case report.VerdictUnverified:
+			rep.Unverified++
 		}
 	}
 	return rep, nil
@@ -458,6 +482,11 @@ func (f *fakeCopy) CodeFiles(_ context.Context, opts env.ChangeOptions) ([]chang
 	return nil, nil
 }
 
+func (f *fakeCopy) ChangedFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	f.took(opts.Head)
+	return nil, nil
+}
+
 func (f *fakeCopy) DependencyFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
 	f.took(opts.Head)
 	return nil, nil
@@ -512,7 +541,7 @@ func (f *fakeCopy) InspectInterface(context.Context, env.TestOptions) (*uiinspec
 	if f.last != nil {
 		f.last()
 	}
-	return nil, f.inspected, nil
+	return f.ui, f.inspected, nil
 }
 
 func (f *fakeCopy) Explore(context.Context, env.ExploreOptions) (*explore.Report, error) {
@@ -555,6 +584,11 @@ func (f *fakeCopy) readDatabase(
 	f.did("migrations")
 	if err := f.fails("migrations"); err != nil {
 		run.Notes = append(run.Notes, "the database checks did not run: "+err.Error())
+	}
+	if f.rehearsal != nil {
+		findings, m := migrationFindings(*f.rehearsal, report.Configure(f.m.Policy))
+		run.Migration = m
+		return findings
 	}
 	if f.rehearsedRecords {
 		run.Migration = &report.Migration{RecordsCompared: true}
@@ -758,7 +792,7 @@ func TestAfTest_ACopyThatDoesNotStartIsTheError(t *testing.T) {
 	require.False(t, f.didIt("workflows"))
 	require.False(t, f.didIt("down"), "it stays for somebody to look at, as it does after af up")
 	require.NotEmpty(t, out.Run.Stopped)
-	require.NotContains(t, printed, "eady to merge")
+	require.Contains(t, printed, "Could not tell if this is ready to merge")
 }
 
 func TestAfTest_InterruptedWhileTheCopyStarts(t *testing.T) {
@@ -1192,6 +1226,29 @@ func TestRunChangeCheck_TheRowsBeforeAreAskedBeforeTheLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, f.didIt("rows before"))
 	require.Nil(t, f.seenTest.Before)
+}
+
+// What was emptied is no reason to hold a change. A table nobody could read is.
+func TestBothCommandsSayWhichSessionTablesWereEmptied(t *testing.T) {
+	for _, unread := range []string{"", "public.app_tokens"} {
+		forTest, forCI := newFakeCopy("app.js"), newFakeCopy("app.js")
+		done := personas.EmptiedSessions{Tables: []personas.TableRows{{Table: "public.sessions", Rows: 3}}}
+		if unread != "" {
+			done.Unread = []string{unread}
+		}
+		forTest.sessions, forCI.sessions = &env.SessionsReport{Branch: done}, &env.SessionsReport{Branch: done}
+		e := checkEnv(t, &bytes.Buffer{})
+		out, err := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		ci, err := afCI(t, context.Background(), forCI)
+		require.NoError(t, err)
+		for name, run := range map[string]report.Run{"af test": out.Run, "af ci": ci.Run} {
+			above, under, _ := strings.Cut(run.Markdown(), "<details>")
+			require.NotContains(t, above, "emptied: public.sessions, 3 rows", name)
+			require.Contains(t, under, "emptied: public.sessions, 3 rows", name)
+			require.Equal(t, unread != "", strings.Contains(above, "not read: public.app"), name)
+		}
+	}
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {
@@ -1636,6 +1693,43 @@ func TestCheckChange_SaysThatTheRunnerIsOldWhenTheTasksDidNotRun(t *testing.T) {
 				}
 			}
 			require.Equal(t, c.want, got, out.Run.Notes)
+		})
+	}
+}
+
+// The copy and the checks around it take minutes, and none of them can open a page
+// without the runner. So it is said before the copy is made, and the report says it too.
+func TestCheckChange_SaysFirstThatThereIsNoRunner(t *testing.T) {
+	for _, c := range []struct {
+		name, named    string
+		missing, tasks bool
+		want           bool
+	}{
+		{"no runner", "", true, true, true},
+		{"a runner", "", false, true, false},
+		{"a runner that was named", "mine", true, true, false},
+		{"nothing to open", "", true, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCopy("web/page.tsx")
+			f.noRunner, f.testErr = c.missing, errors.New("no answer")
+			if !c.tasks {
+				f.m.Workflows = nil
+			}
+			var printed bytes.Buffer
+			before := ""
+			f.starting = func() { before = printed.String() }
+			e := checkEnv(t, &printed)
+			out, _ := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{Runner: c.named})
+			require.True(t, f.up)
+			require.Equal(t, c.want, strings.Contains(before, "af runner install"), before)
+			said := false
+			for _, finding := range out.Run.Findings {
+				if finding.Rule == ruleWorkflowsUnverified {
+					said = said || strings.Contains(finding.Fix, "af runner install")
+				}
+			}
+			require.Equal(t, c.want, said, out.Run.Findings)
 		})
 	}
 }

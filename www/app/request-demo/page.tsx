@@ -41,8 +41,8 @@ export const metadata = pageMetadata("/request-demo");
  * flag off is therefore a change to that workflow in the same commit, or main
  * goes red the next day.
  *
- * Vir kept this funnel deliberately on 2026-09-24, with both facts in front of
- * him. It is a choice, not a consequence.
+ * This stays the first button on the site. /signup is the second, for somebody
+ * who would rather start alone.
  *
  * WHY IT IS A FORM AND NOT A CALENDAR. Booking a call lives on /contact, where
  * cal.com already runs, and it stays the one place on the site that reaches a
@@ -84,7 +84,8 @@ export default function RequestDemoPage() {
             <DemoForm />
             <p className="demo-more">
               Already with us? <a href="/signin">Sign in</a>. Want to try it alone first?{" "}
-              <a href="/docs/getting-started/quickstart">Start free</a>, no account needed.
+              <a href="/signup">Sign up free</a>, or{" "}
+              <a href="/docs/getting-started/quickstart">run it on your computer</a> with no account.
             </p>
           </div>
           <figure className="demo-quote">

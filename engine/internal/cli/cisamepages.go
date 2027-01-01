@@ -192,7 +192,7 @@ func pageProblems(
 		if slices.ContainsFunc(found, func(o report.Finding) bool {
 			return o.Rule == uiinspect.RulePrefix+f.Kind && o.Where == where
 		}) || strings.HasPrefix(f.Kind, "page_") && slices.ContainsFunc(inspected, func(o report.Finding) bool {
-			return o.Level == report.LevelFail && o.Where != "" && o.Where == urlshape.Reduce(f.Address)
+			return o.Level == report.LevelFail && !o.NotChecked && o.Where != "" && o.Where == urlshape.Reduce(f.Address)
 		}) {
 			continue
 		}

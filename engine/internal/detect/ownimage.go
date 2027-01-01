@@ -210,13 +210,8 @@ func composeDefault(s string) string {
 
 // applicationDockerfiles are the Dockerfiles that are not an example's.
 func applicationDockerfiles(r *Repo) []string {
-	var out []string
-	for _, p := range r.Files() {
-		if !isExamplePath(p) && !helperFolder.MatchString(p) && isDockerfile(path.Base(p)) {
-			out = append(out, p)
-		}
-	}
-	return out
+	files, _ := imageFiles(r)
+	return files
 }
 
 // holdsPackage reports whether the root holds a package that a build with no

@@ -104,7 +104,8 @@ result. If the scan finds personal data, the copy is not saved. Your environment
 never see the connection string.
 
 Without this step, the environment has your tables. It has data only if you set
-`database.seed`. [Masking](/docs/concepts/masking) explains how to choose what is
+`database.seed` or fetch a copy from a teammate. See
+[No production access?](/docs/concepts/goldens#no-production-access). [Masking](/docs/concepts/masking) explains how to choose what is
 replaced.
 
 ### 5. Start an environment

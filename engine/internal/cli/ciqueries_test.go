@@ -115,6 +115,19 @@ func TestAfCI_AChangeThatCannotAlterTheAppStartsNoBaseTwin(t *testing.T) {
 	}
 }
 
+func TestAfCI_NoTasksOnEitherSide(t *testing.T) {
+	eachMachine(t, func(t *testing.T, beside bool) {
+		f := newFakeCopy("app/main.go")
+		f.m.Workflows, f.m.Invariants, f.results = nil, nil, nil
+		f.testErr = errors.New("no tasks to run")
+		out := onMachine(t, f, beside, nil)
+		require.NoError(t, out.TestErr)
+		require.Len(t, f.baseAsked, 1)
+		require.Empty(t, notCompared(out.Run))
+		require.NotContains(t, out.Run.Markdown(), "not put through the same steps")
+	})
+}
+
 func TestMayAlterApp(t *testing.T) {
 	facts := func(s ...change.Surface) *change.Profile {
 		p := &change.Profile{Files: 1}

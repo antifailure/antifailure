@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"fmt"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
@@ -94,6 +95,10 @@ func (o *Orchestrator) clearMailOnBranch(ctx context.Context, s *session, b prov
 	if b.ProviderRef == "" {
 		return aferrors.Coded(aferrors.AFDB050, "reason", "the branch has no reference to clear its mail provider by")
 	}
+	// This changes the database, so it must not be production.
+	if err := o.notProduction(ctx, s, b); err != nil {
+		return err
+	}
 	err := cl.ClearAuthMail(ctx, b)
 	if err == nil {
 		o.progress("the production mail provider is cleared from the branch")
@@ -179,8 +184,18 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 // environment down and returns the original coded error so the exit code and
 // the next step come from the catalog.
 func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, cause error) error {
-	msg := "the branch's mail could not be switched away from production's provider, so the app copy is being removed: " +
-		o.opts.Redactor.String(cause.Error())
+	return o.removeAfter(ctx, s, cause, "the branch's mail could not be switched away from production's provider")
+}
+
+// lateLimit bounds what must still be done to an environment after the run was stopped.
+const lateLimit = 5 * time.Minute
+
+// removeAfter removes an environment that must not stay, and says why. It does so also
+// when the run was cancelled, because the environment is there all the same.
+func (o *Orchestrator) removeAfter(ctx context.Context, s *session, cause error, why string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateLimit)
+	defer cancel()
+	msg := why + ", so the app copy is being removed: " + o.opts.Redactor.String(cause.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
 
@@ -193,5 +208,5 @@ func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, c
 	if len(td.Pending) > 0 {
 		o.progress(fmt.Sprintf("%d resources were not removed and are still recorded; run: %s", len(td.Pending), finish))
 	}
-	return cause
+	return o.withHeld(cause, td)
 }

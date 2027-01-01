@@ -21,7 +21,8 @@ const maxLink = 4096
 // The file has to be in the repository at the same commit. When the change
 // touches it, it must have been read. When it does not, it must be one that those
 // checks read whenever it changes: a script that lay in a text file was read by
-// nobody, and the link is what makes it run. The same goes for a link that no check
+// nobody, and the link is what makes it run. Nor may it be a test that the
+// application runs from now on. The same goes for a link that no check
 // would read and whose name does not say what it is. Either way its contents have to be
 // text under the name of the link too, because that name says what runs them.
 //
@@ -75,7 +76,7 @@ func settleLinks(ctx context.Context, dir, head string, files []File, rules *sch
 			continue
 		}
 		var target *File
-		readers := readersOf(p, there[at].script, rules)
+		readers := readersOf(p, there[at].Script, rules)
 		if c := slices.IndexFunc(files, func(c File) bool { return c.Path == p }); c >= 0 {
 			if files[c].NotRead != "" {
 				continue
@@ -90,7 +91,19 @@ func settleLinks(ctx context.Context, dir, head string, files []File, rules *sch
 		if slices.ContainsFunc(f.For, func(r Reader) bool { return !slices.Contains(readers, r) }) {
 			continue
 		}
+		// The review may have run out of room for one that waits or that is accepted at its
+		// path. Through the link that no longer counts, and nobody is going to read it when
+		// this change leaves it alone.
+		if target == nil && (len(f.For) == 0 || slices.Contains(f.For, CodeReview)) &&
+			mayGoUnread(p, rules) && !mayGoUnread(f.Path, rules) {
+			continue
+		}
 		f.NotRead, f.Hides, f.LinksTo = "it is a link to "+p+", which is read by itself", false, p
+		// It was accepted at its own path. A link among the tests is another one too, and
+		// whoever accepted the path did not look at where a link brings it.
+		if target != nil && !accepts(rules, f.Path) {
+			target.MayLack = false
+		}
 		// The application may run it through the link, so it no longer waits.
 		if target != nil && !f.MayWait {
 			target.Aside, target.MayWait = false, false
@@ -125,7 +138,7 @@ func contentsOf(ctx context.Context, dir string, files []File) map[string][]byte
 
 // isText reports what the review would be shown as text in a file of this name.
 func isText(p string, raw []byte) bool {
-	_, wide := textOf(p, raw)
+	_, wide := TextOf(p, raw)
 	return wide || bytes.IndexByte(raw, 0) < 0
 }
 

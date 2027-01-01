@@ -93,7 +93,7 @@ func Reduce(r Request, words Words) (Safe, *Marks) {
 		"repeat one, write its mark as a whole JSON string and it is put back. Everywhere else",
 		"invent a value of the type that is given.",
 	}, "\n")
-	return Safe{text}, w.marks
+	return Safe{text: text}, w.marks
 }
 
 type reducer struct {

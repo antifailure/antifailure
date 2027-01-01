@@ -1,7 +1,7 @@
 import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
-import { answerWithin, limitCalls, NotOpened, openWindow, shut } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, PageSilent, shut } from '../src/ui/limit.ts';
 import { onPhones, setLooking } from '../src/ui/use.ts';
 import { Watch } from '../src/ui/watch.ts';
 
@@ -40,15 +40,15 @@ const stoodStill = (since: number) => Math.max(Date.now() - asked, ...answers.fi
  *  A Windows machine that is busy stands still for many seconds. A menu that should still
  *  be to come is open by then, and a button cannot be pressed in its time. What the
  *  comparison says is true of that, and it is not what the test asked. A tab that did not
- *  open says nothing about the page either, and the others can answer all the while. So it
- *  is measured again, for two minutes at most, and the last answer counts whatever the
- *  machine did. */
+ *  open or never answered says nothing about the page either, and the others can answer all
+ *  the while. So it is measured again, for two minutes at most, and the last answer counts
+ *  whatever the machine did. */
 async function phones(html: Parameters<typeof once>[0]): ReturnType<typeof once> {
   for (const began = Date.now(); ;) {
     const since = Date.now(); const got = await once(html).then((r) => ({ r }), (e: unknown) => ({ e })); const ms = stoodStill(since);
-    const unopened = 'e' in got && got.e instanceof NotOpened;
-    if ((ms < STOOD && !unopened) || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
-    process.stderr.write(`${unopened ? 'the browser did not open a tab' : `the browser stood still for ${ms} ms`}, so the comparison is made again\n`);
+    const failed = 'e' in got && (got.e instanceof NotOpened || got.e instanceof PageSilent) ? got.e.message : '';
+    if ((ms < STOOD && failed === '') || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
+    process.stderr.write(`${failed || `the browser stood still for ${ms} ms`}, so the comparison is made again\n`);
   }
 }
 async function once(html: string | ((opened: number, phone: boolean) => string)) {

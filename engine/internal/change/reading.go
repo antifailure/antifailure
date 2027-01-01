@@ -16,6 +16,10 @@ func WithRemoved(files []File) []File {
 	out := files[:len(files):len(files)]
 	for _, f := range files {
 		if f.Status == StatusRenamed && f.OldPath != "" {
+			if f.gone != nil {
+				out = append(out, *f.gone)
+				continue
+			}
 			out = append(out, File{Path: f.OldPath, Status: StatusDeleted, Opaque: f.Opaque, For: f.was})
 		}
 	}

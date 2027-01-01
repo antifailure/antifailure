@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -78,6 +80,9 @@ type rollingInputs struct {
 	Rehearsal *insights.Rehearsal
 	// RunnerPath overrides where the agent runner lives.
 	RunnerPath string
+	// Around, when set, is called instead of applying the migrations and has to call apply
+	// once. af insights live uses the release while it runs.
+	Around func(apply func() ([]insights.Migration, error)) ([]insights.Migration, error)
 }
 
 // rollingCheck answers whether the previous release survives this migration.
@@ -91,14 +96,21 @@ type rollingInputs struct {
 func (o *Orchestrator) rollingCheck(
 	ctx context.Context, s *session, in rollingInputs,
 ) *insights.Rolling {
+	changes := insights.NarrowingChanges(in.Statements)
+	if in.Set.Tool == insights.ToolCommand {
+		for i, change := range changes {
+			st := insights.StatementTiming{SQL: change.Statement}
+			changes[i].Statement = o.opts.Redactor.String(st.AdviceSQL())
+		}
+	}
 	blocked := func(kind insights.RollingGap, format string, args ...any) *insights.Rolling {
 		return &insights.Rolling{
+			Changes: changes,
 			Verdict: insights.RollingBlocked,
 			Gap:     kind,
 			Reason:  fmt.Sprintf(format, args...),
 		}
 	}
-	changes := insights.NarrowingChanges(in.Statements)
 
 	if in.Golden == "" {
 		return blocked(insights.GapNoGolden, "%s", "the environment's golden is not known, and branching a different "+
@@ -147,35 +159,41 @@ func (o *Orchestrator) rollingCheck(
 	if err != nil {
 		return blocked(insights.GapNotBuilt, "the previous release's image at %s would not build, which is a fact "+
 			"about that commit rather than about this migration: %s",
-			shortSHA(ref), o.opts.Redactor.String(err.Error()))
+			shortSHA(ref), o.hide(err.Error()))
 	}
 
-	migrated, release, err := o.bringUpPreviousRelease(ctx, s, previousRelease{
+	measurement := previousRelease{
 		envID: o.envID + rollingSuffix, tree: tree, manifest: prevManifest,
 		golden: in.Golden, specs: specs,
-		set: insights.Locate(os.DirFS(tree), prevManifest),
-	})
+	}
+	if in.Set.Tool == insights.ToolCommand {
+		measurement.command = &in
+	} else {
+		measurement.set = in.Rehearsal.Files(os.DirFS(tree), prevManifest)
+	}
+	migrated, release, err := o.bringUpPreviousRelease(ctx, s, measurement)
 	if release == nil {
 		release = func() {}
 	}
 	defer release()
+	if errors.Is(err, errRollingCommand) {
+		return blocked(insights.GapNotApplied, "%s", o.hide(err.Error()))
+	}
 	if err != nil {
 		return blocked(insights.GapNotStarted, "the previous release could not be started on a copy of the database: %s",
-			o.opts.Redactor.String(err.Error()))
+			o.hide(err.Error()))
 	}
-	if stopped := o.migrateUnder(ctx, s, migrated, in); stopped != nil {
-		return stopped
+	if measurement.command == nil {
+		if stopped := o.migrateUnder(ctx, s, migrated, in); stopped != nil {
+			return stopped
+		}
 	}
 
 	o.progress("driving the previous release's tasks against the migrated database")
-	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: runner, EnvID: migrated.envID, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
-		Workflows: migrated.workflows, Personas: migrated.personas,
-		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
-	})
+	report, err := o.driveRelease(ctx, runner, migrated)
 	if err != nil {
 		return blocked(insights.GapNoRunner, "the agent runner did not produce a result against the previous "+
-			"release: %s", o.opts.Redactor.String(err.Error()))
+			"release: %s", o.hide(err.Error()))
 	}
 
 	// Not having it costs one line of the report.
@@ -187,6 +205,9 @@ func (o *Orchestrator) rollingCheck(
 	}
 
 	outcomes := rollingOutcomes(report)
+	if migrated.visitorOnly {
+		countOpened(outcomes)
+	}
 	output, unreadable := o.serviceOutput(ctx, s, migrated.envID)
 
 	// Torn down before the control starts rather than at the end of this
@@ -200,13 +221,16 @@ func (o *Orchestrator) rollingCheck(
 	controlFailed := ""
 	if failed := insights.NeedsControl(outcomes); len(failed) > 0 {
 		control, controlFailed = o.rollingControl(ctx, s, failed, controlInputs{
-			tree: tree, manifest: prevManifest, golden: in.Golden,
-			specs: specs, runner: runner,
+			tree: tree, manifest: prevManifest, golden: in.Golden, rehearsal: in.Rehearsal,
+			specs: specs, runner: runner, visitorOnly: migrated.visitorOnly,
 		})
 	}
 
 	graded := insights.GradeRolling(outcomes, control, changes, output, shortSHA(ref))
 	graded.Against, graded.How = ref, how
+	if migrated.visitorOnly {
+		o.visitorCoverage(ctx, &graded)
+	}
 	graded.Missing = append(graded.Missing, notMeasured(oldRunner, migrated.cold, unreadable, controlFailed)...)
 	return &graded
 }
@@ -214,11 +238,13 @@ func (o *Orchestrator) rollingCheck(
 // controlInputs is what the control run needs that the measurement already
 // worked out.
 type controlInputs struct {
-	tree     string
-	manifest *schema.Manifest
-	golden   string
-	specs    []provider.ServiceSpec
-	runner   string
+	tree        string
+	manifest    *schema.Manifest
+	golden      string
+	rehearsal   *insights.Rehearsal
+	specs       []provider.ServiceSpec
+	runner      string
+	visitorOnly bool
 }
 
 // previousOrchestrator is the same session seen through the previous commit's
@@ -231,7 +257,13 @@ type controlInputs struct {
 func (o *Orchestrator) previousOrchestrator(envID, tree string, m *schema.Manifest) *Orchestrator {
 	prev := &Orchestrator{opts: o.opts, envID: envID, progress: o.progress, sinks: o.sinks, onStep: o.onStep}
 	prev.opts.Root = tree
+	prev.opts.BuildRoot = ""
 	prev.opts.Manifest = m
+	// What this run may not repeat, the previous release may not repeat either.
+	o.learning.Lock()
+	defer o.learning.Unlock()
+	prev.short, prev.unhidden = slices.Clone(o.short), slices.Clone(o.unhidden)
+	prev.unreadSecrets = slices.Clone(o.unreadSecrets)
 	return prev
 }
 
@@ -257,24 +289,23 @@ func (o *Orchestrator) rollingControl(
 	base, release, err := o.bringUpPreviousRelease(ctx, s, previousRelease{
 		envID: o.envID + rollingControlSuffix, tree: in.tree, manifest: in.manifest,
 		golden: in.golden, specs: in.specs, only: only,
-		set: insights.Locate(os.DirFS(in.tree), in.manifest),
+		set: in.rehearsal.Files(os.DirFS(in.tree), in.manifest),
 	})
 	if release != nil {
 		defer release()
 	}
 	if err != nil {
 		return out, "the control run could not be brought up, so the failures above stay " +
-			"unverified: " + o.opts.Redactor.String(err.Error())
+			"unverified: " + o.hide(err.Error())
+	}
+	if base.visitorOnly != in.visitorOnly {
+		return out, "only one copy could create test users, so the same tasks could not be compared"
 	}
 
-	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: in.runner, EnvID: base.envID, BaseURL: base.url, Artifacts: o.artifactsDir(base.envID),
-		Workflows: base.workflows, Personas: base.personas,
-		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
-	})
+	report, err := o.driveRelease(ctx, in.runner, base)
 	if err != nil {
 		return out, "the control run produced no result, so the failures above stay " +
-			"unverified: " + o.opts.Redactor.String(err.Error())
+			"unverified: " + o.hide(err.Error())
 	}
 	for _, r := range rollingOutcomes(report) {
 		out[r.Name] = r
@@ -289,34 +320,38 @@ type previousRelease struct {
 	manifest *schema.Manifest
 	golden   string
 	specs    []provider.ServiceSpec
-	// set is the PREVIOUS commit's migrations, applied before the services
-	// start: the schema that release was deployed against. A golden taken from
-	// production has them already and nothing happens. On a golden that starts
-	// empty they are the only thing that gives the release a schema.
-	//
-	// This pull request's migrations come later, in migrateUnder, and only for
-	// the measurement. The control stops here, so the two differ in them alone.
+	// The control always uses the previous release's migrations.
 	set insights.MigrationSet
+	// A command without a history table runs on a fresh copy before startup.
+	command *rollingInputs
 	// applyFn, when set, replaces applying the migrations. Only tests set it: a
 	// fake repository has no migration tool, which applyPending refuses before
 	// the order of the mail clear can be seen past the migrations.
 	applyFn func(ctx context.Context, branch provider.Branch) error
 	// only limits the workflows to these names. Empty runs all of them.
 	only []string
+	// visitors says that nobody signs in, so no test users are made.
+	visitors bool
 }
 
 // stagedRelease is a running previous release and what the runner needs to
 // drive it.
 type stagedRelease struct {
-	envID     string
-	url       string
-	workflows []workflowDoc
-	personas  []personaDoc
+	envID       string
+	url         string
+	workflows   []workflowDoc
+	blocked     []WorkflowResult
+	personas    []personaDoc
+	visitorOnly bool
 	// branch, direct and applied are what the pull request's migrations need
 	// once the release is running: see migrateUnder.
 	branch  provider.Branch
 	direct  secrets.Value
 	applied []insights.Migration
+	// rules are those of both releases, and emptied is what they emptied before the
+	// personas were made.
+	rules   personas.SessionRules
+	emptied personas.EmptiedSessions
 	// cold says that nobody could use the release before those migrations ran.
 	cold string
 }
@@ -337,6 +372,7 @@ type stagedRelease struct {
 func (o *Orchestrator) bringUpPreviousRelease(
 	ctx context.Context, s *session, in previousRelease,
 ) (*stagedRelease, func(), error) {
+	o.learnSecrets(ctx, nil)
 	prev := o.previousOrchestrator(in.envID, in.tree, in.manifest)
 
 	o.progress("branching " + in.golden + " for " + in.envID)
@@ -400,6 +436,13 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		return nil, release, merr
 	}
+	// By the names of both releases. The golden can be one that this change's manifest
+	// describes, and a table can have the name that only one of them knows.
+	rules := bothRules(o.sessionRules(), prev.sessionRules())
+	first, err := o.emptySessionsBy(ctx, s, branch, rules, false)
+	if err != nil {
+		return nil, release, err
+	}
 
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
@@ -411,11 +454,21 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	var applied []insights.Migration
 	if in.applyFn != nil {
 		migrateErr = in.applyFn(ctx, branch)
+	} else if in.command != nil {
+		migrateErr = o.applyRollingCommand(ctx, s, branch, direct, in.command)
 	} else {
 		applied, migrateErr = prev.applyPending(ctx, s, in.set, branch, direct, nil)
 	}
 	if migrateErr != nil {
 		return nil, release, migrateErr
+	}
+	// Again after the migrations, so under the names they left, and before anything starts on it and the personas are made.
+	emptied, err := o.emptySessionsBy(ctx, s, branch, rules, false)
+	if err != nil {
+		return nil, release, err
+	}
+	if views := append(first.Views, emptied.Views...); len(views) > 0 {
+		return nil, release, errors.New("a stored view was " + viewsNotCleaned(views))
 	}
 
 	// After the migrations rather than before, which is the order af up uses:
@@ -423,21 +476,33 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	// with no production behind it there is no table to write into until they
 	// have run.
 	//
-	// A persona that does not exist means every workflow fails at the sign in,
-	// and it fails with a finding against the application. That is the most
-	// expensive wrong answer this product can give, so it is a refusal here
-	// rather than a run that produces one.
-	provisioned, err := prev.provisionPersonas(ctx, s)
-	if err != nil {
-		return nil, release, fmt.Errorf("the previous release's personas could not be "+
-			"created, so no workflow could sign in: %w", err)
+	// Never ask the app to sign in a user we could not create.
+	prev.rollingBranch = &branch
+	var provisioned *personas.Result
+	if !in.visitors {
+		if provisioned, err = prev.provisionPersonas(ctx, s); err != nil {
+			return nil, release, fmt.Errorf("the previous release's personas could not be "+
+				"created, so no workflow could sign in: %w", err)
+		}
 	}
 
 	spec, err := o.previousSpec(ctx, s, prev, in, branch, direct)
 	if err != nil {
 		return nil, release, err
 	}
-	env, err := o.shareStart(s.runtime.Up(ctx, spec))
+	// Its test users have passwords of their own, and a program can print one as it starts.
+	prev.learnSecrets(ctx, prev.personaDocs(provisioned))
+	env, err := prev.shareStart(s.runtime.Up(ctx, spec))
+	for _, svc := range env.Services {
+		if !svc.Ready && svc.Detail != "" && svc.Name == in.manifest.OpenedService() {
+			if err == nil {
+				return nil, release, fmt.Errorf("%s did not start: %s", svc.Name, svc.Detail)
+			}
+			if !strings.Contains(err.Error(), svc.Detail) {
+				err = fmt.Errorf("%w: %s", err, svc.Detail)
+			}
+		}
+	}
 	if err != nil {
 		return nil, release, err
 	}
@@ -447,13 +512,34 @@ func (o *Orchestrator) bringUpPreviousRelease(
 			"no web service in the previous release answered, so there is nothing to drive")
 	}
 
+	workflows, blocked := availableWorkflows(prev.workflowDocs(in.only), provisioned)
 	return &stagedRelease{
-		envID:     in.envID,
-		url:       url,
-		workflows: prev.workflowDocs(in.only),
-		personas:  prev.personaDocs(provisioned),
-		branch:    branch, direct: direct, applied: applied,
+		envID:       in.envID,
+		url:         url,
+		workflows:   workflows,
+		blocked:     blocked,
+		personas:    prev.personaDocs(provisioned),
+		visitorOnly: provisioned.VisitorOnly(),
+		branch:      branch, direct: direct, applied: applied,
+		rules: rules, emptied: emptied,
 	}, release, nil
+}
+
+func (o *Orchestrator) driveRelease(ctx context.Context, runner string, up *stagedRelease) (*TestReport, error) {
+	rep := &TestReport{}
+	if len(up.workflows) > 0 {
+		var err error
+		rep, err = o.driveRunner(ctx, runnerJob{
+			Runner: runner, EnvID: up.envID, BaseURL: up.url, Artifacts: o.artifactsDir(up.envID),
+			Workflows: up.workflows, Personas: up.personas,
+			WorkDir: o.opts.Root, Attempts: 1, Headless: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	rep.addBlocked(up.blocked)
+	return rep, nil
 }
 
 // previousSpec builds the environment specification for the previous release.
@@ -647,13 +733,27 @@ func (o *Orchestrator) serviceOutput(
 	if err != nil {
 		return nil, "the previous release's output could not be read, so a failure here " +
 			"cannot be traced to the statement that caused it: " +
-			o.opts.Redactor.String(err.Error())
+			o.hide(err.Error())
 	}
 	out := make([]string, 0, len(read))
 	for _, l := range read {
 		out = append(out, redact.Log(l.Text))
 	}
 	return out, ""
+}
+
+// openedOnly begins what the runner says of a start page that opened without an error, for a
+// task that asks for nothing more.
+const openedOnly = "The page opened. "
+
+// countOpened passes the start page of the previous release when it opens on the migrated
+// database. visitorCoverage then still looks for what no visitor can see.
+func countOpened(outcomes []insights.RunnerOutcome) {
+	for i := range outcomes {
+		if out := &outcomes[i]; out.Verdict == "unverified" && strings.HasPrefix(out.Detail, openedOnly) {
+			out.Verdict, out.Detail = "pass", "The start page opened."
+		}
+	}
 }
 
 // rollingOutcomes reduces the runner's report to what grading needs.
@@ -770,8 +870,8 @@ func (o *Orchestrator) baseBranch() string {
 // which for a project whose migrations run in its own image happens a few
 // lines below this one.
 //
-// The registration a killed process leaves behind is cleared by `git worktree
-// prune`, which both the cleanup here and af down call.
+// The registration a killed process leaves behind is cleared by pruneWorktree,
+// which both the cleanup here and af down call.
 func (o *Orchestrator) exportCommit(ref string) (string, func(), error) {
 	top, err := o.git("rev-parse", "--show-toplevel")
 	if err != nil {
@@ -795,12 +895,10 @@ func (o *Orchestrator) exportCommit(ref string) (string, func(), error) {
 
 	// Deterministic rather than random, so a second run cleans up after a
 	// first one that was killed instead of leaving a new directory each time.
-	dir := filepath.Join(os.TempDir(), "af-previous-"+o.envID)
+	dir := previousDir(o.envID)
 	// A directory left by an interrupted run holds the path, and git refuses
 	// to add a worktree over one.
-	_, _ = o.git("worktree", "remove", "--force", dir)
-	_ = os.RemoveAll(dir)
-	_, _ = o.git("worktree", "prune")
+	o.pruneWorktree(o.envID)
 
 	if _, err := o.git("worktree", "add", "--detach", dir, ref); err != nil {
 		return "", nil, fmt.Errorf("%s could not be checked out. A shallow checkout is the "+
@@ -854,12 +952,16 @@ func rollingStatements(r *insights.Rehearsal) []insights.Statement {
 	}
 	var out []insights.Statement
 	for _, m := range r.Pending {
-		out = append(out, insights.Split(m.Name, m.SQL)...)
+		out = append(out, m.Statements()...)
 	}
 	if len(out) > 0 {
 		return out
 	}
 	for i, st := range r.Statements {
+		if r.Tool == insights.ToolCommand {
+			out = append(out, st.CommandStatements()...)
+			continue
+		}
 		out = append(out, insights.Statement{
 			Migration: st.Migration, Index: i + 1, SQL: st.SQL,
 		})
@@ -889,7 +991,7 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 		if err := o.destroyDatabase(ctx, s, envID); err == nil {
 			o.closeBranchRecords(ctx, s, envID)
 		} else if !errors.Is(err, errNoBranchMadeHere) {
-			td.Pending = append(td.Pending, o.keptDatabase(ctx, s, envID, err))
+			o.keptDatabase(ctx, s, envID, td, err)
 		}
 	}
 	o.pruneWorktree(parent)
@@ -922,21 +1024,28 @@ func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID
 // run that made it, and the registration can outlive the directory, because a
 // temporary directory sweeper takes files away without telling git.
 //
-// `git worktree prune` runs only when git still believes in OUR path, never
-// unconditionally. It is a write to a repository this function does not own,
-// and af down is called on every teardown of every environment, so a prune
-// that fires whether or not this check ever ran is a side effect on somebody
-// else's repository for nothing.
+// Only ours, and only when git still believes in it. `git worktree prune` would
+// forget every worktree whose disk is not there now, also somebody else's, so
+// it is only for a git that cannot remove one whose directory is gone.
 func (o *Orchestrator) pruneWorktree(envID string) {
-	dir := filepath.Join(os.TempDir(), "af-previous-"+envID)
-	if _, err := os.Stat(dir); err == nil {
-		if _, err := o.git("worktree", "remove", "--force", dir); err != nil {
+	dir := previousDir(envID)
+	list, err := o.git("worktree", "list", "--porcelain")
+	if err == nil && slices.Contains(strings.Split(list, "\n"), "worktree "+dir) {
+		// Twice, because git locks one while it is being made.
+		if _, err := o.git("worktree", "remove", "--force", "--force", dir); err != nil {
 			_ = os.RemoveAll(dir)
+			_, _ = o.git("worktree", "prune")
 		}
 	}
-	list, err := o.git("worktree", "list", "--porcelain")
-	if err != nil || !strings.Contains(list, dir) {
-		return
+	_ = os.RemoveAll(dir)
+}
+
+// previousDir is where the previous release is checked out, without a link in it. git
+// writes down where a link leads, and on a Mac the temporary directory is behind one.
+func previousDir(envID string) string {
+	temp := os.TempDir()
+	if real, err := filepath.EvalSymlinks(temp); err == nil {
+		temp = real
 	}
-	_, _ = o.git("worktree", "prune")
+	return filepath.Join(temp, "af-previous-"+envID)
 }

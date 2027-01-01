@@ -139,7 +139,7 @@ var SchemeNextAuth = Scheme{
 			"emailVerified": "now()",
 		},
 	},
-	Sessions: []string{"public.sessions", "public.verification_token", "public.accounts"},
+	Sessions: []string{"public.sessions", "public.verification_token"},
 	Probe:    "public.verification_token",
 }
 

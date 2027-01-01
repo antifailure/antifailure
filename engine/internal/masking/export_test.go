@@ -17,5 +17,5 @@ func RawShapeForTest(k *Key, c Column, v string) (string, bool) {
 	if !numberedCode.MatchString(v) {
 		return "", true
 	}
-	return remapShape(k.Sub(c), v), unsafeShape(v)
+	return remapShape(k.Sub(c), v, len(c.codePrefix)), unsafeShape(v)
 }

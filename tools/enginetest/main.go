@@ -3,16 +3,25 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/tools/internal/shard"
 )
 
 const storage = "github.com/antifailure/antifailure/engine/internal/db/docker"
+
+// testLimit is when go test ends a package that hangs, and says which test was running.
+// The job around it has to end later, or nobody learns that.
+const testLimit = "-timeout=35m"
 
 type invoke func(dir string, args ...string) (string, error)
 
@@ -46,11 +55,11 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 	// If no shard spec, run everything as before (unsharded mode)
 	if !spec.Ok {
 		args := append([]string{"test"}, parallel...)
-		args = append(args, "-race", "-count=1", "-timeout=30m")
+		args = append(args, "-race", "-count=1", testLimit)
 		if _, err := call(dir, args...); err != nil {
 			return fmt.Errorf("engine package batch: %w", err)
 		}
-		if _, err := call(dir, "test", storage, "-race", "-count=1", "-timeout=30m"); err != nil {
+		if _, err := call(dir, "test", storage, "-race", "-count=1", testLimit); err != nil {
 			return fmt.Errorf("isolated Docker database suite: %w", err)
 		}
 		fmt.Printf("enginetest: all %d packages passed; Docker database tests ran separately with unchanged thresholds\n", len(seen))
@@ -65,13 +74,7 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 		return fmt.Errorf("shard index %d out of range 1..%d", spec.Spec.Index, spec.Spec.Total)
 	}
 
-	// Partition parallel packages into N-1 bins, storage is always shard N
-	parts := shard.Partition(parallel, shard.Weight, spec.Spec.Total-1)
-
-	// Build all bins including storage as the last bin
-	allParts := make([][]string, spec.Spec.Total)
-	copy(allParts, parts)
-	allParts[spec.Spec.Total-1] = []string{storage}
+	allParts := split(parallel, spec.Spec.Total)
 
 	// Verify the partition covers everything exactly once
 	universe := make([]string, 0, len(parallel)+1)
@@ -99,10 +102,10 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 	isStorageShard := spec.Spec.Index == spec.Spec.Total
 	var args []string
 	if isStorageShard {
-		args = []string{"test", storage, "-race", "-count=1", "-timeout=30m"}
+		args = []string{"test", storage, "-race", "-count=1", testLimit}
 	} else {
 		args = append([]string{"test"}, myBin...)
-		args = append(args, "-race", "-count=1", "-timeout=30m")
+		args = append(args, "-race", "-count=1", testLimit)
 	}
 
 	fmt.Printf("enginetest: shard %d/%d runs %d of %d packages\n", spec.Spec.Index, spec.Spec.Total, len(myBin), len(universe))
@@ -114,6 +117,52 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 		return fmt.Errorf("engine package batch: %w", err)
 	}
 	return nil
+}
+
+var tookTime = regexp.MustCompile(`(?m)^(?:ok|FAIL)\s+(\S+)\s+([0-9.]+)s\b`)
+
+// outgrown names the packages that take much longer than the time they are divided by.
+// The parts are only as even as those times, and a part that grows too long is cut off.
+func outgrown(out string, weight func(string) int) (lines []string) {
+	for _, m := range tookTime.FindAllStringSubmatch(out, -1) {
+		took, err := strconv.ParseFloat(m[2], 64)
+		if was := weight(m[1]); err == nil && took > 300 && took > 1.5*float64(was) {
+			lines = append(lines, fmt.Sprintf("%s took %.0f seconds and is planned with %d. Run tools/ci/engine-weights.sh and commit what it writes.", m[1], took, was))
+		}
+	}
+	return lines
+}
+
+// split puts the packages into total-1 balanced parts. The last part is the Docker
+// database package alone.
+func split(parallel []string, total int) [][]string {
+	parts := make([][]string, total)
+	copy(parts, shard.Partition(parallel, shard.Weight, total-1))
+	parts[total-1] = []string{storage}
+	return parts
+}
+
+// find returns the index, from 1, of the part that runs pkg.
+func find(root string, call invoke, total int, pkg string) (int, error) {
+	if total < 2 {
+		return 0, fmt.Errorf("AF_ENGINE_SHARD has to say how many parts there are")
+	}
+	listed, err := call(filepath.Join(root, "engine"), "list", "./...")
+	if err != nil {
+		return 0, fmt.Errorf("listing engine packages: %w", err)
+	}
+	var parallel []string
+	for _, p := range strings.Fields(listed) {
+		if p != storage {
+			parallel = append(parallel, p)
+		}
+	}
+	for i, part := range split(parallel, total) {
+		if slices.Contains(part, pkg) {
+			return i + 1, nil
+		}
+	}
+	return 0, fmt.Errorf("no part runs %s", pkg)
 }
 
 func main() {
@@ -129,8 +178,13 @@ func main() {
 			out, err := command.Output()
 			return string(out), err
 		}
-		command.Stdout = os.Stdout
-		return "", command.Run()
+		var said bytes.Buffer
+		command.Stdout = io.MultiWriter(os.Stdout, &said)
+		err := command.Run()
+		for _, line := range outgrown(said.String(), shard.Weight) {
+			fmt.Println("::warning title=The parts of the engine tests are uneven::" + line)
+		}
+		return "", err
 	}
 
 	// Verify mode: works on its own -- no shard spec required, no report
@@ -150,6 +204,17 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+
+	// Find mode: says which part of AF_ENGINE_SHARD's total runs one package.
+	if pkg := os.Getenv("AF_ENGINE_SHARD_FIND"); pkg != "" {
+		part, err := find(root, call, spec.Total, pkg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(part)
+		return
 	}
 
 	// Report directory. AF_SHARD_REPORT is a directory; the file written is

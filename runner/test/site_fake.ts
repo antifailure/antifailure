@@ -20,6 +20,7 @@ export interface PageDef {
   readonly url: string;
   readonly controls?: readonly string[];
   readonly text?: string;
+  readonly status?: number;
   readonly transitions?: Readonly<Record<string, string>>;
 }
 
@@ -109,7 +110,7 @@ export class SiteSession {
     const page = this.#page();
     return {
       url: page.url, title: 'The page', fields: [], controls: [...(page.controls ?? [])],
-      submits: [], unnamed: 0, text: page.text ?? 'Welcome.',
+      submits: [], unnamed: 0, text: page.text ?? 'Welcome.', ...(page.status ? { status: page.status } : {}),
     };
   }
 

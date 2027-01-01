@@ -14,6 +14,7 @@ import (
 // table this size, then the plans, then the query counts. Somebody who reads
 // only the first section should have read the most important one.
 func (f Full) Explain() string {
+	f = f.Measured()
 	var b strings.Builder
 
 	if r := f.Rehearsal; r != nil {
@@ -21,6 +22,7 @@ func (f Full) Explain() string {
 	}
 
 	if f.Rehearsal != nil {
+		b.WriteString(SlowText(f.Rehearsal.Slow))
 		b.WriteString(WaitsText(f.Rehearsal.Waits))
 	}
 
@@ -63,6 +65,10 @@ func (f Full) Explain() string {
 		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s\n", o)
 	}
 	for _, m := range f.Missing {
+		if m == NoMigrationFiles {
+			fmt.Fprintln(&b, "Normal limit.", m)
+			continue
+		}
 		fmt.Fprintf(&b, "Not measured: %s\n", m)
 	}
 	return b.String()
@@ -74,6 +80,9 @@ func (r Rehearsal) Explain() string {
 	var sb strings.Builder
 	b := &sb
 	switch {
+	case r.Interrupted != "":
+		r.incomplete()
+		fmt.Fprintf(b, "Could not tell whether the migration works. %s\n\n", r.Error)
 	case r.Broke():
 		fmt.Fprintf(b, "The migrations did not apply:\n  %s\n\n", coverage.Flatten(r.Error))
 	case r.Failed:
@@ -81,25 +90,29 @@ func (r Rehearsal) Explain() string {
 	}
 
 	if len(r.Pending) == 0 {
-		if r.External {
+		if r.Tool == ToolCommand {
+			if !r.Failed {
+				fmt.Fprintf(b, "The migration command ran on the copy in %s.\n\n", duration(r.TotalMS))
+			}
+		} else if r.External {
 			b.WriteString("The number of pending files was unknown.\n\n")
 		} else if !r.Failed && r.Tool != "" && len(r.Records) == 0 {
 			fmt.Fprintf(b, "Migrations: %s, nothing pending on this branch.\n\n", r.Tool)
 		}
-	} else {
+	} else if r.Interrupted == "" {
 		fmt.Fprintf(b, "Migrations tested: %d pending, %s in total.\n",
 			len(r.Pending), duration(r.TotalMS))
 	}
 	// After a failure the slow statements are shown even when nobody knows how
 	// many files there were.
-	if len(r.Pending) > 0 || r.Failed {
+	if len(r.Pending) > 0 || r.Failed || r.Tool == ToolCommand {
 		for _, s := range r.Slowest(5) {
 			if s.MS < 1 && len(s.Rewrote) == 0 {
 				continue
 			}
 			line := fmt.Sprintf("  %8s  %s", duration(s.MS), coverage.Flatten(s.SQL))
 			if len(s.Rewrote) > 0 {
-				line += "\n            rewrote " + coverage.Flatten(strings.Join(s.Rewrote, ", ")) +
+				line += "\n            rewrote " + coverage.Flatten(coverage.Names(s.Rewrote)) +
 					", which copies every row under a lock nothing can read through"
 			}
 			fmt.Fprintln(b, line)

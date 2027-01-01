@@ -322,3 +322,20 @@ func TestPending_MatchesALedgerThatRecordsTheNameTheStemOrTheNumber(t *testing.T
 	// nil means no ledger was read, and everything is pending.
 	require.Len(t, set.Pending(nil), 4)
 }
+
+func TestLocateGoMigration(t *testing.T) {
+	fs := fstest.MapFS{"internal/database/migrations.go": file("package database\nvar steps []func() error\n")}
+	m := &schema.Manifest{Services: []schema.Service{{Name: "web"}}}
+	require.Equal(t, insights.ToolNone, insights.Locate(fs, m).Tool)
+	m.Services[0].Migrate = "/reader -migrate"
+	set := insights.Locate(fs, m)
+	require.Equal(t, insights.ToolCommand, set.Tool)
+	require.False(t, set.SQLAvailable())
+	require.Contains(t, set.Reason, "SQL migration files")
+	fs["migrations/001_init.sql"] = file("CREATE TABLE feeds (id int)")
+	require.True(t, insights.Locate(fs, m).SQLAvailable())
+	m.Database = &schema.Database{Migrations: &schema.Migrations{Dir: "wrong"}}
+	set = insights.Locate(fs, m)
+	require.Equal(t, insights.ToolSQLDir, set.Tool)
+	require.Contains(t, set.Reason, "wrong")
+}

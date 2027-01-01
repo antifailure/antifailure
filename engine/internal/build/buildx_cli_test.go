@@ -2,16 +2,21 @@ package build
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 )
@@ -50,9 +55,167 @@ func TestBuildxOutput_DropsOversizedLinesWithoutLeakingFragments(t *testing.T) {
 
 func TestBuildxAvailable_AbsentDockerKeepsTheLegacyPath(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	path, ok := (&DockerBuilder{}).buildxAvailable(t.Context())
-	require.False(t, ok)
+	path, err := (&DockerBuilder{}).buildxAvailable(t.Context())
+	require.ErrorIs(t, err, errNoBuildx)
 	require.Empty(t, path)
+}
+
+// requireBuildx is where the Docker with Buildx is. go test prints ok for a package whose
+// test skipped, so where Docker is promised a missing Buildx is a failure.
+func requireBuildx(t *testing.T, b *DockerBuilder) string {
+	t.Helper()
+	path, err := b.buildxAvailable(t.Context())
+	if err != nil && os.Getenv("AF_REQUIRE_DOCKER") != "" {
+		t.Fatalf("AF_REQUIRE_DOCKER is set, so this cannot be skipped: %v", err)
+	}
+	if err != nil {
+		t.Skipf("skipped: %v", err)
+	}
+	return path
+}
+
+// slowDocker is a daemon that wants a session for BuildKit and a docker program that
+// starts with the given script. The program then answers as one with Buildx does.
+func slowDocker(t *testing.T, script string) *DockerBuilder {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in docker is a shell script")
+	}
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = w.Write([]byte(`{"ID":"this-daemon"}`))
+		case strings.HasSuffix(r.URL.Path, "/version"):
+			_, _ = w.Write([]byte(`{"Os":"linux","Arch":"amd64"}`))
+		case r.URL.Query().Get("version") == "2":
+			_, _ = w.Write([]byte(`{"errorDetail":{"message":"no active sessions"},"error":"no active sessions"}`))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"message":"the old builder was asked"}`))
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	cli, err := client.New(client.WithHost(daemon.URL), client.WithAPIVersion("1.44"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cli.Close() })
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"),
+		[]byte("#!/bin/sh\nasked='"+filepath.Join(dir, "asked")+"'\necho x >> \"$asked\"\n"+script+"\necho this-daemon\n"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return &DockerBuilder{cli: cli, clock: clock.New(), redactor: redact.New(), noCache: true, buildKit: true}
+}
+
+func TestBuildxAvailable_SilenceIsNotANo(t *testing.T) {
+	const once = `if [ "$(wc -l < "$asked")" -eq 1 ]; then exec sleep 20; fi`
+	for name, tc := range map[string]struct {
+		script string
+		waits  []time.Duration
+		want   error
+	}{
+		"four seconds are fine":        {"sleep 2", nil, nil},
+		"the second question is heard": {once, []time.Duration{time.Second, 10 * time.Second}, nil},
+		"never an answer":              {"exec sleep 20", []time.Duration{300 * time.Millisecond, 600 * time.Millisecond}, errBuildxSilent},
+		"a no is final":                {"exit 1", nil, errNoBuildx},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := slowDocker(t, tc.script)
+			b.buildxWaits = tc.waits
+			path, err := b.buildxAvailable(t.Context())
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, tc.want == nil, path != "")
+		})
+	}
+	t.Run("the build was stopped", func(t *testing.T) {
+		b := slowDocker(t, "exec sleep 20")
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		_, err := b.buildxAvailable(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+}
+
+// A busy daemon that needs longer than the first two seconds has the modern builder too.
+// One that refuses is not asked again. Each reason for the old builder is the true one.
+func TestOldBuilderNotice_SaysWhatDockerSaid(t *testing.T) {
+	const old = "this build uses Docker's old builder and will be slow, because "
+	offers := func(builder string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Builder-Version", builder) }
+	}
+	silent := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	refuses := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	waits := buildKitPingWaits
+	t.Cleanup(func() { buildKitPingWaits = waits })
+	for name, tc := range map[string]struct {
+		first, later http.HandlerFunc
+		variable     string
+		asked        int32 // The client asks with HEAD, and with GET when that is refused.
+		want         string
+	}{
+		"it has BuildKit":     {offers("2"), offers("2"), "", 1, ""},
+		"no answer at first":  {silent, offers("2"), "", 2, ""},
+		"no answer at all":    {silent, silent, "", 2, old + "Docker did not say whether it has BuildKit"},
+		"a refusal":           {refuses, refuses, "", 2, old + "Docker did not say whether it has BuildKit"},
+		"it has none":         {offers("1"), offers("1"), "", 1, old + "Docker does not offer BuildKit"},
+		"it was switched off": {offers("2"), offers("2"), "0", 0, old + "DOCKER_BUILDKIT turns BuildKit off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			buildKitPingWaits = waits
+			if name == "no answer at all" {
+				buildKitPingWaits = []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}
+			}
+			var asked atomic.Int32
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if asked.Add(1) == 1 {
+					tc.first(w, r)
+				} else {
+					tc.later(w, r)
+				}
+			}))
+			t.Cleanup(daemon.Close)
+			t.Setenv("DOCKER_HOST", strings.Replace(daemon.URL, "http://", "tcp://", 1))
+			t.Setenv("DOCKER_API_VERSION", "1.44")
+			t.Setenv("DOCKER_TLS_VERIFY", "")
+			b, err := NewDockerBuilder(DockerOptions{Getenv: func(name string) string {
+				if name == "DOCKER_BUILDKIT" {
+					return tc.variable
+				}
+				return ""
+			}})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = b.Close() })
+			require.Equal(t, tc.want == "", b.buildKit)
+			require.Equal(t, tc.want, b.OldBuilderNotice())
+			require.Equal(t, tc.asked, asked.Load())
+		})
+	}
+}
+
+// The person who waits for the build reads why it uses the old builder.
+func TestBuild_SaysWhyItUsesTheOldBuilder(t *testing.T) {
+	short := []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}
+	for name, tc := range map[string]struct {
+		script string
+		cache  cacheConfig
+		want   []string
+	}{
+		"no Buildx":               {"exit 1", cacheConfig{}, []string{sessionFallbackNotice}},
+		"no answer":               {"exec sleep 20", cacheConfig{}, []string{buildxSilentNotice}},
+		"no answer, with a cache": {"exec sleep 20", cacheConfig{builder: "af-cache"}, []string{cacheNotUsedNotice + ", because Docker did not answer in time when asked for Buildx", buildxSilentNotice}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := slowDocker(t, tc.script)
+			b.buildxWaits, b.cache = short, tc.cache
+			var said []string
+			_, err := b.Build(t.Context(), Request{
+				Service: "web", EnvID: "env-slow-docker",
+				Context: contextFor(t, map[string]string{"Dockerfile": "FROM scratch\n"}),
+				Notice:  func(line string) { said = append(said, line) },
+			})
+			require.ErrorContains(t, err, "the old builder was asked")
+			require.Equal(t, tc.want, said)
+		})
+	}
 }
 
 func TestBuildxAvailable_RejectsADifferentDaemonBeforeSendingSource(t *testing.T) {
@@ -62,8 +225,8 @@ func TestBuildxAvailable_RejectsADifferentDaemonBeforeSendingSource(t *testing.T
 	contents := "#!/bin/sh\nif [ \"$1\" = buildx ]; then echo buildx; else echo another-daemon; fi\n"
 	require.NoError(t, os.WriteFile(docker, []byte(contents), 0o755))
 	t.Setenv("PATH", dir)
-	path, ok := b.buildxAvailable(t.Context())
-	require.False(t, ok)
+	path, err := b.buildxAvailable(t.Context())
+	require.ErrorIs(t, err, errNoBuildx)
 	require.Empty(t, path)
 }
 
@@ -81,10 +244,7 @@ func TestAttemptBuildx_BuildsTheManagedImageVisibleToTheDaemon(t *testing.T) {
 	// to the daemon the SDK selected before these CLI settings are consulted.
 	t.Setenv("DOCKER_CONTEXT", "somewhere-that-does-not-exist")
 	t.Setenv("BUILDX_BUILDER", "somewhere-that-does-not-exist")
-	dockerPath, ok := b.buildxAvailable(t.Context())
-	if !ok {
-		t.Skip("Docker Buildx CLI is unavailable")
-	}
+	dockerPath := requireBuildx(t, b)
 	c := contextFor(t, map[string]string{"app.txt": "from buildx\n"})
 	req := Request{
 		Service: "web", Context: c, EnvID: "env-buildx-test",
@@ -126,10 +286,7 @@ func TestAttemptBuildx_BuildsTheManagedImageVisibleToTheDaemon(t *testing.T) {
 
 func TestAttemptBuildx_ReportsDockerfileFailureWithItsOutput(t *testing.T) {
 	b := requireBuilder(t)
-	dockerPath, ok := b.buildxAvailable(t.Context())
-	if !ok {
-		t.Skip("Docker Buildx CLI is unavailable")
-	}
+	dockerPath := requireBuildx(t, b)
 	c := contextFor(t, map[string]string{
 		"Dockerfile": "FROM alpine:3.20\nRUN echo buildx-reason >&2 && exit 7\n",
 	})
@@ -158,18 +315,8 @@ func TestDockerBuildEnv_BuildxAsksGitNothing(t *testing.T) {
 // A clone can hold a folder with the name that a context from a stream has, and
 // that folder can look like a repository to git.
 func TestAttemptBuildx_AFolderNamedLikeTheStreamRunsNothing(t *testing.T) {
-	// go test prints ok for a package whose test skipped, so where Docker is
-	// promised a skip is a failure.
-	defer func() {
-		if t.Skipped() && os.Getenv("AF_REQUIRE_DOCKER") != "" {
-			t.Error("AF_REQUIRE_DOCKER is set, so this cannot be skipped")
-		}
-	}()
 	b := requireBuilder(t)
-	dockerPath, ok := b.buildxAvailable(t.Context())
-	if !ok {
-		t.Skip("Docker Buildx CLI is unavailable")
-	}
+	dockerPath := requireBuildx(t, b)
 	project := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "ran")
 	planted := filepath.Join(project, "-")

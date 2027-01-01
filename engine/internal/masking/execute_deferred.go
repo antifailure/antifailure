@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // Foreign keys masked together, in one transaction.
@@ -85,11 +87,19 @@ func assignedColumns(plan Plan) map[string]map[string]Assignment {
 // keyed by foreignKey.key(). The rule is deferrableEdges, which the planner calls
 // too; condition 1 is the caller's.
 func deferrableKeys(plan Plan, fks []foreignKey) map[string]bool {
-	edges := make([]deferEdge, len(fks))
-	for i, f := range fks {
-		edges[i] = f.edge()
+	return deferrableEdges(keyEdges(fks), assignedColumns(plan))
+}
+
+// keyEdges is every key as the rules see it. A copy that Postgres makes of one for a
+// partition is left out: it is deferred, followed and moved with the key itself.
+func keyEdges(fks []foreignKey) []deferEdge {
+	edges := make([]deferEdge, 0, len(fks))
+	for _, f := range fks {
+		if !f.copied {
+			edges = append(edges, f.edge())
+		}
 	}
-	return deferrableEdges(edges, assignedColumns(plan))
+	return edges
 }
 
 // deferredGroups joins the deferred keys' tables into connected groups, in the
@@ -114,7 +124,7 @@ func (e *Executor) deferredGroups(plan Plan) []deferredGroup {
 		return r
 	}
 	for _, f := range e.deferredKeys {
-		c, p := find(f.child()), find(f.parent())
+		c, p := find(f.childPlan()), find(f.parentPlan())
 		parent[c] = p
 	}
 
@@ -135,7 +145,7 @@ func (e *Executor) deferredGroups(plan Plan) []deferredGroup {
 		groups[i].tables = append(groups[i].tables, tp)
 	}
 	for _, f := range e.deferredKeys {
-		i := index[find(f.child())]
+		i := index[find(f.childPlan())]
 		groups[i].keys = append(groups[i].keys, f)
 	}
 	return groups
@@ -225,9 +235,10 @@ func (e *Executor) applyDeferredGroup(ctx context.Context, conn *pgx.Conn, g def
 // rewriteWhole rewrites every row of a table on tx, chunk by chunk, and returns
 // how many it wrote. It takes no checkpoint: the group is atomic.
 func (e *Executor) rewriteWhole(ctx context.Context, tx pgx.Tx, tp TablePlan) (int64, error) {
-	tp = readWhole(tp)
+	tp, _ = e.wholeTable(tp)
 	var total int64
 	var after []string
+	defer func() { e.written.Store(tp.Table.String(), total) }()
 	for {
 		chunk, err := e.applyChunkOn(ctx, tx, tp, after)
 		if err != nil {
@@ -254,8 +265,8 @@ func (e *Executor) rewriteWhole(ctx context.Context, tx pgx.Tx, tp TablePlan) (i
 // role there, so a table that cannot disable its triggers is refused instead.
 func (e *Executor) suspendGroupTriggers(
 	ctx context.Context, tx pgx.Tx, tables []TablePlan,
-) (map[string][]userTrigger, func(context.Context) error, error) {
-	before := map[string][]userTrigger{}
+) (map[string][]triggers.Trigger, func(context.Context) error, error) {
+	before := map[string][]triggers.Trigger{}
 	var restores []func(context.Context) error
 	for _, tp := range tables {
 		states, err := readUserTriggers(ctx, tx, tp.Table.dialect().Qualify(tp.Table))

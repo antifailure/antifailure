@@ -24,6 +24,10 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It says which looks it could not read.** A page is measured with longer text, with larger
+text and in its dark colours when it has what it shows. One that still says it is loading
+after 30 seconds is named in the report, and that alone does not change the answer.
+
 **It opens the application you changed.** With more than one web service in
 `antifailure.yaml`, each one the change can reach is opened. One is left out only when
 every changed file belongs elsewhere and nothing in it uses one of them, and the report
@@ -44,7 +48,8 @@ A web service is taken to be an API, and not opened, when no page of it is found
 folder has no template or component either. When it has one, the service is opened, and an
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its `sign_in_path`
-is a page there. Each service opened has the full `ui.duration`.
+is a page there. If you set `ui.duration`, each service gets that much time.
+Otherwise, when the run has a deadline, the services share up to half the time left.
 
 **It leaves an application without pages alone.** When the start page is missing, it
 goes to the addresses your workflows start from, and then to a page found in your code.
@@ -59,6 +64,12 @@ dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
+
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -84,6 +95,7 @@ claim about your own visitors.
 | On the screen | Text cut off, text printed over text, a page that scrolls sideways, a control something is covering, contrast too low to read, a broken image, `undefined` where a value goes, a layout that breaks with longer or larger text |
 | In use | A control that does nothing, a link to a page that is not there, a form sent twice by a double press, a search showing the answer to an earlier question, keyboard focus that is trapped or cannot be seen |
 | Signing in | A second factor that shows its own code or accepts any code, a password anybody behind you can read, a refused sign in that says nothing |
+| Wrong answers | A wrong answer that the server refused before your change and takes now |
 | On a phone | Something a laptop can reach and a phone cannot, a button that waits for a mouse to hover, a page never sized for phones, zooming turned off, a dialog taller than the screen with its buttons past the edge |
 | For other people | A name with an apostrophe or an accent refused, an address with a plus sign refused, a day that moves by one in another time zone, dark mode that cannot be read, a label that leads to the wrong field, pasting blocked |
 | Over time | A message gone before it can be read, an old error left beside a new success, fields emptied by one mistake, a button that never becomes available, a page that will not scroll after a dialog closes, an address that shows something else when it is opened again, a request asked over and over |
@@ -167,15 +179,16 @@ be read, every page counts as reached.
 Before a defect fails the check, it is looked for once more on the target branch. That
 is a second app copy, built from the commit your change began at, with the same
 `antifailure.yaml`, settings and masked data. It is started only when something would fail the
-check, and it is removed afterwards.
+check, or when your change [takes a wrong answer](#a-wrong-answer-that-is-no-longer-refused).
+It is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
-| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#warn-is-a-real-finding) |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#a-warning-does-not-stop-the-merge) |
 | Has no such page or control | Fails, and says that it is new |
 | Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
-| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
-| Does not show it, and your change does not show it again either | Listed under "Could not be checked", with what was seen. It does not fail the check |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide. If it is not there either, something that does not work fails the check. Something that only looks wrong is a warning that says how often it showed on each side |
+| Does not show it, and your change does not show it again either | Something that does not work is listed under "Could not be checked". Something that only looks wrong is a warning that says how often it showed on each side |
 | Shows the same defect, and your change makes it a good deal worse | Counts as new |
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
@@ -198,6 +211,11 @@ branch cannot say what it was like before. That is so when the change touches
 the masking rules, and when a service runs a published image. Well known images that run
 beside an application, such as `postgres`, `redis` or `axllent/mailpit`, do not count. For
 any other image that this project does not make, set `external: true` under its build.
+
+Such defects are listed under "Could not be checked", because nobody knows whether your
+change made them. The report gives the reason once. When nothing else is wrong, its first line
+is "Could not tell if this is ready to merge", and the check does not pass. Look at each one
+and decide. The next run compares again if the reason is gone.
 
 A seed can use any file of your change, so what it does is tried. The seed as it was
 before the change fills two databases of its own, and the seed as it is now fills a third.
@@ -239,16 +257,41 @@ starts, or one written in another language, is not noticed. Run it from its sour
 Migrations that your app runs by itself do not count as a change of the data. When the
 seed runs a new migration, they do.
 
-The report says which of them it was, and every defect counts as it did before.
+The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set `AF_BASE_BRANCH` to
+the target branch in the pipeline of the pull request, and only there.
+`GITHUB_BASE_REF` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
+
+### A wrong answer that is no longer refused
+
+When your change touches code that runs on the server, one wrong answer at a time is typed into
+up to four fields of a form and sent. It is `!` in a field for an email address or for text, `-1`
+in a field for a number, and nothing in a field that has to be filled in. It is sent even when the
+browser itself would refuse it, because the check on the server is the one that counts.
+
+Many forms rightly take anything. So up to six answers that were taken in each app are typed into
+the target branch too. The check fails only when the target branch refuses the same answer in the
+same field twice, and takes the right answer in between.
+
+In every other case the report says nothing about it. That is so when the target branch takes the
+answer too, when it has no such form or field, when it answers with an error, and when it could
+not be asked. The report also says nothing when it is not clear that a changed file runs on the
+server.
+
+When the target branch cannot say what it was like before, for example because your change touches
+`antifailure.yaml` or the test data is not the same, it is not asked about wrong answers either, and
+the report says nothing about them.
+
+Fields for passwords, codes and payments are left out, and so is a form that deletes something. If
+your change means to take such an answer, add `no_longer_refused` under `ui.ignore`.
 
 ## What it did not look at
 
@@ -289,8 +332,11 @@ ui:
       reason: The ticker is meant to run off the edge.
 ```
 
-`duration` is three minutes unless you say otherwise, and it goes on the change
-first. An ignored finding still appears in the count. `enabled: false` turns the
+The inspection aims to finish in three minutes and can take up to twelve minutes
+in all if page checks are still open. If you set `ui.duration`, that is the limit.
+Wrong answers add up to 45 seconds to it when your change touches code that runs on the server.
+
+An ignored finding still appears in the count. `enabled: false` turns the
 inspection off, and `policy.ui: warn` reports without failing. Naming workflows
 with the `--only` flag runs just those and skips it.
 

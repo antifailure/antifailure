@@ -31,9 +31,11 @@ import { sameHouse } from './house.ts';
 // implements these, so the scrub and the sign in leg are proven on the real
 // exploration code rather than on a copy of it.
 type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'sameAddressLink' | 'elsewhere' | 'refused' | 'startExploring'>>;
+  & Partial<Pick<Session, 'sameAddressLink' | 'elsewhere' | 'refused' | 'startExploring' | 'fault' | 'ask'>>;
 import { signIn, credentialsOf, type Persona } from './login.ts';
+import { applicationFault, backAgain, type Seen, type Who } from './execute.ts';
 import type { InboxSource } from './inbox.ts';
+import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
@@ -105,6 +107,8 @@ export type Kind =
   /** A control could not be pressed because something covered it or the page
    *  would not let it be reached. */
   | 'unpressable_control'
+  /** A page was answered with an error of the server, whatever it shows. */
+  | 'server_error'
   /** The goal could not be reached, and something other than missing words
    *  proves it. Words alone leave the goal not judged, said in `missing`. */
   | 'goal_unreached';
@@ -117,7 +121,7 @@ export type Kind =
 export function allKinds(): readonly Kind[] {
   return [
     'no_effect', 'dead_end', 'revisit', 'unnamed_control',
-    'slow_response', 'unpressable_control', 'goal_unreached',
+    'slow_response', 'unpressable_control', 'server_error', 'goal_unreached',
   ];
 }
 
@@ -283,7 +287,7 @@ export interface Observation {
  * were left alone.
  */
 export const DESTRUCTIVE: readonly RegExp[] = [
-  /^(sign out|log out|logout|sign off)$/i,
+  SIGN_OUT,
   /\b(delete|destroy|erase|wipe)\b/i,
   // What is ended may stand a few words further on: "Cancel your current plan". A
   // menu or a panel that is closed ends nothing.
@@ -345,6 +349,8 @@ export class Explorer {
   /** signatures maps a page's shape to the step it was first seen at. */
   readonly #signatures = new Map<string, number>();
   readonly #reportedRevisit = new Set<string>();
+  /** Pages answered with 500 or above, by address, with that status. */
+  readonly #failed = new Map<string, number>();
   /** onward maps a page's shape to the shapes a step forward led to from it:
    *  a field filled, or a control that promised to move on. */
   readonly #onward = new Map<string, Set<string>>();
@@ -369,6 +375,8 @@ export class Explorer {
   readonly #findings: Finding[] = [];
   readonly #missing: string[] = [];
   readonly #refused = new Set<string>();
+  /** alone is every control that something else than its name says to leave alone, by page. */
+  readonly #alone = new Set<string>();
 
   #reached = false;
 
@@ -464,6 +472,7 @@ export class Explorer {
     const seen = this.#controlsAt.get(url) ?? [];
     for (const control of snapshot.controls) {
       if (!seen.includes(control)) seen.push(control);
+      if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
     }
     this.#controlsAt.set(url, seen);
 
@@ -548,7 +557,8 @@ export class Explorer {
     // finding people learn to skip. What is worth reporting is a page somebody
     // arrives at with a goal in mind and cannot advance from, which is the
     // shape of "nothing broke and I left".
-    if (this.#offered(url).length === 0) {
+    // A page the server failed to make has a finding of its own, which says why.
+    if (this.#offered(url).length === 0 && !((snapshot.status ?? 0) >= 500 && ownAnswer(snapshot))) {
       this.#find({
         kind: 'dead_end',
         url: this.redact(url),
@@ -580,6 +590,43 @@ export class Explorer {
       return { kind: 'goto', url: previous };
     }
     return undefined;
+  }
+
+  /** answered looks at how the server answered a page. Only the status counts: a page
+   *  may explain an error 500 and be well, and one that failed may show no word of it.
+   *  Below 500 the server answered what it meant to, such as "not found". */
+  answered(page: Snapshot, step: number, control?: string): void {
+    const status = page.status ?? 0;
+    // The status is of the last page the server was asked for, which a page that draws
+    // another one by itself leaves behind.
+    const from = page.answered?.url ?? page.url;
+    const at = this.redact(from).split(/[?#]/)[0]!;
+    if (status < 500 || this.#failed.has(at)) return;
+    this.#failed.set(at, status);
+    // Not through find: what the page did not get from elsewhere has no part in this.
+    this.#findings.push({
+      kind: 'server_error',
+      url: this.redact(from),
+      ...(control === undefined ? {} : { control }),
+      step,
+      confidence: 'high',
+      detail: `${control === undefined ? 'This page' : `Pressing "${control}" led to a page that`} was answered with HTTP ${status}, an error of the server.`,
+      fix: 'Look for this request in the log of the application. The server failed while it made the page.',
+      measuredMs: 0,
+    });
+  }
+
+  /** recovered says that a page came at the second try, so that the first is not lost. */
+  recovered(first: Snapshot): void {
+    this.#missing.push(`${this.redact(first.url)} was answered with HTTP ${first.status} at first and came when it was opened again, so it is not a finding.`);
+  }
+
+  /** failed names the pages the server failed to make, or nothing when it made them all. */
+  get failed(): string | undefined {
+    const all = [...this.#failed].map(([url, status]) => `${url} (HTTP ${status})`);
+    if (all.length === 0) return undefined;
+    const more = all.length > 3 ? ` and ${all.length - 3} more` : '';
+    return `The application answered with an error of the server on ${all.slice(0, 3).join(', ')}${more}.`;
   }
 
   /** settle records what the move did.
@@ -739,11 +786,11 @@ export class Explorer {
   }
 
   /** refuse records a control the exploration would not press. */
-  refuse(control: string, url: string): void {
+  refuse(control: string, url: string, by = control): void {
     if (this.#refused.has(control)) return;
     this.#refused.add(control);
     this.#missing.push(
-      `Did not press "${control}" on ${url}: it looks like it destroys state, and an exploration ` +
+      `Did not press "${control}" on ${url}${otherwise(control, by)}: it looks like it destroys state, and an exploration ` +
       `must not remove the thing the rest of the run would have looked at.`,
     );
   }
@@ -813,7 +860,7 @@ export class Explorer {
   /** offered is every control at a URL an exploration is willing to press,
    *  whether or not it has pressed it yet. */
   #offered(url: string): string[] {
-    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c));
+    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
   }
 
   #candidates(url: string): string[] {
@@ -856,6 +903,15 @@ export class Explorer {
 export function destructive(control: string): boolean {
   return DESTRUCTIVE.some((p) => p.test(control));
 }
+
+/** endsBy is what says that a control is to be left alone: its name, anything else it
+ *  is called, or the address it leads to. Undefined when nothing does. */
+export function endsBy(snapshot: Pick<Snapshot, 'also'>, control: string): string | undefined {
+  return saysOf(snapshot, control).find((said) => destructive(said) || leadsOut(said));
+}
+/** otherwise tells a reader what the name of a control that was left alone does not. */
+export const otherwise = (control: string, by: string): string =>
+  (by === control ? '' : by.startsWith('/') ? `, which leads to ${by.split('?')[0]}` : `, which is also called "${by}"`);
 
 /** signature is a page's shape, for deciding whether anything changed.
  *
@@ -988,6 +1044,10 @@ export interface Surface {
   /** elsewhere is what was asked for outside the application. Absent means only
    *  where the browser stands can say that it left. */
   elsewhere?(): Elsewhere;
+  /** gone reports whether the application crashed under the last move. What the
+   *  browser shows then is its own error page and says nothing about the application.
+   *  Absent means the surface cannot tell. */
+  gone?(): Promise<boolean>;
 }
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
@@ -1000,6 +1060,14 @@ export interface Pursuit {
   readonly taken: number;
   readonly lastURL: string;
 }
+
+/** ownAnswer is whether the status of a page is the one of the page that is shown. */
+function ownAnswer(page: Snapshot): boolean {
+  return page.answered === undefined || page.answered.url.split(/[?#]/)[0] === page.url.split(/[?#]/)[0];
+}
+
+/** SECOND_TRY is how long a page answered with 502, 503 or 504 is left alone. */
+const SECOND_TRY = 2_000;
 
 /** pursue drives one goal against one surface until it runs out of steps,
  *  reaches the goal, or has nothing left it has not tried. */
@@ -1068,6 +1136,18 @@ export async function pursue(
     return true;
   };
 
+  // A server that is just starting, or busy for a moment, answers 502, 503 or 504. The
+  // same page is opened once more before anything is said of it. A 500 is no such answer.
+  const settled = async (page: Snapshot): Promise<Snapshot> => {
+    if (![502, 503, 504].includes(page.status ?? 0) || !ownAnswer(page) || (page.answered?.method ?? 'GET') !== 'GET') return page;
+    await new Promise((ok) => setTimeout(ok, SECOND_TRY));
+    if (!await open(page.url)) return page;
+    const again = await surface.snapshot();
+    if ((again.status ?? 0) >= 500 || again.url !== page.url) return page;
+    explorer.recovered(page);
+    return again;
+  };
+
   await open(start);
   journey.push({ kind: 'goto', url: start });
   record(`Open ${start}`, start);
@@ -1082,15 +1162,17 @@ export async function pursue(
       break;
     }
     if (await left(await address(), lastURL)) continue;
-    const before = await surface.snapshot();
+    const before = step === 0 ? await settled(await surface.snapshot()) : await surface.snapshot();
     if (await left(before.url, lastURL)) continue;
     lastURL = before.url;
+    if (step === 0) explorer.answered(before, step);
     explorer.lacks(elsewhere().lacking);
     // Refusals are recorded from what the page offers, not from what was
     // chosen, so the report names every destructive control the exploration
     // walked past rather than only the ones it happened to reach for.
     for (const control of before.controls) {
-      if (destructive(control)) explorer.refuse(control, before.url);
+      const by = endsBy(before, control);
+      if (by !== undefined) explorer.refuse(control, before.url, by);
     }
     if (explorer.observe(before, step)) {
       record(`The page now says the goal is met: ${before.url}`, before.url);
@@ -1134,6 +1216,11 @@ export async function pursue(
       // A lost page or browser is the runner's failure and must still end the
       // run. A control the page would not let us press is a finding about the
       // application, so record it and keep exploring.
+      if (await surface.gone?.()) {
+        journey.push(move);
+        record(describeMove(move), before.url);
+        break;
+      }
       if (move.kind === 'goto' || surfaceGone(err)) throw err;
       journey.push(move);
       record(describeMove(move), before.url);
@@ -1146,10 +1233,14 @@ export async function pursue(
     record(describeMove(move), before.url);
 
     if (await left(await address(), before.url, control)) continue;
-    const after = await surface.snapshot();
+    const read = await surface.snapshot();
+    const took = clock.monotonicMs() - at;
+    if (await surface.gone?.()) break;
+    const after = await settled(read);
     if (await left(after.url, before.url, control)) continue;
     explorer.lacks(elsewhere().lacking);
-    explorer.settle(move, before, after, clock.monotonicMs() - at, step, sameAddress, elsewhere().windows > windows);
+    explorer.answered(after, step, control);
+    explorer.settle(move, before, after, took, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;
   }
 
@@ -1213,6 +1304,17 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   // The values the sign in holds, which no address or free text the exploration
   // reports may carry. Every reported string is scrubbed by them at the end.
   const secrets: string[] = [];
+  const seen: Seen = { there: false };
+  const who: Who = { name: goal.name, there: false };
+  // Says how the application went away, or nothing while it is there. One that is back
+  // has still left the browser on its own error page, and nothing was explored after it.
+  const crashed = async (came: Cause) => {
+    const page = session?.fault?.();
+    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken ? {
+      detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}), and it answered when it was asked again. ` +
+        'What comes after that page was not explored.',
+    } : undefined);
+  };
   // The window actually opened, which is what the result reports. A viewport
   // the engine sent that is not a size is refused below rather than quietly
   // replaced with the default, because a run asked for a phone that walked a
@@ -1232,6 +1334,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       ...(job.headless === undefined ? {} : { headless: job.headless }),
       application: job.baseURL,
       live: { sink, agent: desc.id },
+      answered: () => { backAgain(seen, who); },
       ...(goal.viewport
         ? { viewport: { width: viewport.width, height: viewport.height }, mobile: viewport.mobile }
         : {}),
@@ -1274,6 +1377,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       // application's, and either way the exploration has nothing to explore.
       // Reporting it as an exploration that found no friction would be the
       // worst of both answers.
+      if (login.lost) throw new Error(login.detail);
       if (!login.ok) throw new Environment(login.detail);
     }
 
@@ -1287,6 +1391,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         fill: (field, value) => page.fill(anchor(field), value),
         click: (control) => page.click(anchor(control)),
         address: () => page.url(),
+        gone: async () => browser.fault?.() !== undefined && await crashed('runner-failure') !== undefined,
         ...(browser.elsewhere ? { elsewhere: () => browser.elsewhere!() } : {}),
         sameAddress: async (control) =>
           browser.sameAddressLink ? await browser.sameAddressLink(anchor(control)).catch(() => false) : false,
@@ -1303,6 +1408,10 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       detail: summarise(pursuit.explorer, pursuit.taken),
       durationMs: clock.monotonicMs() - started,
     };
+    // Not a pass, because what is behind such a page was not explored. Not a failure
+    // either, because no exploration fails a build.
+    const { failed } = pursuit.explorer;
+    if (failed) attempt = { ...attempt, cause: 'environment-incomplete', detail: failed };
   } catch (err) {
     // The same split the declared runner makes. A browser that would not open
     // is ours; a persona that could not sign in is the environment's; neither
@@ -1312,6 +1421,13 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       detail: err instanceof Error ? err.message : String(err),
       durationMs: clock.monotonicMs() - started,
     };
+  }
+  try {
+    // A crash ends the exploration wherever it stood, and was read as a page with
+    // nothing on it, so the run passed. Blocked and not failed, because no exploration
+    // fails a build: af test decides that.
+    const crash = await crashed(attempt.cause);
+    if (crash) attempt = { ...attempt, cause: 'environment-incomplete', detail: crash.detail };
   } finally {
     if (session) {
       evidence = await session.close(`explore-${goal.name}`).catch(() => evidence);

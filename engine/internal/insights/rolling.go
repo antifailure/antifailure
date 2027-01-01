@@ -470,6 +470,7 @@ const (
 	GapNoRunner       RollingGap = "test_runner_failed"
 	GapNotBuilt       RollingGap = "previous_release_did_not_build"
 	GapNotStarted     RollingGap = "previous_release_did_not_start"
+	GapSignIn         RollingGap = "signed_in_pages_not_checked"
 	GapNoWorkflow     RollingGap = "no_workflow_finished"
 	GapNoSecondRun    RollingGap = "failure_not_compared"
 	GapAlreadyFailing RollingGap = "previous_release_fails_without_the_migrations"
@@ -558,9 +559,14 @@ func (i Incompatibility) Sentence(release string) string {
 // RollingOffEntry opens the entry in Full.Off for this check.
 const RollingOffEntry = "the rolling deploy check, because "
 
+const RollingVisitors = "Only pages without sign-in were checked on the previous release."
+
 // Rolling is the whole check.
 type Rolling struct {
-	Verdict RollingVerdict `json:"verdict"`
+	Verdict     RollingVerdict `json:"verdict"`
+	VisitorOnly bool           `json:"visitor_only,omitempty"`
+	// Trigger names the statement that led to a check of a migration command.
+	Trigger string `json:"trigger,omitempty"`
 	// Reason explains a verdict of off or blocked, and is empty otherwise.
 	Reason string `json:"reason,omitempty"`
 	// Gap is the kind of a blocked answer. See WhyUnknown.
@@ -761,7 +767,7 @@ func GradeRolling(
 	default:
 		r.Verdict = RollingBlocked
 		r.Gap = GapNoWorkflow
-		r.Reason = "every task was blocked before it could use the previous release"
+		r.Reason = "no task got as far as a result with the previous release"
 	}
 	return r
 }
@@ -990,6 +996,12 @@ func (r *Rolling) Explain() string {
 	}
 	var b strings.Builder
 	b.WriteString("Rolling deploy compatibility:\n")
+	if r.Trigger != "" && (r.Verdict != RollingFail || len(r.Changes) == 0) {
+		fmt.Fprintf(&b, "  %s\n", r.Trigger)
+	}
+	if r.VisitorOnly && r.Gap != GapSignIn {
+		fmt.Fprintf(&b, "  %s\n", RollingVisitors)
+	}
 
 	switch r.Verdict {
 	case RollingOff:

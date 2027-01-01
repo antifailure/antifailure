@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
@@ -85,13 +86,32 @@ type Executor struct {
 	fks []foreignKey
 	// inherits are the tables that inherit from another one, for the same planner.
 	inherits []inheritance
+	// notLooked are the columns of Plan.NotLooked, and written the rows that were
+	// written of each table that was not resumed.
+	notLooked map[columnRef]bool
+	// noneLeftOut are columns that this login may not write and that no key leaves a row
+	// out of, so the run sends their table no write.
+	noneLeftOut map[columnRef]bool
+	written     sync.Map
+	// computed are the columns the database computes from others.
+	computed computedColumns
 	// noReplica maps a table to the constraint that forbids running it under the
 	// replica role (its rewritten columns are referenced, or it cascades).
 	noReplica map[string]string
+	// atOnce and keyMoves name tables that cannot be read page by page (selfReach).
+	atOnce, keyMoves map[string]bool
+	// orphansBefore counts the rows without a parent that each key had before the run.
+	orphansBefore map[string]int64
+	// wroteInReplica names the tables that were written in the replica role.
+	wroteInReplica *sync.Map
 	// childSideRewrite names the tables with a rewritten foreign key column.
 	childSideRewrite map[string]bool
 	// allowDeferred is ExecutorOptions.AllowDeferredKeys.
 	allowDeferred bool
+	// cutOff is ExecutorOptions.CutOff.
+	cutOff []string
+	// emptied is ExecutorOptions.Emptied.
+	emptied bool
 	// deferredKeys are the foreign keys masked together with their tables, in one
 	// transaction (execute_deferred.go). deferredTables names those tables, which
 	// never take the replica role and are never checkpointed.
@@ -132,6 +152,12 @@ type ExecutorOptions struct {
 	// The executor closes every connection it opens. Without it, or with
 	// Checkpoints set, a run is serial whatever Parallel says.
 	Connect func(ctx context.Context) (*pgx.Conn, error)
+	// CutOff is what the function CutOff removed from this database before the run. A view may still
+	// show rows from there, so the run has to know. The result does not repeat it.
+	CutOff []string
+	// Emptied says that rows were removed from this database before the run. A materialized
+	// view can still hold them, so all are filled again.
+	Emptied bool
 }
 
 // NewExecutor returns an executor for a key.
@@ -146,7 +172,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 		key: opts.Key, clock: opts.Clock,
 		checkpoints: opts.Checkpoints, report: opts.Progress,
 		allowDeferred: opts.AllowDeferredKeys,
-		parallel:      opts.Parallel, connect: opts.Connect,
+		parallel:      opts.Parallel, connect: opts.Connect, cutOff: opts.CutOff, emptied: opts.Emptied,
 	}, nil
 }
 
@@ -168,6 +194,8 @@ type Result struct {
 	// so beside its own success line, rather than leaving the fact in a plan
 	// nobody re-reads.
 	CopiedUnchanged []string
+	// NotLooked is Plan.NotLooked, as the run found it.
+	NotLooked []string
 	// Left is what was cleaned outside the tables.
 	Left Leftovers
 }
@@ -221,17 +249,24 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
-	if err := refuseStoredStatistics(ctx, conn, plan); err != nil {
+	if err := refuseReplicaSession(ctx, conn); err != nil {
 		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
 	}
-	removed, err := cutOff(ctx, conn)
-	if err != nil {
+	if err := refuseStoredStatistics(ctx, conn, plan, e.emptied); err != nil {
 		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+	}
+	removed, err := CutOff(ctx, conn)
+	if err != nil {
+		return Result{Refused: true}, err
 	}
 	res.Left.Removed = removed
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
-		return Result{Refused: true}, err
+		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
 	}
+	if err := refuseMissingRights(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+	}
+	plan = childrenFirst(plan, keyEdges(e.fks))
 	if workers, units := e.parallelUnits(ctx, conn, plan); workers >= 2 {
 		return e.applyParallel(ctx, conn, plan, units, workers, res, started)
 	}
@@ -262,11 +297,19 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			// store said. A table with no primary key is never checkpointed, and
 			// neither is one whose key is rewritten, which is read whole (readWhole).
 			return res, interruption(ctx, err, tp.Table.String(), res.Rows,
-				e.checkpoints != nil && len(tp.OrderBy) > 0 && readWhole(tp).ChunkSize > 0)
+				e.checkpoints != nil && len(tp.OrderBy) > 0 && e.resumable(tp))
 		}
 		res.Tables++
 	}
+	if err := e.maskUnreached(ctx, conn, plan, &res); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
+	if err := e.everyRowSeen(ctx, conn, plan); err != nil {
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}
@@ -414,16 +457,65 @@ func readWhole(tp TablePlan) TablePlan {
 	return tp
 }
 
+// wholeTable is readWhole for this run, which knows more than the plan: a primary key
+// can change without being rewritten (keyMoves). It also reports whether the rows are
+// written in one statement, for a table whose own rows change behind the statement that
+// writes another one (atOnce): the database changes them when the statement is over,
+// and none has to be found again.
+func (e *Executor) wholeTable(tp TablePlan) (TablePlan, bool) {
+	tp = readWhole(tp)
+	table := tp.Table.String()
+	if e.atOnce[table] || e.keyMoves[table] {
+		tp.ChunkSize = 0
+	}
+	return tp, e.atOnce[table]
+}
+
+// everyRowSeen compares the rows that were written of each table with those that it holds
+// when the run is over. A row that something else added on the way was never masked, and
+// one that a page skipped or wrote twice shows here too. A resumed table does not count:
+// its first rows were written by another run.
+func (e *Executor) everyRowSeen(ctx context.Context, conn *pgx.Conn, plan Plan) error {
+	var counts []string
+	var tables []TablePlan
+	for _, tp := range plan.Tables {
+		if _, ok := e.written.Load(tp.Table.String()); ok {
+			counts = append(counts, fmt.Sprintf("(SELECT count(*) FROM %s%s)", alone(tp.Table), tp.Table.dialect().Qualify(tp.Table)))
+			tables = append(tables, tp)
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	var held []int64
+	if err := conn.QueryRow(ctx, "SELECT ARRAY["+strings.Join(counts, ", ")+"]").Scan(&held); err != nil {
+		return fmt.Errorf("masking: counting the rows after masking: %s", sqlState(err))
+	}
+	for i, tp := range tables {
+		if written, _ := e.written.Load(tp.Table.String()); held[i] != written.(int64) {
+			return fmt.Errorf("masking: %s holds %d rows and %d were written, so the table changed while it was masked and some rows can keep real values. "+
+				"Let nothing else write to the copy, and run masking again on a new one", tp.Table, held[i], written)
+		}
+	}
+	return nil
+}
+
+// resumable reports whether the table is written in chunks.
+func (e *Executor) resumable(tp TablePlan) bool {
+	tp, _ = e.wholeTable(tp)
+	return tp.ChunkSize > 0
+}
+
 // applyTable rewrites one table, chunk by chunk.
 func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan) (int64, bool, error) {
 	if len(tp.Columns) == 0 {
 		return 0, false, nil
 	}
-	tp = readWhole(tp)
+	tp, _ = e.wholeTable(tp)
 
 	var after []string
 	resumed := false
-	if e.checkpoints != nil && (tp.ChunkSize > 0 || rewritesKey(tp)) {
+	if e.checkpoints != nil && (tp.ChunkSize > 0 || rewritesKey(tp) || e.keyMoves[tp.Table.String()]) {
 		saved, ok, err := e.checkpoints.Load(ctx, tp.Table.String())
 		if err != nil {
 			return 0, false, err
@@ -465,6 +557,9 @@ func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan)
 		if tp.ChunkSize == 0 {
 			break
 		}
+	}
+	if !resumed {
+		e.written.Store(tp.Table.String(), total)
 	}
 	e.emit(Progress{Table: tp.Table.String(), Rows: total, Total: tp.Rows(), Finished: true})
 	return total, resumed, nil
@@ -524,7 +619,7 @@ type chunkWrite struct {
 	last []string
 	// triggers are the table's UPDATE triggers as they were before the chunk
 	// suspended them. verifyTriggers checks them once the caller has committed.
-	triggers []userTrigger
+	triggers []triggers.Trigger
 }
 
 // applyChunkOn reads a chunk and rewrites it on a transaction the caller owns.
@@ -627,6 +722,9 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 			}
 		}
 	}
+	if _, atOnce := e.wholeTable(tp); atOnce {
+		return e.writeAtOnce(ctx, tx, tp, batch)
+	}
 	stmt := tp.Compile()
 	var last []string
 
@@ -636,25 +734,16 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 	// order are the same, inside the same transaction.
 	pipeline := &pgx.Batch{}
 	for _, r := range batch {
+		masked, err := e.maskRow(tp, r)
+		if err != nil {
+			return nil, err
+		}
 		params := make([]any, 0, len(tp.Columns)+len(r.key))
 		for _, k := range r.key {
 			params = append(params, k)
 		}
-		for i, c := range tp.Columns {
-			if indexedShape(c) {
-				params = append(params, r.values[i])
-				continue
-			}
-			col := e.keys.Column(tp.Table, c)
-			transform, ok := Lookup(c.Transform)
-			if !ok {
-				return nil, fmt.Errorf("masking: no transform called %s", c.Transform)
-			}
-			out, applyErr := transform.Apply(e.key, col, r.values[i])
-			if applyErr != nil {
-				return nil, fmt.Errorf("masking: %s.%s: %w", tp.Table, c.Column.Name, applyErr)
-			}
-			params = append(params, out)
+		for _, v := range masked {
+			params = append(params, v)
 		}
 		pipeline.Queue(stmt.SQL, params...)
 		last = r.key
@@ -682,6 +771,58 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 		return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
 	}
 	return last, nil
+}
+
+// maskRow computes the masked values of one row, in the plan's column order.
+func (e *Executor) maskRow(tp TablePlan, r chunkRow) ([]*string, error) {
+	out := make([]*string, len(tp.Columns))
+	for i, c := range tp.Columns {
+		if indexedShape(c) {
+			out[i] = r.values[i]
+			continue
+		}
+		transform, ok := Lookup(c.Transform)
+		if !ok {
+			return nil, fmt.Errorf("masking: no transform called %s", c.Transform)
+		}
+		masked, err := transform.Apply(e.key, e.keys.Column(tp.Table, c), r.values[i])
+		if err != nil {
+			return nil, fmt.Errorf("masking: %s.%s: %w", tp.Table, c.Column.Name, err)
+		}
+		out[i] = masked
+	}
+	return out, nil
+}
+
+// writeAtOnce writes every row that was read in one statement (wholeTable).
+func (e *Executor) writeAtOnce(ctx context.Context, tx pgx.Tx, tp TablePlan, batch []chunkRow) ([]string, error) {
+	width := tp.AddressWidth()
+	lists := make([][]*string, width+len(tp.Columns))
+	for _, r := range batch {
+		masked, err := e.maskRow(tp, r)
+		if err != nil {
+			return nil, err
+		}
+		for i := range r.key {
+			lists[i] = append(lists[i], &r.key[i])
+		}
+		for i, v := range masked {
+			lists[width+i] = append(lists[width+i], v)
+		}
+	}
+	params := make([]any, len(lists))
+	for i := range lists {
+		params[i] = lists[i]
+	}
+	tag, err := tx.Exec(ctx, updateAtOnce(tp), params...)
+	if err != nil {
+		return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+	}
+	if tag.RowsAffected() != int64(len(batch)) {
+		return nil, fmt.Errorf("masking: %d rows of %s were read and the update changed %d, so real values would stay and the run stops. "+
+			"Run masking as the table's owner", len(batch), tp.Table, tag.RowsAffected())
+	}
+	return batch[len(batch)-1].key, nil
 }
 
 // selectChunk builds the read for one chunk, in the table's own dialect.

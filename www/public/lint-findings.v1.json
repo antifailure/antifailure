@@ -111,6 +111,11 @@
       "id": "LINT-022",
       "rule": "db_role_privilege_broadened",
       "title": "role given SUPERUSER, BYPASSRLS or CREATEROLE"
+    },
+    {
+      "id": "LINT-023",
+      "rule": "rewrites_table",
+      "title": "change that writes the whole table again"
     }
   ]
 }

@@ -257,9 +257,46 @@ func TestValuesOfALargeTable(t *testing.T) {
 	after := insights.CountForTest(ctx, db.watch)
 	values.Compare(ctx, after)
 	r := insights.CompareStarts([]*insights.Records{before}, after, values, nil)
-	require.Len(t, r.Records, 1)
+	require.Len(t, r.Records, 1, "%q", r.RecordNotes)
 	require.Contains(t, r.Records[0].Detail, "10 values in column status of public.orders were changed")
 	require.Contains(t, r.RecordNotes, "Only the first 10 of 50000 records of public.orders were looked at for changed values.")
+}
+
+// ends collects the time limit that each COMMIT and ROLLBACK of a working transaction has.
+type ends struct {
+	t     *testing.T
+	limit map[string][]string
+}
+
+func (e *ends) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if (d.SQL == "commit" || d.SQL == "rollback") && conn.PgConn().TxStatus() == 'T' {
+		got, err := conn.PgConn().Exec(ctx, "SHOW statement_timeout").ReadAll()
+		require.NoError(e.t, err)
+		e.limit[d.SQL] = append(e.limit[d.SQL], string(got[0].Rows[0][0]))
+	}
+	return ctx
+}
+
+func (*ends) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A COMMIT or a ROLLBACK that runs out of time costs the connection, and with it the copies
+// of all tables.
+func TestTheEndOfACopyHasNoTimeLimit(t *testing.T) {
+	db, done := requireDatabase(t, "values_ends")
+	defer done()
+	ctx := context.Background()
+	cfg, err := pgx.ParseConfig(db.url.Reveal())
+	require.NoError(t, err)
+	seen := &ends{t: t, limit: map[string][]string{}}
+	cfg.Tracer = seen
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(ctx) }()
+	values := insights.NewValues(conn)
+	values.Keep(ctx, insights.CountForTest(ctx, db.watch))
+	values.Compare(ctx, insights.CountForTest(ctx, db.watch))
+	require.Equal(t, []string{"0", "0", "0"}, seen.limit["commit"], "the function and the copies of two tables")
+	require.Equal(t, []string{"0", "0"}, seen.limit["rollback"], "the comparisons of two tables")
 }
 
 // A migration must be able to drop what the old columns were made of, also while the copies

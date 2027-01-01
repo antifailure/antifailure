@@ -24,6 +24,7 @@ const (
 	GapSkipped     = string(gapSkipped)
 	GapStopped     = string(gapStopped)
 	GapUnfinished  = string(gapUnfinished)
+	GapNotCompared = string(gapNotCompared)
 	GapNeverRan    = string(gapNeverRan)
 	GapNoWorkflow  = string(gapNoWorkflow)
 	GapWorkflow    = string(gapWorkflow)
@@ -77,6 +78,7 @@ var gapSays = map[gapKind]string{
 	gapSkipped:     "Nothing was checked.",
 	gapStopped:     "The app copy did not start, so nothing that needs your app was checked.",
 	gapUnfinished:  "A check did not finish.",
+	gapNotCompared: ComparisonNotMade + ".",
 	gapNeverRan:    "A task in antifailure.yaml never ran.",
 	gapNoWorkflow:  "No task ran, because antifailure.yaml has none.",
 	gapWorkflow:    "A task did not reach an answer.",

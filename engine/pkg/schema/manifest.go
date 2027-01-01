@@ -811,6 +811,9 @@ type Auth struct {
 	// Sessions are extra tables holding sessions or tokens, emptied so that
 	// no real session survives into a branch.
 	Sessions []string `json:"sessions,omitempty" yaml:"sessions,omitempty"`
+	// KeepSessions are tables that look like they hold sessions and do not. They are
+	// never emptied.
+	KeepSessions []string `json:"keep_sessions,omitempty" yaml:"keep_sessions,omitempty"`
 	// Password shapes the generated password for an application whose rules
 	// are stricter than the generator's.
 	Password *PasswordRules `json:"password,omitempty" yaml:"password,omitempty"`
@@ -1997,7 +2000,7 @@ type Policy struct {
 	// RollingCompatibility is the previous release breaking on the migrated
 	// database. A workflow counts only when it passes without the migrations.
 	RollingCompatibility PolicyLevel `json:"rolling_compatibility,omitempty" yaml:"rolling_compatibility,omitempty"`
-	// MigrationLint governs all seventeen lint rules together. They are one setting
+	// MigrationLint governs all eighteen lint rules together. They are one setting
 	// because a project that wants the lint wants all of it: the rules are
 	// already scoped by table size, so the noisy case is handled by
 	// insights.large_table_rows rather than by turning a rule off.
@@ -2049,7 +2052,7 @@ type Policy struct {
 	// is a broken invariant instead and does not come here.
 	InvariantHealed PolicyLevel `json:"invariant_healed,omitempty" yaml:"invariant_healed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
-	// that reads the change's added lines for correctness defects. It defaults
+	// that reads the lines the change adds and removes for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must
 	// not block a merge on a model's say-so; raise it to fail once the project
 	// trusts it.

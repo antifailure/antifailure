@@ -284,6 +284,20 @@ func TestOnlyTheBranchAChangeGoesToCanProveItIdentical(t *testing.T) {
 	require.False(t, c.extent().same, "it goes to a branch that is not here, and is level with main")
 }
 
+func TestAMergeRequestNamesTheBranchItGoesTo(t *testing.T) {
+	c := pullRequest(t)
+	for k, v := range gitlabMR() {
+		c.env[k] = v
+	}
+	require.True(t, c.extent().same, "the control: it goes to main")
+	c.env["CI_MERGE_REQUEST_TARGET_BRANCH_NAME"] = "release"
+	require.False(t, c.extent().same, "it goes to a branch that is not here")
+
+	delete(c.env, "CI_MERGE_REQUEST_IID")
+	c.env["CI_COMMIT_BRANCH"], c.env["CI_DEFAULT_BRANCH"] = "work", "main"
+	require.False(t, c.extent().same, "a branch pipeline only has a guess, which is no proof")
+}
+
 func TestATagCannotStandInForTheBaseBranch(t *testing.T) {
 	c := pullRequest(t)
 	c.env["CI"], c.env["GITHUB_BASE_REF"] = "true", "main"
@@ -356,7 +370,7 @@ func inspected(t *testing.T, o *Orchestrator) *uiinspect.Report {
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
 	require.NoError(t, os.WriteFile(runner, []byte(`console.log(JSON.stringify({ ui: { verdict: "fail", findings: [{ kind: "text_clipped", severity: "defect", url: "/a" }] } }))`), 0o600))
-	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, "", nil)
+	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, "", nil, 1)
 	require.NoError(t, err)
 	return rep
 }

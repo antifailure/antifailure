@@ -58,6 +58,7 @@ type loadComparison struct {
 	Rounds int
 	// BaseLeft says that the base environment could not be deleted.
 	BaseLeft bool
+	Leftover []env.Leftover
 }
 
 func (f *orchestratorFactory) compareLoad(
@@ -85,7 +86,7 @@ func (f *orchestratorFactory) compareLoad(
 	if err != nil {
 		return nil, err
 	}
-	return &loadComparison{LoadJudgement: judged, Rounds: res.Rounds, BaseLeft: !res.BaselineTornDown}, nil
+	return &loadComparison{LoadJudgement: judged, Rounds: res.Rounds, BaseLeft: !res.BaselineTornDown, Leftover: res.Leftover}, nil
 }
 
 // compareFault explains why a comparison did not happen, when it was asked for.
@@ -122,6 +123,7 @@ type loadComparisonDoc struct {
 	Limits      []comparisonLimitDoc `json:"limits"`
 	LimitsTotal int                  `json:"limits_total"`
 	Notes       []string             `json:"notes"`
+	BaseLeft    []string             `json:"base_environment_left,omitempty"`
 }
 
 // comparedRouteDoc is one route on both sides. A number is absent when that side
@@ -216,6 +218,7 @@ func describeLoadComparison(c *loadComparison, hypothesis string) (string, *Resu
 	if c.BaseLeft {
 		doc.Notes = append(doc.Notes, "The base branch's app copy could not be deleted. "+
 			"inspect_environments lists it.")
+		doc.BaseLeft = namedLeftover(c.Leftover)
 	}
 
 	native := knownVerdict(c.Verdict)

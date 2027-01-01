@@ -17,6 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/insights"
+	reportpkg "github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -54,13 +57,13 @@ func seededShop(t *testing.T) checkout {
 }
 
 // leftOver is every container of this checkout by its number, and of its environments.
-func leftOver(t *testing.T, cli *client.Client, root string) map[string]string {
+func leftOver(t *testing.T, cli *client.Client, project, root string) map[string]string {
 	t.Helper()
 	got, err := cli.ContainerList(t.Context(), client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", dockerutil.LabelManaged)})
 	require.NoError(t, err)
 	out := map[string]string{}
 	for _, c := range got.Items {
-		if env := c.Labels[dockerutil.LabelEnv]; strings.HasPrefix(env, "seedshop-") || c.Labels[dockerutil.LabelProject] == dockerutil.ProjectScope(root) {
+		if env := c.Labels[dockerutil.LabelEnv]; strings.HasPrefix(env, project+"-") || c.Labels[dockerutil.LabelProject] == dockerutil.ProjectScope(root) {
 			out[c.ID] = env
 		}
 	}
@@ -81,10 +84,13 @@ func askedByEffect(t *testing.T, c checkout, seed string, persona ...string) (wh
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
 
+	// A name of its own, because another run on this machine can be at the same test, and
+	// each would take the databases of the other for its own.
+	project := "shop" + dockerutil.ProjectScope(c.root)[:8]
 	var lines strings.Builder
 	var mu sync.Mutex
 	o, err := New(Options{Root: c.root, Branch: "work", Getenv: func(k string) string { return c.env[k] },
-		Manifest: &schema.Manifest{Name: "seedshop", Database: &schema.Database{Version: 17, Seed: seed}},
+		Manifest: &schema.Manifest{Name: project, Database: &schema.Database{Version: 17, Seed: seed}},
 		Progress: func(line string) { mu.Lock(); defer mu.Unlock(); lines.WriteString(line + "\n") }})
 	require.NoError(t, err)
 	for _, command := range persona {
@@ -103,7 +109,7 @@ func askedByEffect(t *testing.T, c checkout, seed string, persona ...string) (wh
 	o.opts.PinGolden, o.seedTook = made.Version, other.seedTook
 	policy, err := o.GoldenPolicy()
 	require.NoError(t, err)
-	before := leftOver(t, cli, c.root)
+	before := leftOver(t, cli, project, c.root)
 
 	_, why = o.sameSetup(ctx)
 	_, again := o.sameSetup(ctx)
@@ -117,7 +123,7 @@ func askedByEffect(t *testing.T, c checkout, seed string, persona ...string) (wh
 		require.NoError(t, o.DestroyGolden(ctx, id))
 	}
 	require.Empty(t, kept, "an old seed became a database copy")
-	after := leftOver(t, cli, c.root)
+	after := leftOver(t, cli, project, c.root)
 	for id := range after {
 		if _, had := before[id]; !had {
 			_, err := cli.ContainerRemove(t.Context(), id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
@@ -141,6 +147,60 @@ func TestLiveSeedEffect_OneChangedComment(t *testing.T) {
 	require.Contains(t, said, "old seed 2: ")
 	require.Contains(t, said, "new seed: ")
 	require.Contains(t, said, "the same test data as before the change. New in every run, so only their kind was compared: public.people.id, public.people.made")
+}
+
+// The seed is held up when it makes the copy and in the first comparison, and never again.
+func TestLiveSeedEffect_ASeedThatWasHeldUpOnce(t *testing.T) {
+	c := seededShop(t)
+	runs := filepath.ToSlash(filepath.Join(t.TempDir(), "runs"))
+	script, err := os.ReadFile(filepath.Join(c.root, "db", "seed.sh"))
+	require.NoError(t, err)
+	c.write("db/seed.sh", string(script)+"echo >> '"+runs+"'\n[ $(wc -l < '"+runs+"') -gt 2 ] || sleep 30\n")
+	c.commit()
+	why, said := askedByEffect(t, c, "sh db/seed.sh")
+	require.Empty(t, why)
+	require.Equal(t, 1, strings.Count(said, "Running all three again"), said)
+	require.Contains(t, said, "only times differ (the times in made of public.people)")
+	require.Contains(t, said, "the same test data as before the change")
+}
+
+func TestAComparisonRunsAgainOnlyForASeedThatWasHeldUp(t *testing.T) {
+	held := insights.SameData{Differs: []string{"public.people"}, How: []string{"the times in made of public.people"}, HeldUp: true}
+	role := insights.SameData{Differs: []string{"public.people"}, How: []string{"the values in role of public.people"}}
+	const differs = "the seed as it is now fills public.people differently than before the change"
+	for name, tc := range map[string]struct {
+		answers []insights.SameData
+		runs    int
+		why     string
+	}{
+		"held up once":                        {[]insights.SameData{held, {}}, 2, ""},
+		"held up twice":                       {[]insights.SameData{held, held, {}}, 3, ""},
+		"slow every time":                     {[]insights.SameData{held, held, held, {}}, 3, differs},
+		"another role":                        {[]insights.SameData{role, {}}, 1, differs},
+		"held up, and then another role":      {[]insights.SameData{held, role, {}}, 2, differs},
+		"held up, and then it cannot be read": {[]insights.SameData{held, {Unread: "no rows"}, {}}, 2, "it is not known whether the change also changed the test data: no rows"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs := 0
+			why := pullRequest(t).orchestrator().tryOld(t.Context(), "sh seed.sh", "test data", "the seed", "HEAD", nil,
+				func(context.Context, string) (insights.SameData, error) {
+					runs++
+					return tc.answers[runs-1], nil
+				})
+			require.Equal(t, tc.why, why)
+			require.Equal(t, tc.runs, runs)
+		})
+	}
+	runs := 0
+	why := pullRequest(t).orchestrator().tryOld(t.Context(), "sh seed.sh", "test data", "the seed", "HEAD", nil,
+		func(context.Context, string) (insights.SameData, error) {
+			if runs++; runs > 1 {
+				return insights.SameData{}, whyNot("the old seed failed")
+			}
+			return held, nil
+		})
+	require.Contains(t, why, "it is not known whether the change also changed the test data: ")
+	require.Equal(t, 2, runs)
 }
 
 // A small machine fills two databases at once, not three.
@@ -543,4 +603,75 @@ func TestAnOldSeedReachesNoContainer(t *testing.T) {
 		require.NotContains(t, string(out), "reached")
 	}
 	require.Contains(t, o.seedEnviron(nil), "DOCKER_HOST="+noDaemon)
+}
+
+// openAfterAsking asks the target branch about a defect of this change, and returns what
+// the report says when the comparison of the test data has no answer.
+func openAfterAsking(t *testing.T, ctx context.Context, o *Orchestrator, reason string) {
+	t.Helper()
+	ui := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{
+		{Kind: "low_contrast", URL: "/a", Severity: "defect", Detail: "Seen."},
+		{Kind: "dead_control", URL: "/b", Severity: "defect", Detail: "Seen."},
+	}}
+	(&targetBranch{of: o}).ask(ctx, "", nil, ui, []int{0, 1})
+	require.Contains(t, ui.NotCompared, reason)
+	run := reportpkg.Run{InterfaceInspected: true, Findings: uiinspect.Findings(ui, nil, reportpkg.Configure(nil)), Unfinished: uiinspect.NotAsked(ui)}
+	require.Len(t, run.Findings, 2)
+	for _, f := range run.Findings {
+		require.Equal(t, reportpkg.LevelFail, f.Level, f.Rule)
+		require.True(t, f.NotChecked, f.Rule)
+	}
+	require.Equal(t, reportpkg.VerdictFail, run.Verdict(), "it is no pass")
+	comment := run.Comment()
+	require.Contains(t, comment, "### Antifailure: Could not tell if this is ready to merge\n\n2 problems were found, and nobody knows whether this change made them.")
+	require.Equal(t, 1, strings.Count(comment, reportpkg.AsText(reason)), comment)
+}
+
+// changedShop is a project with a change that the seed may or may not read.
+func changedShop(t *testing.T, seed string, said func(string)) *Orchestrator {
+	t.Helper()
+	c := seededShop(t)
+	c.write("server/app.py", "two # a comment\n")
+	c.commit()
+	o, err := New(Options{Root: c.root, Branch: "work", Getenv: func(k string) string { return c.env[k] }, Progress: said,
+		Manifest: &schema.Manifest{Name: "shop" + dockerutil.ProjectScope(c.root)[:8], Database: &schema.Database{Version: 17, Seed: seed}}})
+	require.NoError(t, err)
+	return o
+}
+
+// One changed comment got 29 problems to fix on a machine that was too busy to compare.
+func TestLiveSeedEffect_TheTimeRunsOut(t *testing.T) {
+	if os.Getenv("AF_SKIP_DOCKER") != "" {
+		t.Skip("skipped: AF_SKIP_DOCKER is set and this starts databases")
+	}
+	cli, err := client.New(client.FromEnv)
+	require.NoError(t, err)
+	defer func() { _ = cli.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var began sync.Once
+	o := changedShop(t, "sleep 120", func(line string) {
+		if strings.Contains(line, "to see whether the test data would be the same") {
+			began.Do(func() { time.AfterFunc(2*time.Second, cancel) })
+		}
+	})
+	openAfterAsking(t, ctx, o, "it is not known whether the change also changed the test data: the time ran out")
+	require.Empty(t, leftOver(t, cli, o.opts.Manifest.Name, o.opts.Root), "a database was left")
+}
+
+// Nothing answers at that address, so no copy starts.
+func TestSeedEffect_ACopyThatDoesNotStart(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+	var mu sync.Mutex
+	var lines strings.Builder
+	o := changedShop(t, "sh db/seed.sh", func(line string) { mu.Lock(); defer mu.Unlock(); lines.WriteString(line + "\n") })
+	openAfterAsking(t, t.Context(), o, "it is not known whether the change also changed the test data: ")
+	require.Contains(t, lines.String(), "to see whether the test data would be the same")
+	if runtime.GOOS == "windows" {
+		// The old command cannot be kept away from containers there, so it stops before the copy.
+		require.Contains(t, lines.String(), "old seed 1: the old command could not be kept away from containers")
+	} else {
+		require.Contains(t, strings.ToLower(lines.String()), "docker", "the copy is what did not start")
+	}
+	t.Log(lines.String())
 }

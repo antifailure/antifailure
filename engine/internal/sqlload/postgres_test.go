@@ -1255,43 +1255,55 @@ func TestARunBlockedFromOutsideItselfDoesNotReportItAsItsOwn(t *testing.T) {
 	// the run then saw one client waiting on another, and the test failed
 	// claiming the attribution was wrong when the fixture had simply never
 	// produced a foreign holder to attribute. So it waits until the server
-	// itself says one of this run's clients is queued behind THIS outsider,
-	// then holds a further margin so several 200ms samples land on it.
+	// itself says one of this run's clients is queued behind THIS outsider.
 	watch, err := pgx.Connect(ctx, url)
 	require.NoError(t, err)
 	defer func() { _ = watch.Close(context.WithoutCancel(ctx)) }()
 
+	// Then it holds the row until the run's own observer has looked. A margin of
+	// one second was not enough: on a machine that stood still for that long the
+	// row was free before the next look, twice on one commit. The first look
+	// counted here can have begun before the client was blocked. The second has
+	// not, and it is over when the third begins.
 	var release sync.WaitGroup
 	release.Add(1)
+	ended := make(chan struct{})
 	go func() {
 		defer release.Done()
-		blockedByOutsider := func() bool {
-			var n int
+		defer func() { _ = held.Rollback(context.WithoutCancel(ctx)) }()
+		blocked, looks := false, map[time.Time]bool{}
+		for len(looks) < 3 {
+			var waiting int
+			var look *time.Time
 			err := watch.QueryRow(context.WithoutCancel(ctx), `
-				SELECT count(*)
-				FROM pg_locks l
-				JOIN pg_stat_activity a ON a.pid = l.pid
-				WHERE NOT l.granted
-				  AND a.application_name = $1
-				  AND $2::int = ANY(pg_blocking_pids(l.pid))`,
-				sqlload.ClientApplicationName, outsiderPID).Scan(&n)
-			return err == nil && n > 0
+				SELECT (SELECT count(*)
+				        FROM pg_locks l
+				        JOIN pg_stat_activity a ON a.pid = l.pid
+				        WHERE NOT l.granted
+				          AND a.application_name = $1
+				          AND $2::int = ANY(pg_blocking_pids(l.pid))),
+				       (SELECT max(query_start)
+				        FROM pg_stat_activity
+				        WHERE datname = current_database() AND pid <> pg_backend_pid()
+				          AND query LIKE '%pg_blocking_pids%')`,
+				sqlload.ClientApplicationName, outsiderPID).Scan(&waiting, &look)
+			blocked = blocked || err == nil && waiting > 0
+			if blocked && err == nil && look != nil {
+				looks[*look] = true
+			}
+			select {
+			case <-ended:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
-		deadline := time.Now().Add(20 * time.Second)
-		for !blockedByOutsider() && time.Now().Before(deadline) {
-			time.Sleep(50 * time.Millisecond)
-		}
-		// A margin measured in sample intervals rather than a round number, so
-		// it says what it is for: enough readings to be certain the observer
-		// saw the foreign holder at least once.
-		time.Sleep(5 * sqlload.LockWaitInterval)
-		_ = held.Rollback(context.WithoutCancel(ctx))
 	}()
 
 	res, err := sqlload.Run(ctx, sqlload.Options{
 		URL: url, Mix: contendingMix(t), Clients: 2, Duration: 3 * time.Second,
 		Seed: 13, Clock: clock.New(),
 	})
+	close(ended)
 	release.Wait()
 	require.NoError(t, err)
 
@@ -1302,7 +1314,7 @@ func TestARunBlockedFromOutsideItselfDoesNotReportItAsItsOwn(t *testing.T) {
 	// one CI run that ever failed here printed nothing about which pair or
 	// which holder. A log line that is unreachable on the only path that needs
 	// it is not a diagnostic.
-	t.Logf("%d waits while an outside session held the row", *res.LockWaits)
+	t.Logf("%d waits while an outside session held the row. %s", *res.LockWaits, res.LockWaitNote)
 	for _, w := range res.LockWaitPairs {
 		t.Logf("  %q waited on named=%v in-run=%v state=%q %s %s, %d times",
 			w.BlockedStatement, w.BlockingNamed, w.BlockingInRun, w.BlockingState,

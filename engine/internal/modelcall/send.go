@@ -18,8 +18,14 @@ import (
 	"time"
 )
 
-// Safe is text that may leave for a model provider.
-type Safe struct{ text string }
+// Safe is text that may leave for a model provider. instruction is a fixed text of
+// ours that a provider is given apart from the rest, and is often empty.
+//
+// caught says that the guard still found something to hide in it.
+type Safe struct {
+	text, instruction string
+	caught            bool
+}
 
 // LimitReached is what the decision log says when an environment has made all the
 // calls it may make. The engine looks for it to put it in the report.
@@ -32,7 +38,23 @@ type Provider struct {
 	Key     string
 	Model   string
 	BaseURL string
+	// Tokens is how long an answer may be, and Within how long it may take. Zero is
+	// what a made up answer gets.
+	Tokens int
+	Within time.Duration
 }
+
+// Refused is a provider that answered with something else than a success.
+type Refused struct {
+	Status int
+	// Body is what it said, which can repeat the key. So it is not in Error.
+	Body []byte
+}
+
+func (r *Refused) Error() string { return fmt.Sprintf("the model answered %d", r.Status) }
+
+// ErrNoCompletion says that a success held no answer of a model.
+var ErrNoCompletion = errors.New("the model's answer could not be read")
 
 const (
 	answerTokens = 1024
@@ -50,16 +72,33 @@ const (
 func Send(ctx context.Context, via *http.Client, to Provider, prompt Safe) (string, error) {
 	client := *via
 	client.Timeout = answerWithin
+	if to.Within > 0 {
+		client.Timeout = to.Within
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return errors.New("the model provider answered with a redirect, and those are not followed")
 	}
 	if prompt.text == "" {
 		return "", errors.New("a prompt that went through no guard is not sent")
 	}
-	body, err := json.Marshal(map[string]any{
-		"model": to.Model, "max_tokens": answerTokens,
-		"messages": []map[string]string{{"role": "user", "content": prompt.text}},
-	})
+	tokens := answerTokens
+	if to.Tokens > 0 {
+		tokens = to.Tokens
+	}
+	messages := []map[string]string{{"role": "user", "content": prompt.text}}
+	ask := map[string]any{"model": to.Model, "max_tokens": tokens}
+	if prompt.instruction != "" {
+		if to.Name == "anthropic" {
+			ask["system"] = prompt.instruction
+		} else {
+			messages = append([]map[string]string{{"role": "system", "content": prompt.instruction}}, messages...)
+			// Newer models read this one and refuse the older, and some gateways the
+			// other way round. An endpoint that reads either gives a bounded answer.
+			ask["max_completion_tokens"] = tokens
+		}
+	}
+	ask["messages"] = messages
+	body, err := json.Marshal(ask)
 	if err != nil {
 		return "", err
 	}
@@ -94,7 +133,7 @@ func Send(ctx context.Context, via *http.Client, to Provider, prompt Safe) (stri
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("the model answered %d", resp.StatusCode)
+		return "", &Refused{Status: resp.StatusCode, Body: payload}
 	}
 	var out struct {
 		Content []struct {
@@ -107,7 +146,7 @@ func Send(ctx context.Context, via *http.Client, to Provider, prompt Safe) (stri
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
-		return "", errors.New("the model's answer could not be read")
+		return "", ErrNoCompletion
 	}
 	var text strings.Builder
 	for _, c := range out.Content {
@@ -115,7 +154,7 @@ func Send(ctx context.Context, via *http.Client, to Provider, prompt Safe) (stri
 	}
 	if to.Name != "anthropic" {
 		if len(out.Choices) == 0 {
-			return "", errors.New("the model returned no choices")
+			return "", ErrNoCompletion
 		}
 		text.WriteString(out.Choices[0].Message.Content)
 	}

@@ -77,11 +77,12 @@ The other one is deleted unless you add --keep.
 			if res != nil && res.Result != nil {
 				writeOracleReport(e, res.Result, output)
 			}
+			if res != nil && !res.BaselineTornDown && !keep {
+				e.Out.Printf("  the app copy of the old version may still be up. Remove it with: "+
+					"af down --branch %q\n", res.BaselineBranch)
+				printLeftover(e, res.Leftover)
+			}
 			if err != nil {
-				if res != nil && !res.BaselineTornDown && !keep {
-					e.Out.Printf("  the app copy of the old version may still be up. Remove it with: "+
-						"af down --branch %q\n", res.BaselineBranch)
-				}
 				return err
 			}
 

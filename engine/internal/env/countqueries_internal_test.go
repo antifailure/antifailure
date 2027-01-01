@@ -100,29 +100,32 @@ func TestCountQueries_ReadsTheDatabaseOfTheCopy(t *testing.T) {
 	_, err = admin.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
 	require.NoError(t, err)
 
-	work, err := o.CountQueries(ctx, func() {
+	drive := func() {
 		s, err := o.openReading(ctx)
 		require.NoError(t, err)
 		defer s.close()
 		conn, err := connectSession(ctx, o, s)
 		require.NoError(t, err)
 		defer func() { _ = conn.Close(context.Background()) }()
-		_, err = conn.Exec(ctx, "CREATE TABLE carts (id int)")
+		_, err = conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS carts (id int)")
 		require.NoError(t, err)
 		for i := range 12 {
 			_, err = conn.Exec(ctx, "SELECT * FROM carts WHERE id = $1", i)
 			require.NoError(t, err)
 		}
-	})
+	}
+	work, err := o.CountQueries(ctx, drive)
+	for again := 0; again < 5 && err != nil && strings.Contains(err.Error(), "dropped some"); again++ {
+		// Other packages use this server too, and one of them reset the counts.
+		work, err = o.CountQueries(ctx, drive)
+	}
 	if err != nil {
-		// A server that does not load the extension, or one that another test reset.
-		require.Regexp(t, "must be loaded|dropped some", err.Error())
+		require.ErrorContains(t, err, "must be loaded")
 		t.Skipf("skipped: %v", err)
 	}
 	started := time.Now()
 	idle, err := o.IdleQueries(ctx)
 	for again := 0; again < 5 && err != nil && strings.Contains(err.Error(), "dropped some"); again++ {
-		// Other packages use this server too, and one of them reset the counts.
 		started = time.Now()
 		idle, err = o.IdleQueries(ctx)
 	}

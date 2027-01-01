@@ -133,3 +133,18 @@ func TestPublicAddressUsesBoundPort(t *testing.T) {
 		require.Equal(t, "http://127.0.0.1:42101", told(t, r, spec, svc, "AF_ENV_URL"))
 	}
 }
+
+func TestMissingShellNamesBothFixes(t *testing.T) {
+	for _, detail := range []string{
+		"exec: /bin/sh: stat /bin/sh: no such file or directory",
+		`exec: "/bin/sh": executable file not found in $PATH`,
+	} {
+		err := startupDiagnostic(aferrors.Coded(aferrors.AFRUN040, "detail", detail), detail)
+		require.Contains(t, err.Error(), "plain words")
+		require.Contains(t, err.Error(), "image with a shell")
+		require.NotContains(t, err.Error(), "exec:")
+	}
+	detail := "exec: /app: stat /app: no such file or directory"
+	err := startupDiagnostic(aferrors.Coded(aferrors.AFRUN040, "detail", detail), detail)
+	require.NotContains(t, err.Error(), "shell")
+}

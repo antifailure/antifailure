@@ -820,11 +820,13 @@ func TestCompareReleases_ABaselineLeftRunningIsRecordedAsEvidence(t *testing.T) 
 	res := oracleResultWith(nil)
 	res.BaselineTornDown = false
 	res.BaselineBranch = "feature_x_oracle_baseline"
+	res.Leftover = []env.Leftover{{Line: "database copy-1: it did not answer"}}
 
 	_, body, fault := runComparisonFor(t, oracleManifest("major"), res, nil)
 	require.Nil(t, fault)
 
 	require.Contains(t, jsonOf(t, body.Evidence), "leaked_environment")
+	require.Contains(t, jsonOf(t, body.Detail), "database copy-1: it did not answer")
 }
 
 func TestCompareReleases_AFailedComparisonSaysNothingAboutTheChange(t *testing.T) {

@@ -17,12 +17,16 @@ import (
 // A golden masked by the old defaults holds text as production had it. The same
 // rules must not give it the identity a golden has now.
 func TestRulesHash_ChangesWithTheBuiltInDecisions(t *testing.T) {
-	require.Equal(t, 5, masking.DefaultsVersion)
+	require.Equal(t, 9, masking.DefaultsVersion)
 	for _, rules := range [][]masking.Rule{nil, {{Column: "email", Transform: "email"}}} {
 		require.NotEqual(t, rulesHashOf(rules, 1), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 2), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 3), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 4), rulesHash(rules))
+		require.NotEqual(t, rulesHashOf(rules, 5), rulesHash(rules))
+		require.NotEqual(t, rulesHashOf(rules, 6), rulesHash(rules))
+		require.NotEqual(t, rulesHashOf(rules, 7), rulesHash(rules))
+		require.NotEqual(t, rulesHashOf(rules, 8), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 1), rulesHashOf(rules, 2))
 		require.Len(t, rulesHash(rules), 16)
 	}
@@ -38,17 +42,18 @@ func TestGoldenFromOldDefaults_IsNamedAndNotUsed(t *testing.T) {
 	now, err := o.GoldenIdentity()
 	require.NoError(t, err)
 	identities := o.oldGoldenIdentities()
-	require.Len(t, identities, masking.DefaultsVersion-1)
+	require.Len(t, identities, 2*masking.DefaultsVersion-1, "each with the sessions of real people and without")
 	require.Len(t, leftByDefaults, masking.DefaultsVersion-1, "every earlier version says what it left")
-	seen := map[int]string{}
-	for old, version := range identities {
+	seen := map[madeBefore]string{}
+	for old, made := range identities {
 		require.NotEqual(t, old, now)
 		goldens := []provider.GoldenVersion{{ID: "gv_other", Verified: true, Provenance: "gp1-somebody"}, {ID: "gv_old", Verified: true, Provenance: old}}
 		picked, _ := pickGolden(goldens, now)
 		require.Empty(t, picked, "a golden that still holds the text is not branched")
 		said := o.goldenFromOldDefaults(goldens, "", "")
 		require.ErrorContains(t, said, "gv_old")
-		require.ErrorContains(t, said, leftByDefaults[version])
+		require.ErrorContains(t, said, leftByDefaults[made.defaults])
+		require.Equal(t, !made.sessions, strings.Contains(said.Error(), "did not remove the sessions of real people"))
 		var coded *aferrors.Error
 		require.True(t, aferrors.As(said, &coded))
 		require.Contains(t, coded.NextStep(), "af golden refresh")
@@ -57,16 +62,20 @@ func TestGoldenFromOldDefaults_IsNamedAndNotUsed(t *testing.T) {
 		// A store beside the database keeps its own goldens under its own name.
 		require.NoError(t, o.goldenFromOldDefaults(goldens, "events", ""))
 		goldens[1].Provenance = old + ":events"
-		require.ErrorContains(t, o.goldenFromOldDefaults(goldens, "events", ""), "gv_old")
+		beside := o.goldenFromOldDefaults(goldens, "events", "")
+		require.ErrorContains(t, beside, "gv_old")
+		require.ErrorContains(t, beside, leftByDefaults[made.defaults])
+		require.NotContains(t, beside.Error(), "did not remove", "a new copy of it has them as well")
+		require.NotContains(t, beside.Error(), "which .", "it says why")
 		require.NoError(t, o.goldenFromOldDefaults(goldens, "", ""))
 
 		// Only this one is marked, so a sweep counts it as this project's and no other.
 		goldens[1].Provenance = old
 		o.MarkOldGoldens(goldens)
 		require.Equal(t, []bool{false, true}, []bool{goldens[0].FromOlderAF, goldens[1].FromOlderAF})
-		seen[version] = old
+		seen[made] = old
 	}
-	require.Len(t, seen, masking.DefaultsVersion-1)
+	require.Len(t, seen, len(identities))
 }
 
 type oldCopy struct {
@@ -84,11 +93,11 @@ func TestUp_ACopyFromOldDefaultsIsNotCalledSomebodyElses(t *testing.T) {
 	o, s, prov := refreshFixture(t, &schema.Database{SourceURLEnv: "PRODUCTION_DATABASE_URL"}, nil)
 	writeDotEnv(t, o.opts.Root, "PRODUCTION_DATABASE_URL=postgres://reader:secret@db.internal:5432/app\n")
 	identities := o.oldGoldenIdentities()
-	for old, version := range identities {
+	for old, made := range identities {
 		s.dbProv = oldCopy{prov, old}
 		_, _, _, _, _, err := o.database(t.Context(), s)
 		require.Equal(t, aferrors.AFMSK001, codeOf(err))
-		require.ErrorContains(t, err, leftByDefaults[version])
+		require.ErrorContains(t, err, made.left(""))
 	}
 	require.Zero(t, prov.refreshes, "production is read only when somebody asks for it")
 }
@@ -179,7 +188,7 @@ func TestUp_AnAppCopyThatKeepsAnOldCopySaysSo(t *testing.T) {
 		}
 		_, _, _, _, _, _ = o.database(t.Context(), s)
 		all := strings.Join(*said, "\n")
-		require.Contains(t, all, "The database of this app copy was made from a copy by an earlier version of af and can hold "+"names", name)
+		require.Contains(t, all, "The database of this app copy was made from a copy by an earlier version of af and can hold real people's sessions and "+"names", name)
 		require.Contains(t, all, c.want, name)
 	}
 }

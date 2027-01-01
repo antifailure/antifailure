@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	dockerclient "github.com/moby/moby/client"
@@ -72,4 +73,47 @@ func TestPublishedPort_EndsAndSaysWhy(t *testing.T) {
 	stop()
 	_, _, err = PublishedPort(stopped, &says{answers: []*container.NetworkSettings{{}}}, "af-mysql", quiet)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+type removes struct {
+	err, lookErr error
+	startedAt    string
+	asked        []dockerclient.ContainerRemoveOptions
+}
+
+func (r *removes) ContainerInspect(context.Context, string, dockerclient.ContainerInspectOptions) (dockerclient.ContainerInspectResult, error) {
+	return dockerclient.ContainerInspectResult{Container: container.InspectResponse{
+		State: &container.State{StartedAt: r.startedAt}}}, r.lookErr
+}
+
+func (r *removes) ContainerRemove(_ context.Context, _ string, how dockerclient.ContainerRemoveOptions) (dockerclient.ContainerRemoveResult, error) {
+	r.asked = append(r.asked, how)
+	return dockerclient.ContainerRemoveResult{}, r.err
+}
+
+func TestRemoveUnstarted(t *testing.T) {
+	const never = "0001-01-01T00:00:00Z" // What Docker says for one that never ran.
+	broken := errors.New("the daemon is gone")
+	for name, c := range map[string]struct {
+		docker removes
+		err    error
+		other  bool
+		asks   int
+	}{
+		"removed":              {docker: removes{startedAt: never}, asks: 1},
+		"gone at the look":     {docker: removes{lookErr: cerrdefs.ErrNotFound}},
+		"gone at the removal":  {docker: removes{startedAt: never, err: cerrdefs.ErrNotFound}, asks: 1},
+		"another run uses it":  {docker: removes{startedAt: never, err: cerrdefs.ErrConflict}, other: true, asks: 1},
+		"it ran and stopped":   {docker: removes{startedAt: "2026-12-30T07:44:06.42Z"}, other: true},
+		"it cannot be seen":    {docker: removes{lookErr: broken}, err: broken},
+		"it cannot be removed": {docker: removes{startedAt: never, err: broken}, err: broken, asks: 1},
+	} {
+		other, err := RemoveUnstarted(t.Context(), &c.docker, "c1")
+		require.ErrorIs(t, err, c.err, name)
+		require.Equal(t, c.other, other, name)
+		require.Len(t, c.docker.asked, c.asks, name)
+		for _, how := range c.docker.asked {
+			require.Equal(t, dockerclient.ContainerRemoveOptions{RemoveVolumes: true}, how, name)
+		}
+	}
 }

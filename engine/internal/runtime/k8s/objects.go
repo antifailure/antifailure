@@ -19,6 +19,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -28,6 +29,15 @@ const configPath = "/etc/antifailure/proxy.json"
 
 // configKey is the key inside the Secret holding it.
 const configKey = "proxy.json"
+
+func podCommand(command string) []string {
+	argv := hostshell.ImageCommand(command)
+	// Keep the kubelet from expanding variables before the shell sees them.
+	for i, word := range argv {
+		argv[i] = strings.ReplaceAll(word, "$", "$$")
+	}
+	return argv
+}
 
 // sidecarConfig mirrors the sidecar's own Config, exactly as the local
 // runtime's copy does and for the same reason: the runtime must not depend on
@@ -664,7 +674,7 @@ func containerFor(spec provider.EnvSpec, s provider.ServiceSpec, migration bool)
 		// cleared for the same reason: a migration that inherited an
 		// entrypoint starting the server would run the application instead of
 		// the migration and report success when it was killed.
-		c.Command = []string{"/bin/sh", "-c", command}
+		c.Command = podCommand(command)
 	} else if !migration {
 		// The kubelet expands $(NAME) and turns each pair of dollars into one.
 		for _, arg := range s.Args {
@@ -852,7 +862,7 @@ func oneShotContainer(
 		// service's own command for anything that is not a migration. A
 		// stance job runs in the store's image and must not start the store a
 		// second time.
-		c.Command = []string{"/bin/sh", "-c", command}
+		c.Command = podCommand(command)
 		c.Args = nil
 	}
 	return c

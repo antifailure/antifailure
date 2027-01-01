@@ -204,3 +204,47 @@ func TestInitImageSibling_TheSummaryNamesTheImageAServiceRuns(t *testing.T) {
 	require.Contains(t, got.stdout, "image acme/rulestools:2.1",
 		"the summary row for an image service must name the image it runs")
 }
+
+func TestInitGoReader(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod": "module example.test/reader/v2\ngo 1.24\n",
+		"main.go": `package main
+import ("flag"; "net/http")
+func main() {
+	apply := flag.Bool("migrate", false, "update tables and exit")
+	flag.Parse()
+	if *apply { return }
+	http.ListenAndServe(":8080", nil)
+}`,
+		"internal/database/migrations.go":  "package database\nvar changes []func() error\n",
+		"internal/ui/templates/login.html": "<form action='/login'></form>",
+		"packaging/debian/Dockerfile":      "FROM debian\nCMD build-deb\n",
+		"packaging/rpm/Dockerfile":         "FROM fedora\nCMD build-rpm\n",
+		"packaging/docker/Dockerfile":      "FROM golang AS build\nCOPY . .\nRUN go build -o /reader .\nFROM scratch\nCOPY --from=build /reader /reader\nEXPOSE 8080\nENTRYPOINT [\"/reader\"]\n",
+		"compose.yaml":                     "services:\n  db: {image: postgres:17}\n",
+	} {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+	}
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	require.Contains(t, got.stdout, "packaging/debian/Dockerfile, packaging/rpm/Dockerfile")
+	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
+	require.NoError(t, err)
+	var m schema.Manifest
+	require.NoError(t, yaml.Unmarshal(body, &m))
+	require.Len(t, m.Services, 1)
+	require.NotNil(t, m.Services[0].Build)
+	require.Equal(t, "packaging/docker/Dockerfile", m.Services[0].Build.Dockerfile)
+	require.Empty(t, m.Services[0].Build.Context)
+	require.Equal(t, "/reader -migrate", m.Services[0].Migrate)
+	require.Len(t, m.Workflows, 1)
+	w := m.Workflows[0]
+	require.Equal(t, "open-the-start-page", w.Name)
+	require.Equal(t, "/", w.StartPath)
+	require.Empty(t, w.Expect)
+	require.Equal(t, "visitor", w.Persona)
+	require.Contains(t, m.Personas, schema.Persona{Name: "visitor", Login: schema.LoginNone})
+}

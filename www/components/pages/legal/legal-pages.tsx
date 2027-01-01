@@ -56,7 +56,7 @@ export function PrivacyPage() {
         rows={[
           [
             "Control plane",
-            "Organization metadata, account names and emails, GitHub identifiers, session records including IP address and browser user agent, policy configuration, aggregated reports, historical comparisons, audit entries, and the plan that sets an organization's limits.",
+            "Organization metadata, account names and emails, GitHub identifiers, the users and identifiers your company directory sends if you connect one, session records including IP address and browser user agent, policy configuration, aggregated reports, historical comparisons, audit entries, and the plan that sets an organization's limits.",
           ],
           [
             "Your boundary",

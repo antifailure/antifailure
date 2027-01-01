@@ -164,6 +164,25 @@ describe(
     // The request itself
     // -----------------------------------------------------------------------
 
+    it('waits for a company taking over the organization, and then asks for its new name', async () => {
+      let asked!: ReturnType<typeof callProcedure>
+      await h.admin.begin(async (tx) => {
+        await tx`SELECT 1 FROM organizations WHERE id = ${org.orgId} FOR UPDATE`
+        asked = callProcedure(h, owner, 'deletion.request', 'mutation', { confirm: org.slug })
+        for (let i = 0; ; i++) {
+          const [w] = await h.admin`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+          if (w!.n > 0) break
+          assert.ok(i < 200, 'the request did not wait')
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        await tx`UPDATE organizations SET slug = ${`${org.slug}-new`} WHERE id = ${org.orgId}`
+      })
+      assert.match(message((await asked).body), new RegExp(`Type ${org.slug}-new to confirm`))
+      const rows = await h.admin`SELECT 1 FROM organization_deletions WHERE org_id = ${org.orgId}`
+      assert.equal(rows.length, 0)
+    })
+
     it('refuses a wrong confirmation and writes nothing', async () => {
       const { body } = await callProcedure(h, owner, 'deletion.request', 'mutation', {
         confirm: 'not-the-slug',

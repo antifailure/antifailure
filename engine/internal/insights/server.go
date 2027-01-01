@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -39,8 +40,10 @@ FROM pg_database WHERE datname = current_database()`).Scan(&s.db, &s.user, &s.re
 // token is one word of a statement. name is what Postgres takes it for when it
 // is the name of something.
 type token struct {
-	name   string
-	quoted bool
+	name           string
+	quoted         bool
+	literal, empty bool
+	unsafeForCode  bool
 }
 
 type tokenList []token
@@ -61,18 +64,24 @@ func tokens(sql string) tokenList {
 			out = append(out, token{name: strings.ReplaceAll(name, `""`, `"`), quoted: true})
 			i = end
 		case c == '\'':
+			start := i
 			if isEscapeString(sql, i) {
 				i = scanEscaped(sql, i)
 			} else {
 				i = scanQuoted(sql, i, c)
 			}
-			out = append(out, token{quoted: true})
+			// Keep no literal text. For a code conversion, even a nested
+			// replacement must not inspect digits or letters or add a log delimiter.
+			unsafe := strings.ContainsFunc(sql[start:i], func(r rune) bool {
+				return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '"' || r == '\n' || r == '\r'
+			})
+			out = append(out, token{quoted: true, literal: true, empty: i == start+2, unsafeForCode: unsafe})
 		case isIdentByte(c) || c >= 0x80:
 			start := i
 			for i < len(sql) && (isIdentByte(sql[i]) || sql[i] == '$' || sql[i] >= 0x80) {
 				i++
 			}
-			out = append(out, token{name: strings.ToLower(sql[start:i])})
+			out = append(out, token{name: lowered(sql[start:i])})
 		case strings.IndexByte(" \t\r\n\v\f", c) >= 0:
 			i++
 		default:

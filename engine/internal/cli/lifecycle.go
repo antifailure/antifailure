@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/hud"
@@ -210,12 +210,12 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 	}
 	if branch == "" {
 		var err error
-		branch, err = currentBranch(root)
+		branch, err = environmentBranch(env2, root)
 		if err != nil && !opts.anyBranch {
 			return nil, nil, err
 		}
 		if err != nil {
-			branch = "default"
+			branch = codehost.NoBranch
 		}
 	}
 
@@ -267,6 +267,19 @@ func repoRoot(manifestPath string) string {
 	return "."
 }
 
+// environmentBranch is the name the environment of this checkout is keyed on: the
+// pull request in a CI job, and the branch that is checked out anywhere else.
+//
+// Everything that looks an environment up asks this and not git, or af start in a
+// CI job would look for an environment that af up gave another name.
+func environmentBranch(e *Env, root string) (string, error) {
+	branch, err := currentBranch(root)
+	if err != nil {
+		return "", err
+	}
+	return codehost.ReadIn(e.Getenv, root).EnvironmentBranch(branch), nil
+}
+
 // currentBranch is the branch that is checked out, or default without one. The
 // error is a *projectgit.BranchError and says what to do about it.
 func currentBranch(root string) (string, error) {
@@ -285,6 +298,10 @@ func currentBranch(root string) (string, error) {
 // guessed: GITHUB_REPOSITORY is literally the string GitHub uses, and the
 // origin remote's last two path segments are what every forge puts there.
 //
+// The remote comes before what another CI system calls the repository. A GitLab
+// project in a subgroup has three parts there and two in the remote, and a second
+// name would cut a project off from the history of its earlier runs.
+//
 // Empty when there is neither, which is a real state and not an error. Somebody
 // trying the tool in a directory with no remote gets an environment that runs;
 // what they do not get is a row in a hosted console they are not using.
@@ -294,7 +311,7 @@ func currentRepository(e *Env, root string) string {
 	}
 	out, err := projectgit.Output(context.Background(), root, "remote", "get-url", "origin")
 	if err != nil {
-		return ""
+		return codehost.Read(e.Getenv).Repository
 	}
 	return repoFromRemote(strings.TrimSpace(string(out)))
 }
@@ -323,27 +340,9 @@ func repoFromRemote(url string) string {
 	return owner + "/" + name
 }
 
-// currentPullRequest is the pull request number this run is for, or zero.
-//
-// GITHUB_REF is refs/pull/<n>/merge on a pull_request event and something else
-// on every other trigger, so the shape is checked rather than assumed. Zero
-// means a branch build, which is most of them.
-func currentPullRequest(e *Env) int {
-	ref := strings.TrimSpace(e.Getenv("GITHUB_REF"))
-	rest, ok := strings.CutPrefix(ref, "refs/pull/")
-	if !ok {
-		return 0
-	}
-	number, _, ok := strings.Cut(rest, "/")
-	if !ok {
-		return 0
-	}
-	n, err := strconv.Atoi(number)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
-}
+// currentPullRequest is the pull request number this run is for, or zero, which
+// means a branch build, and that is most of them.
+func currentPullRequest(e *Env) int { return codehost.Read(e.Getenv).Number }
 
 // dashboard is the live view attached to a run, or nothing.
 //

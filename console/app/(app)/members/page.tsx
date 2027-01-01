@@ -37,6 +37,9 @@ interface Member {
   source: string;
   created_at: string;
   user_id: string;
+  /** The directory asked to remove them while they were the only owner. Only
+   *  told to people who manage members. */
+  removal_refused?: boolean;
 }
 
 interface Invitation {
@@ -606,6 +609,13 @@ function Members() {
                                 {m.name && m.name !== memberLabel(m) ? (
                                   <span className="block truncate text-[12px] text-dim">
                                     {m.name}
+                                  </span>
+                                ) : null}
+                                {m.removal_refused ? (
+                                  <span className="mt-1 block max-w-[46ch] whitespace-normal text-[12px] leading-[1.45] text-warn">
+                                    {live.filter((o) => o.role === "owner").length > 1
+                                      ? "Your directory removed this person while they were the only owner, so they still have access. Remove them there again."
+                                      : "Your directory removed this person. They still have access because they are the only owner. Make somebody else an owner, then remove them there again."}
                                   </span>
                                 ) : null}
                               </span>

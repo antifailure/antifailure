@@ -728,3 +728,16 @@ test('a failed submission takes priority over a visible heading', async () => {
   assert.equal(result!.outcome.cause, 'application-error');
   assert.match(result!.outcome.detail, /422/);
 });
+
+test('a start page that shows an error is not told as one that opened', () => {
+  const workflow = { name: 'home', description: 'Open the start page.', expect: [], openOnly: true } as unknown as Parameters<typeof finalJudgement>[0];
+  const shown = (text: string) => finalJudgement(workflow, { url: 'http://x/', status: 200, text, controls: [], fields: [] } as unknown as Snapshot, '', []).detail;
+  assert.match(shown('Orders'), /^The page opened\. /);
+  assert.equal(shown('Something went wrong'), 'The page opened and shows an error.');
+});
+
+test('a spent step budget is no failure for a word on a page that is well', () => {
+  const list = page('Orders\n1001 paid\n1002 Payment failed');
+  assert.equal(stepsExhausted({ ...shipped, expect: ['"Total 42"'] }, list, 1, []).cause, 'budget-exhausted');
+  assert.equal(stepsExhausted({ ...shipped, expect: ['"Total 42"'] }, { ...list, status: 500 }, 1, []).cause, 'application-error');
+});

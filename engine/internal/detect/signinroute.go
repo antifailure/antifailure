@@ -47,28 +47,69 @@ func routeFromEvidence(r *Repo, evidence string) string {
 	if strings.Contains(evidence, "/api/") {
 		return ""
 	}
+	route := pageRoute(evidence)
+	if isSignInSegment(lastSegment(route)) {
+		return route
+	}
+	return ""
+}
+
+// Only a file router tells us which pages exist without running the app.
+func startPage(r *Repo, dir string) string {
+	if r == nil || r.Truncated() {
+		return "/"
+	}
+	var best string
+	for _, file := range r.Files() {
+		if dir != "" && dir != "." {
+			var ok bool
+			file, ok = strings.CutPrefix(file, dir+"/")
+			if !ok {
+				continue
+			}
+		}
+		switch path.Ext(file) {
+		case ".tsx", ".jsx", ".ts", ".js", ".svelte":
+		default:
+			continue
+		}
+		if isTestPath(file) || strings.Contains(file, "/_") {
+			continue
+		}
+		route := pageRoute(file)
+		local := strings.TrimPrefix(file, "src/")
+		if route == "/" || strings.HasPrefix(local, "app/[[...") || strings.HasPrefix(local, "pages/[[...") {
+			return "/"
+		}
+		if route == "" || route == "/404" || route == "/500" || len(route) > 512 ||
+			strings.ContainsAny(route, "[]?#\\@") || !showable(route) {
+			continue
+		}
+		if best == "" || len(route) < len(best) || len(route) == len(best) && route < best {
+			best = route
+		}
+	}
+	if best == "" {
+		return "/"
+	}
+	return best
+}
+
+func pageRoute(evidence string) string {
 	var route string
 	// Next.js app router
 	if strings.HasPrefix(evidence, "app/") || strings.HasPrefix(evidence, "src/app/") {
 		route = routeFromNextAppRouter(evidence)
 	}
 	// Next.js pages router
-	if strings.HasPrefix(evidence, "pages/") || strings.HasPrefix(evidence, "src/pages/") {
+	if (strings.HasPrefix(evidence, "pages/") || strings.HasPrefix(evidence, "src/pages/")) && !strings.Contains(evidence, "/api/") {
 		route = routeFromNextPagesRouter(evidence)
 	}
 	// SvelteKit
 	if strings.HasPrefix(evidence, "src/routes/") && strings.HasSuffix(evidence, "+page.svelte") {
 		route = routeFromSvelteKit(evidence)
 	}
-	if route == "" {
-		return ""
-	}
-	// Only return if last segment matches sign-in keywords
-	lastSeg := lastSegment(route)
-	if isSignInSegment(lastSeg) {
-		return route
-	}
-	return ""
+	return route
 }
 
 // routeFromNextAppRouter extracts the route from a Next.js app router page file.
@@ -81,10 +122,9 @@ func routeFromNextAppRouter(p string) string {
 		rest = strings.TrimPrefix(p, "app/")
 	}
 	// Must end with page.(tsx|jsx|ts|js)
-	if !strings.HasSuffix(rest, "page.tsx") &&
-		!strings.HasSuffix(rest, "page.jsx") &&
-		!strings.HasSuffix(rest, "page.ts") &&
-		!strings.HasSuffix(rest, "page.js") {
+	switch path.Base(rest) {
+	case "page.tsx", "page.jsx", "page.ts", "page.js":
+	default:
 		return ""
 	}
 	// Remove the page.tsx/js/etc suffix
@@ -134,11 +174,10 @@ func routeFromNextPagesRouter(p string) string {
 	rest = strings.TrimSuffix(rest, ".ts")
 	rest = strings.TrimSuffix(rest, ".js")
 	// Remove trailing /index
-	rest = strings.TrimSuffix(rest, "/index")
-	rest = strings.TrimSuffix(rest, "index")
-	if rest == "" {
+	if rest == "index" {
 		return "/"
 	}
+	rest = strings.TrimSuffix(rest, "/index")
 	// Dynamic segment check
 	segments := strings.Split(rest, "/")
 	for _, seg := range segments {
@@ -199,21 +238,7 @@ func probeAllPageFiles(r *Repo) string {
 				strings.Contains(p, ".test.") {
 				continue
 			}
-			var route string
-			// Next.js app router
-			if (strings.HasPrefix(p, "app/") || strings.HasPrefix(p, "src/app/")) &&
-				strings.HasSuffix(p, "page"+ext) {
-				route = routeFromNextAppRouter(p)
-			}
-			// Next.js pages router
-			if (strings.HasPrefix(p, "pages/") || strings.HasPrefix(p, "src/pages/")) &&
-				!strings.Contains(p, "/api/") {
-				route = routeFromNextPagesRouter(p)
-			}
-			// SvelteKit
-			if strings.HasPrefix(p, "src/routes/") && ext == ".svelte" && strings.HasSuffix(p, "+page.svelte") {
-				route = routeFromSvelteKit(p)
-			}
+			route := pageRoute(p)
 			if route == "" {
 				continue
 			}

@@ -516,10 +516,6 @@ func normalizeDesktop(m *schema.Manifest) {
 }
 
 func normalizeWorkflows(m *schema.Manifest) {
-	firstPersona := ""
-	if len(m.Personas) > 0 {
-		firstPersona = m.Personas[0].Name
-	}
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		if len(w.Personas) > 0 {
@@ -533,8 +529,8 @@ func normalizeWorkflows(m *schema.Manifest) {
 			if w.Persona == "" {
 				w.Persona = w.Personas[len(w.Personas)-1]
 			}
-		} else if w.Persona == "" {
-			w.Persona = firstPersona
+		} else if w.Persona == "" && len(m.Personas) > 0 {
+			m.DefaultWorkflowPersona(w)
 		}
 		// Filled in rather than left empty, so that every reader downstream
 		// gets a value and none of them has to decide what an absence means.
@@ -704,20 +700,16 @@ func normalizeExplore(m *schema.Manifest) {
 	}
 }
 
-// DefaultUIDuration is how long the interface is inspected for. Short enough to
-// sit in front of a merge, and spent on what the change touches first.
+// DefaultUIDuration is the target. Page checks may run up to DefaultUILimit.
 const DefaultUIDuration = "3m"
+const DefaultUILimit = "12m"
 
-// normalizeUI fills the block in, because a manifest that says nothing about
-// the interface still has it inspected.
+// normalizeUI leaves duration empty. Even an explicit 3m is a limit.
 func normalizeUI(m *schema.Manifest) {
 	if m.UI == nil {
 		m.UI = &schema.UI{}
 	}
 	setTrue(&m.UI.Enabled)
-	if m.UI.Duration == "" {
-		m.UI.Duration = DefaultUIDuration
-	}
 }
 
 func normalizeFidelity(m *schema.Manifest) {

@@ -378,7 +378,7 @@ egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
 outside calls matches, so the default of block applies
 ` + "`" + "`" + "`" + `
 
-Only added lines are read, and only in source, configuration and the manifest.
+For this, only added lines are read, and only in source, configuration and the manifest.
 A URL in a README is a link and not a call.
 
 ## Teaching it your layout
@@ -415,6 +415,11 @@ report names them in one line.
 A ` + "`" + `Dockerfile` + "`" + `, a ` + "`" + `Makefile` + "`" + `, a workflow file and an executable text without that
 first line are not read by the code review.
 
+The code review also gets what a change takes away: the lines it removes, the
+files it deletes, and a file that moves to where no check reads it. A permission
+check that is gone is as much a change as a new line. Files that are only renamed
+are listed with both names.
+
 A list of packages, such as ` + "`" + `package.json` + "`" + ` or ` + "`" + `requirements.txt` + "`" + `, is read by the
 dependency check in any folder, whatever a rule calls it.
 
@@ -448,15 +453,44 @@ read them. These are ordinary and hold nothing:
 Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
 not text, only the name says what it is. When the name does not say it, such as
 ` + "`" + `bin/tool` + "`" + ` or ` + "`" + `setup.bin` + "`" + `, the file can be a program, and it keeps the change from
-being ready. The name of a picture, a table or a document does say so. A link is let
+being ready. The name of a picture, a table, a SQLite database or a document does say
+so. A link is let
 go when a check reads the file it leads to.
+
+To keep such a file in your repository, such as a ` + "`" + `.jar` + "`" + `, take it as it comes with
+the same rule as for a submodule, by its exact path and in the ` + "`" + `antifailure.yaml` + "`" + ` of
+your base branch. The report shows the line to add. Source code, a migration and a
+list of packages that nobody can read cannot be taken this way. The rule counts for what your base branch
+has at that path. A new file is held once, and so is a file, a link, a pointer or a
+submodule that takes the place of another one of these, and so is text that becomes
+something nobody can read. A link or a pointer that you accept may lead somewhere
+else after a change.
 
 The pieces of a video that end in ` + "`" + `.ts` + "`" + ` have the ending of source code, and their
 bytes cannot be read. They keep a change from being ready.
 
-When a change is larger than the code review can read, your application's own
-code comes first. If only source in a folder of tests or documents is left over,
-the report names those files and the change can still be ready, up to 200 files.
+A change that is too large for one call to the model is reviewed in up to four
+parts, each a call that your model provider bills, and the report says how many
+there were. When a part gets no answer, the report names its files, and the change
+is not ready.
+
+Your application's own code comes first, then source in a folder of tests or
+documents, then files whose first lines say ` + "`" + `Code generated ... DO NOT EDIT` + "`" + `. If
+only source in a folder of tests or documents is left over, the report names it and
+the change can still be ready, up to 200 files. The generated line sets the order and
+nothing else: a file that has it and finds no room keeps the change from being ready,
+because anybody can write that line.
+
+To let one file go when it finds no room, such as a large one that your pipeline
+makes again and compares, name it with the same rule as a submodule, by its exact
+path and with ` + "`" + `surface: dependency` + "`" + ` in the ` + "`" + `antifailure.yaml` + "`" + ` of your base branch. It
+is still read when there is room, and the report names it when it was not. The rule
+does not count for a new file, for one that was moved to that path or away from it,
+or for one that a new link leads to.
+
+What is taken away has a limit of its own, about 120 KB in each part, so that a large
+file you delete takes no room from your new code. What does not fit in the last part
+is named, and the report then says that it could not tell.
 
 Three things a rule cannot do. It cannot assign ` + "`" + `service` + "`" + `, ` + "`" + `manifest` + "`" + `,
 ` + "`" + `masking` + "`" + `, ` + "`" + `egress` + "`" + `, ` + "`" + `auth` + "`" + `, ` + "`" + `database_config` + "`" + `, ` + "`" + `capacity` + "`" + ` or ` + "`" + `network_rule` + "`" + `.
@@ -518,7 +552,7 @@ the same list as a comma separated string.
 Stated in the report itself, on every run, because a report that implies
 coverage it does not have is worse than no report:
 
-- It reads paths and added lines. It does not run the program, so a one line
+- The plan is made from paths and added lines. It does not run the program, so a one line
   change to a configuration default can change behaviour nothing here can see,
   and a thousand line refactor that changes nothing will still select every
   check its files touch.
@@ -528,7 +562,8 @@ coverage it does not have is worse than no report:
   checked whether they will need a masking rule once they carry production
   data. The masking check reads the golden, not the diff.
 - A rename is classified by the new path, so moving a file between categories
-  changes the classification without changing a line of code.
+  changes the classification without changing a line of code. The code review is
+  still shown what the file held, when nothing reads it at the new path.
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects
@@ -929,7 +964,7 @@ describes itself, in the files you use to run it.
 | ` + "`" + `package.json` + "`" + `, ` + "`" + `go.mod` + "`" + `, ` + "`" + `requirements.txt` + "`" + `, ` + "`" + `Gemfile` + "`" + ` | Language, version, start command, scripts |
 | ` + "`" + `Dockerfile` + "`" + `, ` + "`" + `docker-compose.yml` + "`" + `, ` + "`" + `Procfile` + "`" + ` | Services, ports, commands, dependencies |
 | Dependency lists | Third party APIs, which become egress rules |
-| Migration directories | The migrate command |
+| Migration directories, and a ` + "`" + `migrate` + "`" + ` script in ` + "`" + `package.json` + "`" + ` that only runs one program | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
 | Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
@@ -1452,6 +1487,11 @@ An exploration that could not open the application, or whose persona could not
 sign in, reports ` + "`" + `blocked` + "`" + `, the same as a workflow would. Blocked is not a
 clean run: it means nobody looked.
 
+An exploration that came to a page the server answered with an error, HTTP 500 or
+above, reports ` + "`" + `blocked` + "`" + ` too and names the page, because nobody could look at what
+is behind it. A 502, 503 or 504 counts only when the page answers with an error again
+two seconds later. What it found on the other pages is kept.
+
 ## Reproducible from the seed
 
 Every choice an exploration makes comes from its seed. The same seed against an
@@ -1566,6 +1606,7 @@ see a person's patience.
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
 | ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
+| ` + "`" + `server_error` + "`" + ` | A page was answered with an error of the server, HTTP 500 or above, whatever the page shows. It names the control that led there. |
 | ` + "`" + `goal_unreached` + "`" + ` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
@@ -1686,6 +1727,7 @@ database:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `source_url_env` + "`" + ` | none | The name of the variable that holds a read only connection string for production. |
+| ` + "`" + `seed` + "`" + ` | none | A command that creates and fills the tables, for a project that does not copy production. Set this or ` + "`" + `source_url_env` + "`" + `, not both. |
 | ` + "`" + `golden.schedule` + "`" + ` | none | When a refresh is due, as a five field cron expression. |
 | ` + "`" + `golden.max_age` + "`" + ` | ` + "`" + `168h` + "`" + ` | How old the newest copy may be before it is refreshed. |
 | ` + "`" + `golden.retain` + "`" + ` | ` + "`" + `5` + "`" + ` | How many versions ` + "`" + `af golden gc` + "`" + ` keeps, from 1 to 100. |
@@ -1695,8 +1737,57 @@ database:
 The connection string is read on the machine that runs the refresh, and is never
 stored.
 
-With no source, a refresh makes an empty copy. Your migrations then create the
-schema.
+With neither a source nor a ` + "`" + `seed` + "`" + `, a refresh makes an empty copy. Your migrations
+then create the schema.
+
+## No production access?
+
+You can still test with rows, in one of two ways.
+
+**A teammate can read production.** They publish the masked copy, and you fetch it
+with ` + "`" + `af golden pull` + "`" + `. See
+[Share one copy with your team and CI](#share-one-copy-with-your-team-and-ci).
+Both machines need the same ` + "`" + `antifailure.yaml` + "`" + ` and ` + "`" + `masking.yaml` + "`" + `. The first says where
+the copy is stored, in ` + "`" + `golden.storage` + "`" + ` and ` + "`" + `golden.storage_url` + "`" + `. It also names the
+production variable in ` + "`" + `source_url_env` + "`" + `, and on your machine that one can stay without
+a value. ` + "`" + `af up` + "`" + ` and ` + "`" + `af setup` + "`" + ` use the copy that is there. A CI runner starts without
+one, so run ` + "`" + `af golden pull` + "`" + ` there before the check.
+
+**Nobody can, or there is no production yet.** Set ` + "`" + `database.seed` + "`" + ` to a command that
+makes test data. ` + "`" + `af setup` + "`" + ` asks for one when you answer no to copying your real
+database.
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: npm run migrate && npm run seed
+` + "`" + "`" + "`" + `
+
+Antifailure runs the command in your repository, on the machine that makes the copy,
+with ` + "`" + `DATABASE_URL` + "`" + ` set to a new, empty database. That is before the environment runs
+your migrations, so the command has to create the tables too. Here ` + "`" + `npm run migrate` + "`" + `
+creates them, and ` + "`" + `npm run seed` + "`" + ` stands for your own script that adds rows. Install
+what the command needs first, also in CI. The rows are masked and scanned like
+production's, so use made-up addresses such as ` + "`" + `ada@example.com` + "`" + `. Keep passwords and
+keys out of the command, because ` + "`" + `antifailure.yaml` + "`" + ` is committed. ` + "`" + `af setup` + "`" + ` refuses
+to save one that it recognises.
+
+The copy is used again until the text of the command changes. After you change a
+script that it runs, run ` + "`" + `af golden refresh` + "`" + `.
+
+It has a cost. When the command runs your migrations, a copy made from your change
+already has the new migration, and there is nothing left to test. So ` + "`" + `af ci` + "`" + ` does
+not measure how long that migration takes on old rows or what it locks. It can still
+look for lost records, on a second database that the version before your change filled.
+A runner in CI often has no copy yet, so it makes one from your change every time. To
+keep the full check, restore a dump that you saved before the migration, with its
+migration history table:
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: pg_restore --no-owner -d "$DATABASE_URL" testdata/app.dump
+` + "`" + "`" + "`" + `
+
+Test data also has the size and shape that you gave it, not production's.
 
 ## When a refresh happens
 
@@ -1958,6 +2049,38 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### When a migration fails
+
+If a migration stops the app from starting, ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` also start the previous
+version on the same masked data. There are three answers:
+
+- **Not ready to merge.** The previous version starts, and masking can't explain the error.
+  The default ` + "`" + `migration_failed` + "`" + ` policy blocks the merge with exit code ` + "`" + `8` + "`" + `.
+- **Could not tell, because of a masked value.** The migration may only fail because a
+  value was replaced. The report names the columns.
+- **Could not tell, because the copy stopped.** The test copy lost its connection or ran
+  out of space. The report says what stopped it and how to try again.
+
+Fetch the base branch and its history, or the previous version can't be started.
+
+What the check looks at depends on the error:
+
+| Error | What decides |
+| --- | --- |
+| Syntax error, missing table | The error alone. No masking check is needed. |
+| Value too long, number too large | The columns in the failing line of the migration file, or its tables when the columns aren't clear. |
+| Failed conversion, such as text to a number | Counts only when the hidden value can't be the reason. The report leaves the value out. |
+| New key, index or ` + "`" + `CHECK` + "`" + ` | The definition in the failing statement. An index on an expression, a subquery or a function that reads other data leaves the result open. |
+| No space, no memory, too many connections | Asked again in a new session. Only a limit that the server confirms counts as a problem of the copy. |
+
+A migration that raises one of those last errors itself still fails, and so does one that hits a
+timeout it set. When Postgres reports a limit that nobody can confirm, the stricter of
+` + "`" + `policy.migration_failed` + "`" + ` and ` + "`" + `policy.unevaluated` + "`" + ` applies, and the exit code isn't ` + "`" + `0` + "`" + ` even if both only
+warn.
+
+Locks measured before the failure still count. Records are compared for the files that
+finished. Query plans aren't compared on a copy that is only half migrated.
+
 ### Who has to wait
 
 The report says what nobody could do with a table, and for how long:
@@ -1985,6 +2108,33 @@ write the SQL themselves. There the line is the call with the same table and nam
 places fit equally well, the report names none of them.
 
 The time is measured on the safe database copy. If your real table is bigger, it takes longer there.
+
+### Time limits of production
+
+Many production databases stop a statement that takes too long, with ` + "`" + `statement_timeout` + "`" + `. The copy
+has no such limit, so a slow statement finishes there and is stopped in your deploy. When Antifailure
+makes the copy, it reads the ` + "`" + `statement_timeout` + "`" + ` that its own login gets in production. It then
+compares each statement of your migration with it. The finding is named ` + "`" + `migration_time_limit` + "`" + `:
+
+| Time on the copy | Result |
+| --- | --- |
+| Over the limit | ` + "`" + `policy.migration_failed` + "`" + ` decides. By default the check fails. |
+| Half the limit or more | A warning. The copy has the server to itself, and production is busier. |
+
+If your migration sets a ` + "`" + `statement_timeout` + "`" + ` of its own, production uses that one, so nothing is
+reported for the statements after it.
+
+Your deploy may migrate with another login. If some logins in production have a longer limit of their
+own, or none, the check warns and does not fail. It also warns when Antifailure cannot read whether
+such logins exist, and when only one login has the limit. The copy keeps no names of logins.
+
+Your migration tool can set a limit when it connects, and the test may not see that. Put
+` + "`" + `SET statement_timeout` + "`" + ` into the migration, and the test counts it.
+
+Copies from before this check have no limit recorded. Run ` + "`" + `af golden refresh` + "`" + ` once. Copies on RDS,
+Aurora, Cloud SQL and Azure do not record it yet. A
+[smaller copy](/docs/concepts/subsetting) finishes sooner than production, so a time under the
+limit proves less there. For Rails, Django, Alembic and Knex only schema changes are compared.
 
 ### Records before and after the migration
 
@@ -2017,6 +2167,7 @@ records before and after.
 ` + "`" + `af ci` + "`" + ` does this when your change touches a migration or a schema file, or when the database
 of your change is not the same as the one of the version before it. The records are counted before any
 workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+What Antifailure removes itself, such as real sessions and the references to them, does not count either. Other values in the same table still do.
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,
@@ -2080,13 +2231,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 ` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a ` + "`" + `DO` + "`" + ` block, a ` + "`" + `SELECT` + "`" + `, a renamed table or
+a ` + "`" + `COMMIT` + "`" + ` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. When a ` + "`" + `CHECK` + "`" + ` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new ` + "`" + `serial` + "`" + `, identity or ` + "`" + `STORED` + "`" + ` column has a value of its own in every row. Postgres writes the whole table again under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
 | **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
@@ -2171,6 +2328,15 @@ and does not say that the change is ready to merge.
 
 A migration that the previous release already has does not count.
 
+An app can also run its own migrations with a command, and keep no migration files that
+Antifailure knows. Then the command runs first and the previous release starts afterwards.
+Antifailure looks for each statement in the code of both versions, to see which ones are
+new. If the previous release refuses to start on a newer database, the check is ` + "`" + `blocked` + "`" + `.
+If nobody could sign in, a pass covers only the pages without sign-in. When the previous
+release still names a column or table that you dropped, the check is then ` + "`" + `blocked` + "`" + ` too, and
+the report shows the files. The same goes for a stricter rule, such as ` + "`" + `NOT NULL` + "`" + `, because
+a visitor hardly writes anything.
+
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 ` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a new
 constraint. The check adds one image build and one environment, which can double the
@@ -2185,6 +2351,86 @@ time of a run.
 | anything else | Any git revision, such as ` + "`" + `v2.4.0` + "`" + `. |
 
 ` + "`" + `--against` + "`" + ` changes it for one run.
+
+## What users notice during a migration
+
+A lock is hard to picture. This command shows what your users would notice:
+
+` + "`" + "`" + "`" + `sh
+af up
+af insights live
+` + "`" + "`" + "`" + `
+
+It starts the release that runs today on a copy of the database of its own. It opens the
+pages of that release about three times a second, runs your new migrations in the middle, and
+goes on for a few seconds afterwards. The first line is the answer, and the last line repeats
+it with the exit status:
+
+` + "`" + "`" + "`" + `
+FAILED: Visitors have to wait. /orders stood still for 2.3 seconds while orders was closed.
+The limit is 2.0 seconds.
+` + "`" + "`" + "`" + `
+
+Below it are the pages that stood still, the ones that failed, the ones that still answered, and the
+tables that were closed, with the line of your migration that closed them when it can be found.
+
+| Exit status | What it means |
+| --- | --- |
+| ` + "`" + `0` + "`" + ` | No page waited and no table was closed for longer than the limit, or your change has no new migration. |
+| ` + "`" + `8` + "`" + ` | A page or a table was closed for too long, or a page failed that worked before. |
+| ` + "`" + `5` + "`" + ` | The migration failed. |
+| ` + "`" + `7` + "`" + ` | Nobody can tell. The report names the reason. |
+
+The limit is ` + "`" + `policy.migration_lock.fail_ms` + "`" + `, which is 2 seconds unless you change it. The whole
+time that a visitor waits longer than usual counts, also the queue after the table is open again.
+When a lock was so close to the limit that it could have been longer, the answer is ` + "`" + `7` + "`" + `.
+Antifailure looks at the locks about 20 times a second. So with a limit under 150 milliseconds every
+lock that it sees gives ` + "`" + `7` + "`" + `, and a limit of 50 milliseconds or less never passes.
+
+The command opens the start pages of your workflows and the ` + "`" + `GET` + "`" + ` routes of your ` + "`" + `load` + "`" + ` block, 10
+pages at most. Choose others with ` + "`" + `--route` + "`" + `:
+
+` + "`" + "`" + "`" + `sh
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+It does not open a start page that is in ` + "`" + `load.unsafe_routes` + "`" + `.
+
+Each page is compared with itself from before the migration. A page that was already slow or
+broken then is not judged, and neither is one that nobody opened while a table was closed.
+
+The locks of your app are not blamed on the migration. Antifailure runs SQL files itself, and
+gives your own migration command the variable ` + "`" + `PGAPPNAME` + "`" + `, so that the database shows which
+connections are the migration's. Some tools ignore it and use a name of their own, and a SQL file can
+open another connection, with ` + "`" + `dblink` + "`" + ` for example. When a table is then closed for too long, nobody
+can tell who did it, and the answer is ` + "`" + `7` + "`" + `. A command that ignores the name never passes when its
+tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
+the command changed anything.
+
+The answer is also ` + "`" + `7` + "`" + ` when the whole file ran together with the part that undoes it, or when
+nothing shows whether your deploy runs what undoes a migration. [Where the migrations are
+found](#where-the-migrations-are-found) lists these cases.
+
+The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
+every other run. The copy and everything else is removed at the end.
+
+What it does not show:
+
+- It is one run on one computer. The times differ from run to run, so a time close to the limit
+  can be over it the next time.
+- Your database copy can be smaller than production, and then a migration is quicker here than
+  it will be there. A copy made from a seed or from a part of your data can show a problem, but
+  it never passes.
+- It only opens pages, as a visitor who is not signed in. It does not save anything, and it does not see
+  pages that need a login. A table that cannot be written to is still reported.
+- A page can answer ` + "`" + `200` + "`" + ` and show an error. Antifailure only compares the size and the type of the
+  answers. When one of them is very different from the answers before the migration, the answer is ` + "`" + `7` + "`" + `,
+  also when it was only different for a moment. A smaller difference is not seen.
+- A page that comes from a cache still answers when the query behind it is broken.
+- It does not count how many people use your app, and production can have slow queries of its own
+  that the migration has to wait for.
+
+It is not part of ` + "`" + `af ci` + "`" + `.
 
 ## Slower queries
 
@@ -2270,9 +2516,53 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
 | Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the newest ` + "`" + `created_at` + "`" + ` in ` + "`" + `drizzle.__drizzle_migrations` + "`" + `, or the table ` + "`" + `drizzle.config` + "`" + ` names |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
-| A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
-| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
+| golang-migrate, sqlx | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `_sqlx_migrations.version` + "`" + ` |
+| dbmate, goose, sql-migrate, node-pg-migrate | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `goose_db_version.version_id` + "`" + `, ` + "`" + `gorp_migrations.id` + "`" + `, ` + "`" + `pgmigrations.name` + "`" + ` |
+| Plain SQL | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
+| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the tables of the three rows above |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Plain SQL runs in the order of the file names. With golang-migrate, sqlx, goose, sql-migrate
+and node-pg-migrate the number in front decides, as in the tools, so ` + "`" + `10_items` + "`" + ` comes after
+` + "`" + `9_users` + "`" + `. Antifailure recognizes a tool by its lines in the files, which the next paragraph
+names, and otherwise by its history table. A script of your own with a history goes by name,
+whatever the files say. Without lines and without a history, it goes by number when every
+numbered file ends in ` + "`" + `.up.sql` + "`" + ` or ` + "`" + `.down.sql` + "`" + `. In a directory you set, the names always
+decide.
+
+What undoes a migration does not run, because a deploy does not run it either. That is the
+part of a file below dbmate's ` + "`" + `-- migrate:down` + "`" + `, goose's ` + "`" + `-- +goose Down` + "`" + `, sql-migrate's
+` + "`" + `-- +migrate Down` + "`" + ` or node-pg-migrate's ` + "`" + `-- Down Migration` + "`" + `, a file that ends in ` + "`" + `.down.sql` + "`" + `
+when the same migration has one that ends in ` + "`" + `.up.sql` + "`" + `, or a file such as ` + "`" + `U2__orders.sql` + "`" + ` in
+one of the Flyway directories above. The lines count only when every numbered file in the
+directory has the line for the way forward, such as ` + "`" + `-- migrate:up` + "`" + `, and the history table, if
+there is one, has exactly the columns of that same tool. Otherwise the whole file runs, and the
+report says so. sqlx and golang-migrate, for example, send a file with dbmate's lines whole.
+
+To a script of your own such a line is a comment, and a ` + "`" + `.down.sql` + "`" + ` may be a file like any
+other. So with a history table that is not exactly the one of golang-migrate or sqlx, a
+` + "`" + `.down.sql` + "`" + ` runs too, unless your script has passed over one: the base branch has both files of
+a migration, and the history holds only the one that ends in ` + "`" + `.up.sql` + "`" + `.
+
+Sometimes nothing shows whether your deploy runs what undoes a migration. Then it is left out,
+and the report names the file and does not say "ready to merge". That is so when
+
+- your script has a history table and the base branch cannot be read,
+- your script writes only numbers down, which does not say which of the two files has run,
+- your script has passed over a ` + "`" + `.down.sql` + "`" + `, and your change adds or edits one. The old file can
+  also be merged and not deployed yet, and then the next deploy runs both,
+- node-pg-migrate keeps the history, because how it is started decides about a ` + "`" + `.down.sql` + "`" + `,
+- the copy has tables and no history of migrations, although each of these tools keeps one,
+- the copy has a second history next to the one of the tool, or another table with the names of
+  your files in it, also as part of a path, so the one of the tool can be a leftover,
+- there is no history, your change adds a ` + "`" + `.down.sql` + "`" + `, and the directory also has numbered
+  files that end in neither ` + "`" + `.up.sql` + "`" + ` nor ` + "`" + `.down.sql` + "`" + `,
+- there is no history, and your change adds the project's first ` + "`" + `.down.sql` + "`" + `, for a migration
+  that the base branch already has.
+
+Antifailure sends the SQL itself, so it does not notice when the tool would refuse a file.
+goose and node-pg-migrate, for example, refuse a new file whose number is lower than one
+that has run.
 
 Without a production database, your copy starts empty, so it has no history. Antifailure
 then applies the migrations that your base branch already has first, and tests only the
@@ -2327,6 +2617,10 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It says which looks it could not read.** A page is measured with longer text, with larger
+text and in its dark colours when it has what it shows. One that still says it is loading
+after 30 seconds is named in the report, and that alone does not change the answer.
+
 **It opens the application you changed.** With more than one web service in
 ` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
 every changed file belongs elsewhere and nothing in it uses one of them, and the report
@@ -2347,7 +2641,8 @@ A web service is taken to be an API, and not opened, when no page of it is found
 folder has no template or component either. When it has one, the service is opened, and an
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
-is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
+is a page there. If you set ` + "`" + `ui.duration` + "`" + `, each service gets that much time.
+Otherwise, when the run has a deadline, the services share up to half the time left.
 
 **It leaves an application without pages alone.** When the start page is missing, it
 goes to the addresses your workflows start from, and then to a page found in your code.
@@ -2362,6 +2657,12 @@ dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
+
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -2387,6 +2688,7 @@ claim about your own visitors.
 | On the screen | Text cut off, text printed over text, a page that scrolls sideways, a control something is covering, contrast too low to read, a broken image, ` + "`" + `undefined` + "`" + ` where a value goes, a layout that breaks with longer or larger text |
 | In use | A control that does nothing, a link to a page that is not there, a form sent twice by a double press, a search showing the answer to an earlier question, keyboard focus that is trapped or cannot be seen |
 | Signing in | A second factor that shows its own code or accepts any code, a password anybody behind you can read, a refused sign in that says nothing |
+| Wrong answers | A wrong answer that the server refused before your change and takes now |
 | On a phone | Something a laptop can reach and a phone cannot, a button that waits for a mouse to hover, a page never sized for phones, zooming turned off, a dialog taller than the screen with its buttons past the edge |
 | For other people | A name with an apostrophe or an accent refused, an address with a plus sign refused, a day that moves by one in another time zone, dark mode that cannot be read, a label that leads to the wrong field, pasting blocked |
 | Over time | A message gone before it can be read, an old error left beside a new success, fields emptied by one mistake, a button that never becomes available, a page that will not scroll after a dialog closes, an address that shows something else when it is opened again, a request asked over and over |
@@ -2470,15 +2772,16 @@ be read, every page counts as reached.
 Before a defect fails the check, it is looked for once more on the target branch. That
 is a second app copy, built from the commit your change began at, with the same
 ` + "`" + `antifailure.yaml` + "`" + `, settings and masked data. It is started only when something would fail the
-check, and it is removed afterwards.
+check, or when your change [takes a wrong answer](#a-wrong-answer-that-is-no-longer-refused).
+It is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
-| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#warn-is-a-real-finding) |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#a-warning-does-not-stop-the-merge) |
 | Has no such page or control | Fails, and says that it is new |
 | Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
-| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
-| Does not show it, and your change does not show it again either | Listed under "Could not be checked", with what was seen. It does not fail the check |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide. If it is not there either, something that does not work fails the check. Something that only looks wrong is a warning that says how often it showed on each side |
+| Does not show it, and your change does not show it again either | Something that does not work is listed under "Could not be checked". Something that only looks wrong is a warning that says how often it showed on each side |
 | Shows the same defect, and your change makes it a good deal worse | Counts as new |
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
@@ -2501,6 +2804,11 @@ branch cannot say what it was like before. That is so when the change touches
 the masking rules, and when a service runs a published image. Well known images that run
 beside an application, such as ` + "`" + `postgres` + "`" + `, ` + "`" + `redis` + "`" + ` or ` + "`" + `axllent/mailpit` + "`" + `, do not count. For
 any other image that this project does not make, set ` + "`" + `external: true` + "`" + ` under its build.
+
+Such defects are listed under "Could not be checked", because nobody knows whether your
+change made them. The report gives the reason once. When nothing else is wrong, its first line
+is "Could not tell if this is ready to merge", and the check does not pass. Look at each one
+and decide. The next run compares again if the reason is gone.
 
 A seed can use any file of your change, so what it does is tried. The seed as it was
 before the change fills two databases of its own, and the seed as it is now fills a third.
@@ -2542,16 +2850,41 @@ starts, or one written in another language, is not noticed. Run it from its sour
 Migrations that your app runs by itself do not count as a change of the data. When the
 seed runs a new migration, they do.
 
-The report says which of them it was, and every defect counts as it did before.
+The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in ` + "`" + `GITHUB_BASE_REF` + "`" + `. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set ` + "`" + `AF_BASE_BRANCH` + "`" + ` to
+the target branch in the pipeline of the pull request, and only there.
+` + "`" + `GITHUB_BASE_REF` + "`" + ` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
+
+### A wrong answer that is no longer refused
+
+When your change touches code that runs on the server, one wrong answer at a time is typed into
+up to four fields of a form and sent. It is ` + "`" + `!` + "`" + ` in a field for an email address or for text, ` + "`" + `-1` + "`" + `
+in a field for a number, and nothing in a field that has to be filled in. It is sent even when the
+browser itself would refuse it, because the check on the server is the one that counts.
+
+Many forms rightly take anything. So up to six answers that were taken in each app are typed into
+the target branch too. The check fails only when the target branch refuses the same answer in the
+same field twice, and takes the right answer in between.
+
+In every other case the report says nothing about it. That is so when the target branch takes the
+answer too, when it has no such form or field, when it answers with an error, and when it could
+not be asked. The report also says nothing when it is not clear that a changed file runs on the
+server.
+
+When the target branch cannot say what it was like before, for example because your change touches
+` + "`" + `antifailure.yaml` + "`" + ` or the test data is not the same, it is not asked about wrong answers either, and
+the report says nothing about them.
+
+Fields for passwords, codes and payments are left out, and so is a form that deletes something. If
+your change means to take such an answer, add ` + "`" + `no_longer_refused` + "`" + ` under ` + "`" + `ui.ignore` + "`" + `.
 
 ## What it did not look at
 
@@ -2592,8 +2925,11 @@ ui:
       reason: The ticker is meant to run off the edge.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `duration` + "`" + ` is three minutes unless you say otherwise, and it goes on the change
-first. An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
+The inspection aims to finish in three minutes and can take up to twelve minutes
+in all if page checks are still open. If you set ` + "`" + `ui.duration` + "`" + `, that is the limit.
+Wrong answers add up to 45 seconds to it when your change touches code that runs on the server.
+
+An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
 inspection off, and ` + "`" + `policy.ui: warn` + "`" + ` reports without failing. Naming workflows
 with the ` + "`" + `--only` + "`" + ` flag runs just those and skips it.
 
@@ -2994,7 +3330,11 @@ cannot see there that a state file came with the archive, so it believes that fi
 
 ## When two checkouts share a name
 
-An environment's name comes from the project name and the branch. Two clones of one
+An environment's name comes from the project name and the branch. A CI job for a pull
+request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses ` + "`" + `pr:` + "`" + ` and the number, such
+as ` + "`" + `pr:42` + "`" + `, in place of the branch. No branch can have that name, because git allows no
+colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
+the branch. ` + "`" + `AF_BRANCH` + "`" + ` sets another name for every command. Two clones of one
 project, or two projects with the same name, get the same name on the same branch.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
@@ -3468,14 +3808,10 @@ sidebar:
   order: 2
 ---
 
-Masking replaces personal data in a copy of your database. The rule for each
-column decides which facts your tests can still check.
-
-Masking only changes the copy. Antifailure copies your production database once
-with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
-[a scan](/docs/concepts/verification) looks for personal data that is left. It
-also reads the columns that a rule keeps, and refuses the copy when they hold names of
-people or street addresses.
+Antifailure reads production with ` + "`" + `pg_dump` + "`" + ` and replaces personal data only
+in the copy. Each column's rule decides what your tests can still check.
+[A scan](/docs/concepts/verification) looks for personal data left behind.
+It refuses the copy if kept columns hold names of people or street addresses.
 
 ## Set it up
 
@@ -3485,22 +3821,16 @@ af mask plan      # every column, the rule that matched, and why
 af golden refresh # make a masked copy with the rules
 ` + "`" + "`" + "`" + `
 
-To see your rules at work, start an environment and run ` + "`" + `af mask preview` + "`" + `. It shows a
-few rows before and after. **The values are printed as they are.**
+Read the draft in ` + "`" + `masking.yaml` + "`" + `. ` + "`" + `af mask plan` + "`" + ` refuses it until each column under
+**Needs your decision** has a rule.
 
-` + "`" + `af mask init` + "`" + ` drafts a rule for each column that looks personal, and for each
-column it does not recognize. Read the draft before you use it. Columns it cannot
-decide are printed under **Needs your decision**, and ` + "`" + `af mask plan` + "`" + ` refuses the
-file until each one has a rule.
+` + "`" + `af mask init` + "`" + ` leaves an existing ` + "`" + `masking.yaml` + "`" + ` alone. ` + "`" + `--force` + "`" + ` replaces it,
+including your edits. ` + "`" + `af init` + "`" + ` writes the same draft if it can reach the source.
 
-It does not overwrite an existing ` + "`" + `masking.yaml` + "`" + `. ` + "`" + `--force` + "`" + ` replaces the file, and
-you lose any rule you edited by hand. ` + "`" + `af init` + "`" + ` writes the same draft when it can
-reach your source database.
-
-Try rules with ` + "`" + `af mask plan` + "`" + ` and ` + "`" + `af mask preview` + "`" + `. Run ` + "`" + `af golden refresh` + "`" + `
-to use them on a fresh copy. Masking twice can bring back original values.
-That is why ` + "`" + `af mask apply` + "`" + ` refuses a branch made from a masked copy.
-On an unmasked branch it permanently overwrites the data.
+In a running environment, ` + "`" + `af mask preview` + "`" + ` shows a few rows before and after.
+**It prints the actual values.** Use ` + "`" + `af golden refresh` + "`" + ` for a fresh copy.
+` + "`" + `af mask apply` + "`" + ` permanently overwrites an unmasked branch. It refuses a
+masked branch because masking twice can bring back original values.
 
 ## Write a rule
 
@@ -3530,10 +3860,9 @@ rules:
 | ` + "`" + `satisfies_checks` + "`" + ` | ` + "`" + `true` + "`" + ` says you checked that the result passes the column's ` + "`" + `CHECK` + "`" + ` constraints. |
 | ` + "`" + `keep_keys` + "`" + ` | ` + "`" + `true` + "`" + ` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + `. |
 
-The most specific rule wins. When two of your rules are equally specific, the one that
-stands first in the file wins. A ` + "`" + `*` + "`" + ` in ` + "`" + `table` + "`" + ` does not make a rule less specific, and a
-` + "`" + `type` + "`" + ` makes it more specific. So put a rule for one column above the rules for many. Your
-rules always win over the built in ones.
+Your rules beat the built in rules. The most specific wins. A ` + "`" + `type` + "`" + ` adds
+specificity. A ` + "`" + `*` + "`" + ` in ` + "`" + `table` + "`" + ` does not reduce it. Ties go to the first rule,
+so put a rule for one column above rules for many.
 
 A rule for a table also covers the same columns in tables that inherit from it with
 ` + "`" + `INHERITS` + "`" + `, unless you write a rule for that table too. ` + "`" + `preserve` + "`" + ` is the exception.
@@ -3541,9 +3870,8 @@ It applies only to the table it names, because the tables below have rows of the
 
 ` + "`" + `af mask decide <schema.table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
 
-**A rule that matches no column is ignored without a message.** After you edit the
-file, run ` + "`" + `af mask plan` + "`" + ` and check that the column shows your transform. A typo
-such as ` + "`" + `emial` + "`" + ` leaves the real column without your rule.
+**A typo like ` + "`" + `emial` + "`" + ` can leave a column without your rule.** There is no
+warning. Run ` + "`" + `af mask plan` + "`" + ` and check the transform after each edit.
 
 ### Keep joins working
 
@@ -3623,11 +3951,9 @@ Masking plan
 same count appears in ` + "`" + `af mask apply` + "`" + `, ` + "`" + `af mask verify` + "`" + ` and ` + "`" + `af golden refresh` + "`" + `,
 and in the ` + "`" + `NO RULE` + "`" + ` column of ` + "`" + `af golden list` + "`" + `.
 
-This is what happens to a column that neither you nor a built in rule covers:
-
 | Column | What happens |
 | --- | --- |
-| Plain Postgres text, including ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + ` and domains over them | Only plain numbered codes can keep their format with ` + "`" + `string_remap:shape` + "`" + `. |
+| Postgres text, ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + ` and domains over them | Some ordinary words and standard codes stay readable. Numbered codes can keep their format with ` + "`" + `string_remap:shape` + "`" + `. |
 | Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
 | Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, ` + "`" + `string_remap` + "`" + ` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
@@ -3646,6 +3972,11 @@ uppercase or all lowercase, and one of ` + "`" + `-` + "`" + `, ` + "`" + `_` + 
 ` + "`" + `-` + "`" + ` or ` + "`" + `/` + "`" + ` and 1 to 6 more digits. Only ASCII counts. Codes like ` + "`" + `100234` + "`" + `,
 ` + "`" + `INV-0042` + "`" + `, ` + "`" + `2024/0017` + "`" + ` and ` + "`" + `ord_991-2` + "`" + ` keep their length and the positions
 of letters, digits and separators. A lone zero stays zero.
+
+With no rule of yours, a common business prefix like ` + "`" + `PO` + "`" + ` can stay if every
+numbered code in the whole column and its linked columns starts with those
+exact letters in the same case. A saved ` + "`" + `string_remap:shape` + "`" + ` rule still
+scrambles the letters too.
 
 In a column using this rule, other text and unsafe codes become 16 letters.
 File names and UUIDs written as text lose their format. A value like
@@ -3695,6 +4026,22 @@ rules:
 Existing rules still apply. An old ` + "`" + `nullify` + "`" + ` rule keeps emptying the column
 until you change it.
 
+### Ordinary words
+
+Postgres columns can keep words like ` + "`" + `paid` + "`" + ` and ` + "`" + `pending` + "`" + `. Some words can
+also be names. They need a category as the last word of the column name.
+` + "`" + `payments.method` + "`" + ` can keep ` + "`" + `card` + "`" + ` and ` + "`" + `events.kind` + "`" + ` can keep ` + "`" + `view` + "`" + `.
+` + "`" + `label` + "`" + ` and ` + "`" + `state` + "`" + ` do not qualify. A state can be part of an address.
+
+Antifailure checks the whole column on each copy. It needs 1 to 60 distinct
+values besides NULL. Empty strings count. Other values can have up to 40
+characters and one to three listed English words. A space, ` + "`" + `_` + "`" + `, ` + "`" + `-` + "`" + `, ` + "`" + `.` + "`" + `
+or a capital can join words, as in ` + "`" + `partiallyRefunded` + "`" + `. One digit or unlisted
+word rules out the column. This check skips keys, columns in unique indexes
+and sensitive table or column names.
+
+**A name like Mark Card can pass in a category.** Mask it with a rule.
+
 ### Standard codes
 
 Antifailure checks the whole column before keeping ` + "`" + `currency` + "`" + `,
@@ -3708,8 +4055,7 @@ it allows NULL, then run ` + "`" + `af golden refresh` + "`" + `.
 
 ### If your app stops working on the masked copy
 
-Your app may need a real value in a column that no rule names, such as a status or
-a theme. The report then lists the columns that were replaced. To keep one:
+The report lists the columns that were replaced. To keep one:
 
 ` + "`" + "`" + "`" + `sh
 af mask decide public.orders.status preserve --why "a fixed list of states"
@@ -3764,10 +4110,47 @@ A column that other tables reference can be masked in two cases:
 ` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
-kept.
+kept. A primary key also needs a transform that
+[keeps values unique](/docs/reference/transforms#uniqueness), and no transform for
+integers does.
+
+The same holds for a key that points at a single partition, and for one that
+points at a column the database computes from a masked one.
+
+A masked value can move a row to another partition. If Postgres would delete or
+empty the rows that point at it, the column is refused and the key is named. This
+is the case for a key at a single partition, and before Postgres 15 for a key at
+the whole table.
+
+` + "`" + `DETACH PARTITION ... CONCURRENTLY` + "`" + ` can be cancelled before it ends. Postgres then
+hides the partition from its table, and masking the table would leave its rows as they
+are. So the plan and the run are refused, and the message has the ` + "`" + `FINALIZE` + "`" + ` statement
+that ends it. The partition is then a table of its own.
+
+Some rows are out of reach for a key:
+
+- rows of a table that inherits from the child
+- rows where another column of the same key is ` + "`" + `NULL` + "`" + `
+- rows of other partitions, when only one partition has the key
+
+Antifailure masks those rows itself, like the column that the key points at. The plan
+lists them. If there are such rows, the plan is refused when a ` + "`" + `preserve` + "`" + ` rule keeps the
+column, or when the login may not update it. It is also refused when the login may not
+look for such rows in a table whose key points at a masked one. If the value gets there
+only through another table, the run goes on. The plan and the run then name the columns
+that nobody could look at.
+
+A ` + "`" + `NOT VALID` + "`" + ` key can have rows without a parent, and the triggers of a key can be
+switched off, for the whole table or for one partition. The child column then needs a
+rule of its own, with the same transform and the same link.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
-their parent.
+their parent. A login that cannot read both tables can still mask them while Postgres
+enforces the key. Where Postgres does not, the plan is refused.
+
+A table is read in pages that follow its primary key. If masking changes that key,
+the table is read as a whole. Let nothing else write to the copy while it is masked. At
+the end, a run stops when a table holds a different number of rows than were written.
 
 ### Triggers
 
@@ -4990,7 +5373,7 @@ check.
 | Verdict | Means | Exit code |
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | Everything asked, nothing found. | 0 |
-| ` + "`" + `warn` + "`" + ` | A real finding about this change that does not stop the merge. | 0 |
+| ` + "`" + `warn` + "`" + ` | Something is worth a look and does not stop the merge. | 0 |
 | ` + "`" + `flaky` + "`" + ` | A workflow passed only sometimes. | 0 |
 | ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
 | ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
@@ -5056,15 +5439,24 @@ policy:
 That reports the fact and exits zero, and the choice is in the manifest where
 somebody can see it, rather than being a silence nobody chose.
 
-## Warn is a real finding
+## A warning does not stop the merge
 
-` + "`" + `warn` + "`" + ` is the middle level: something true about this change that is not worth
-blocking a merge over. A migration that rewrites a table of four hundred rows
+` + "`" + `warn` + "`" + ` is the middle level: something is worth a look, and not worth blocking a
+merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
+
+A task can pass although a page on its way answered with HTTP 500 or above. The report
+then names the page and asks you to look, because only you know whether the task was
+meant to meet that error. A page a task ends on is different: with such an answer the
+task fails.
 
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
+
+This change is not always the cause of a warning. A page can move only now and then, or
+the target branch could not be asked about it. The warning then says how often it showed
+on each side, or why nobody could compare it.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.
@@ -5098,14 +5490,14 @@ the verdict.
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
-| ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
+| ` + "`" + `migration_lint` + "`" + ` | Any of the eighteen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
 | ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits ` + "`" + `antifailure.yaml` + "`" + `, when it is an address and not a name, or when a service runs a published image without ` + "`" + `external: true` + "`" + `. Names that are reserved for tests, such as ` + "`" + `shop.test` + "`" + ` and ` + "`" + `example.com` + "`" + `, are listed and never count. |
 | ` + "`" + `masking` + "`" + ` | The environment's own branch read back with something in it that still parses as real data. |
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
-| ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | The static code reviewer read the lines the change adds and removes and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
 
 A migration that rewrites a table or sets no ` + "`" + `lock_timeout` + "`" + ` gives no warning when
 the copy showed that it is quick. That needs a complete copy of your source
@@ -6586,7 +6978,8 @@ producer did not say when it happened carries no ` + "`" + `occurred_at` + "`" +
 borrowing the sink's clock.
 
 ` + "`" + `org` + "`" + ` and ` + "`" + `actor` + "`" + ` come from ` + "`" + `AF_ORG` + "`" + ` and from ` + "`" + `AF_ACTOR` + "`" + `, falling back to
-` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner. Neither is invented when it is
+` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner and to ` + "`" + `GITLAB_USER_LOGIN` + "`" + ` in a GitLab
+job. Neither is invented when it is
 absent. The operating system user is never consulted: on a CI runner it is
 ` + "`" + `runner` + "`" + ` for everybody, which reads as an attribution and is not one.
 
@@ -8092,6 +8485,27 @@ once. Tokens can be given an expiry and rotated: two are live during the
 overlap, because a cutover means provisioning is broken for however long it
 takes somebody to paste the new value into the identity provider.
 
+Map a stable identifier to ` + "`" + `externalId` + "`" + ` and send it with every create and every
+update. Two people must never have the same one, also years apart, so do not take
+it from the address or the user name. Those are given to somebody new after a
+person leaves, and then nothing tells the two apart.
+
+For Microsoft Entra ID, map ` + "`" + `objectId` + "`" + ` to ` + "`" + `externalId` + "`" + ` for users. Microsoft's
+[example table](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups)
+maps ` + "`" + `mailNickname` + "`" + ` instead, and the same page says that its value may not be
+unique in the directory. The object ID is
+[the immutable identifier](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)
+of a user account.
+
+You can add or change the identifier while a user is active, and they keep their
+account. If a user is reactivated without an identifier, or with another one than
+before, they can get a new account here. Their earlier role and history then stay
+on the old one. [The table below](#when-an-address-is-used-again) has each case.
+
+Check this for Okta. Its [SCIM reference](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/)
+shows ` + "`" + `externalId` + "`" + ` in the request that creates a user and not in the sample that
+updates one.
+
 What is supported is published where a client will look for it:
 
 ` + "`" + "`" + "`" + `sh
@@ -8106,12 +8520,26 @@ are not, and say so.
 
 | SCIM | Effect |
 | --- | --- |
-| Create a user | An account and a membership, with the default role. They can sign in immediately. |
+| Create a user | An account and a membership, with the default role. They can sign in once the domain of their address [is verified](#verify-your-domain-first). |
 | ` + "`" + `active: false` + "`" + ` | **The membership is deleted and every live session is revoked**, in the same transaction. |
-| ` + "`" + `active: true` + "`" + ` | The membership is restored with the default role. |
-| Delete a user | The same as deactivation, and the SCIM resource goes too. The account row stays. |
+| ` + "`" + `active: true` + "`" + ` | The membership is restored with the default role, on the same account when [the identifier shows that it is the same person](#when-an-address-is-used-again). |
+| Delete a user | The same as deactivation, and the SCIM resource goes too. Terminals and assistants the person had connected have to be connected again if they return. The account row stays. |
+| Change ` + "`" + `userName` + "`" + ` | The directory entry changes. The address somebody signs in with follows only as described below. |
 | Create a group | A group. Members are recorded whether or not those users exist here yet. |
 | Add a group member | Recorded. If the user does not exist yet, the reference is kept and resolved when they arrive. |
+
+### Verify your domain first
+
+A directory can name any address, so an address alone says nothing about who
+reads its mail. Verify your domain in the single sign-on settings. From then on
+the people your directory created can sign in with single sign-on or a sign-in
+link.
+
+You can connect the directory before that. Every person is created and shown on
+the Members page, and their accounts start working when the domain is verified.
+Until then they cannot sign in to your organization.
+Somebody who is already a member through GitHub is linked by address and keeps
+signing in with GitHub.
 
 ### Deactivation removes the membership
 
@@ -8123,6 +8551,167 @@ and mapping the role from a group avoids it entirely.
 Sessions are revoked in the same transaction as the membership, not by a job
 that runs later. Deprovisioning that took effect at the end of somebody's
 current session would mean a person removed at nine still reading data at five.
+
+Everybody who signs in here with the address of the entry is removed with it,
+so a second account made with GitHub does not stay behind. That includes the
+address the person had before you renamed them, unless the directory has another
+user for that account by then.
+
+Some entries shared one account with another entry before each had its own.
+Removing one of those answers 403 while the other entry still has access, and
+names it. Deactivate the named entry first, then this one. If you want to
+reactivate the named entry afterwards, make sure that it has an ` + "`" + `externalId` + "`" + `
+before you deactivate it.
+
+The only owner cannot be removed or deactivated. The answer is a 403, and nothing
+changes. The audit log records it, and the Members page says that your directory
+removed this person and that another owner is needed. Make somebody else an
+owner, then remove the person in your provider again.
+
+### When the sign-in address changes
+
+An account can belong to more than one organization, and a sign-in link is sent
+to its address. So a changed ` + "`" + `userName` + "`" + ` changes that address only when all of
+this is true:
+
+- your directory or your single sign-on created the account
+- the account is in no other organization and in no other directory
+- your organization has verified the domain of the present address and of the
+  new one
+
+Otherwise the entry in the directory changes and the account keeps its address.
+The name follows your directory while the first two are true. A GitHub account
+always gets both from GitHub. The audit entry says for each change whether the
+account and its address were ` + "`" + `changed` + "`" + ` or ` + "`" + `kept` + "`" + `.
+
+### When an address is used again
+
+Providers give an address to somebody new after a person leaves. What tells the
+two apart is ` + "`" + `externalId` + "`" + `, so send it. Without two identifiers that are the same,
+an account that was removed is never given back, and the person gets a new one:
+
+| What your provider does | What happens here |
+| --- | --- |
+| Deletes a user and creates them again with the same ` + "`" + `externalId` + "`" + ` | The same account |
+| Deletes a user and creates one with another ` + "`" + `externalId` + "`" + `, or without one before or now | A new account |
+| Reactivates a user who has an ` + "`" + `externalId` + "`" + `, and says only ` + "`" + `active` + "`" + ` or sends the same one | The same account |
+| Reactivates a user with another ` + "`" + `externalId` + "`" + `, a first one, or none where it sent one before | A new account for that entry |
+| Reactivates a user and never sent an ` + "`" + `externalId` + "`" + ` | A new account if you have verified the domain of the address, or if the earlier account is also in another organization. Otherwise the same account |
+| Creates a user with the old address of somebody it renamed | A new account |
+| Renames a user to the address of a member it has not created | 409 ` + "`" + `uniqueness` + "`" + ` |
+
+An ` + "`" + `externalId` + "`" + ` that is empty or only spaces counts as none. When an entry leaves
+its earlier account, the Audit page shows the reason under the action, and the
+export has it in ` + "`" + `earlierAccountLeft` + "`" + `. The earlier account loses its membership, its sessions, and
+the terminals and assistants it had connected to your organization.
+
+Verify your domain, and send an ` + "`" + `externalId` + "`" + ` for everybody while they are active.
+Without either, nothing can tell a person who returns from somebody new with the
+same address, and a reactivated entry keeps the account it had.
+
+Somebody who gets a new account has their membership at once and signs in with
+single sign-on or a sign-in link. That needs a verified domain. Until then they
+cannot sign in to your organization, and what helps is that an administrator
+[verifies the domain](#verify-your-domain-first). A role you set by hand on the
+account before is not carried over, and a GitHub sign-in still opens the old
+account, which is not a member any more.
+
+To bring the GitHub account back, invite the person at another address of theirs
+and have them open the link while signed in with GitHub. An invitation to their
+work address is refused, because the new account is a member with it.
+
+They are then two members and take two seats. To go back to one, remove the
+GitHub account on the Members page. Your directory does not add it again. A sync
+from GitHub does, if the person is in your GitHub organization. The member your
+directory provides has no Remove button there. It leaves when you deactivate the
+person in your directory, and that removes both accounts.
+
+Once you have verified the domain, an address opens the account of the active user
+your directory has under it now. The account of somebody who was renamed,
+deactivated or deleted is not opened by that address, also not in another
+organization they belong to. If they joined with GitHub, they still sign in there
+with GitHub. Single sign-on answers ` + "`" + `AF-EE-SSO-003` + "`" + ` for a deactivated user, and
+` + "`" + `AF-EE-SSO-004` + "`" + ` until your directory has a user with that address.
+
+If the person who left was never in your directory, create a user with their
+address there and deactivate it before you give the address to somebody else. That
+removes them here, and the address stops opening their account.
+
+A sign-in link opens only the account it was sent for. If the address goes to
+somebody else before it is opened, it stays shut, and the person asks for another
+one.
+
+If the organization whose directory created an account is deleted, the address
+stops opening it. It opens again when another organization the person belongs to
+has verified the domain.
+
+### Before you upgrade an installation that has a directory
+
+Version 0058 of the database applies the rules above to the accounts that are
+there. Most people notice nothing. Some have to be added to the directory again:
+
+- **Who:** members whose directory user was deleted, and who came back later with
+  single sign-on. That includes everybody in a company that stopped using its
+  directory and deleted the users.
+- **What they see:** no sign-in link arrives, and single sign-on answers
+  ` + "`" + `AF-EE-SSO-004` + "`" + `. Somebody who joined with GitHub still signs in with GitHub.
+- **What to do:** add the person to the directory again. They get a new account
+  and sign in with it.
+
+If the company has no directory any more, delete the person's membership after the
+upgrade, as ` + "`" + `antifailure_admin` + "`" + `. The next single sign-on gives them a new account.
+Make somebody else an owner first if this is the only one.
+
+` + "`" + "`" + "`" + `sql
+DELETE FROM members m USING users u, organizations o
+WHERE u.id = m.user_id AND o.id = m.org_id
+  AND u.email = 'ada@example.com' AND o.slug = 'acme' AND m.role <> 'owner';
+` + "`" + "`" + "`" + `
+
+Everybody whose directory account has an address on a domain you have not verified
+also stops getting sign-in links. Verify the domain before the upgrade.
+
+This query lists all of them, and an empty answer means that nobody is affected.
+It only reads. Run it before the upgrade, as ` + "`" + `antifailure_admin` + "`" + `: the role the
+application uses sees no rows and would give an empty answer too.
+
+` + "`" + "`" + "`" + `sql
+WITH account AS (
+  SELECT u.id, u.email, u.identity_source, d.org_id AS company
+  FROM users u
+  LEFT JOIN sso_domains d ON d.verified_at IS NOT NULL AND d.domain = substring(u.email from '[^@]*$')
+  WHERE u.closed_at IS NULL AND EXISTS (SELECT 1 FROM members m WHERE m.user_id = u.id)
+), judged AS (
+  SELECT a.*,
+    a.identity_source <> 'github' AND NOT (
+      EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id)
+      OR EXISTS (SELECT 1 FROM members m WHERE m.org_id = a.company AND m.user_id = a.id
+                 AND m.source IN ('sso', 'scim'))) AS not_verified,
+    (EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id)
+      OR (a.identity_source = 'scim' AND EXISTS (
+        SELECT 1 FROM members m WHERE m.org_id = a.company AND m.user_id = a.id
+          AND m.source IN ('sso', 'scim'))))
+      AND NOT EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id
+                      AND e.active AND e.user_name = a.email) AS not_in_directory,
+    EXISTS (SELECT 1 FROM scim_resources e JOIN users holder ON holder.id = e.user_id
+            WHERE e.org_id = a.company AND e.user_name = a.email
+              AND holder.email = a.email AND holder.id <> a.id) AS address_of_another_user
+  FROM account a
+)
+SELECT email,
+       (SELECT string_agg(o.slug, ', ' ORDER BY o.slug) FROM members m JOIN organizations o ON o.id = m.org_id
+        WHERE m.user_id = judged.id) AS organizations,
+       not_verified, not_in_directory, address_of_another_user
+FROM judged
+WHERE not_verified OR not_in_directory OR address_of_another_user
+ORDER BY email;
+` + "`" + "`" + "`" + `
+
+| Column | What helps |
+| --- | --- |
+| ` + "`" + `not_verified` + "`" + ` | The organization whose directory has the person verifies the domain of the address |
+| ` + "`" + `not_in_directory` + "`" + ` | Sign in with GitHub, for somebody who joined with it. Otherwise add the person to the directory again, if they still work there |
+| ` + "`" + `address_of_another_user` + "`" + ` | Nothing to do: the directory has given the address to another user, and it opens their account |
 
 ### Group membership can arrive before the user
 
@@ -8190,8 +8779,9 @@ escaped so a value cannot smuggle one.
 | --- | --- |
 | 400 | A filter, a patch, or a body this server cannot act on. Carries a ` + "`" + `scimType` + "`" + `. |
 | 401 | No token, or a token that is revoked, expired or never existed. All four answer the same. |
+| 403 | The only owner would be removed, no seat is free, or the plan does not include SCIM. |
 | 404 | No such resource. **A delete for an unknown user is a 404 and is fine**, because deprovisioning arrives twice more than anything else. |
-| 409 | ` + "`" + `uniqueness` + "`" + `: that ` + "`" + `userName` + "`" + ` is taken. |
+| 409 | ` + "`" + `uniqueness` + "`" + `: another entry has that ` + "`" + `userName` + "`" + `, or another member signs in with it. |
 | 412 | A stale ` + "`" + `If-Match` + "`" + `. Fetch the resource again and retry. |
 | 429 | Rate limited. Bursts of 200 are absorbed; a first directory sync will not trip it. |
 | 500 | Ours, and the only case a client should retry. Logged here with the underlying cause. |
@@ -8200,6 +8790,7 @@ escaped so a value cannot smuggle one.
 
 Every write: ` + "`" + `scim.user.created` + "`" + `, ` + "`" + `scim.user.activated` + "`" + `,
 ` + "`" + `scim.user.deactivated` + "`" + `, ` + "`" + `scim.user.updated` + "`" + `, ` + "`" + `scim.user.deleted` + "`" + `,
+` + "`" + `scim.user.removal_refused` + "`" + `,
 ` + "`" + `scim.group.created` + "`" + `, ` + "`" + `scim.group.replaced` + "`" + `, ` + "`" + `scim.group.deleted` + "`" + `. The audit log
 is append-only and hash chained, and the application role holds ` + "`" + `INSERT` + "`" + ` and
 ` + "`" + `SELECT` + "`" + ` on it and nothing else, so those entries cannot be rewritten by the
@@ -8546,6 +9137,11 @@ claims.
 
 A role set by hand here is not overwritten by the directory. Somebody promoted
 in this product stays promoted.
+
+Somebody your organization removed who signs in again gets a new account, because
+the assertion does not show that it is the same person. An address that your
+[directory](/docs/enterprise/scim#when-an-address-is-used-again) took from a user is
+refused with ` + "`" + `AF-EE-SSO-004` + "`" + ` until the directory has a user with it again.
 
 Just-in-time provisioning respects your seat count. When the seats are full the
 addition is refused with ` + "`" + `AF-EE-004` + "`" + ` and **nothing is removed**. A product that
@@ -8951,8 +9547,11 @@ can be compared. Left unset, every runner generates its own.
 ` + "`" + `database.source_url_env` + "`" + ` chooses, such as ` + "`" + `PRODUCTION_DATABASE_URL` + "`" + `. Add a
 secret of that name and the workflow passes it automatically, because the
 action reads the manifest and exports the variable it names. Nothing in the
-workflow file changes when the name does. Without it the check runs on an
-empty database, and the report says so at the top.
+workflow file changes when the name does. When the manifest names the variable
+and the secret is missing, the check stops with ` + "`" + `AF-DB-016` + "`" + `, unless a masked
+copy for this project is already there. A new GitHub runner has none. To run
+without production, see
+[No production access?](/docs/concepts/goldens#no-production-access).
 
 ` + "`" + `STRIPE_TEST_SECRET_KEY` + "`" + ` is needed only when the manifest sets a host to
 ` + "`" + `sandbox` + "`" + ` mode. The action exports it as ` + "`" + `STRIPE_SECRET_KEY` + "`" + `, which is the name
@@ -8979,15 +9578,22 @@ and a comment naming the reason, with ` + "`" + `af init` + "`" + ` as the next 
 
 ## An empty database
 
-When ` + "`" + `database.source_url_env` + "`" + ` is unset, the report opens with this sentence:
+When the manifest sets neither ` + "`" + `database.source_url_env` + "`" + ` nor ` + "`" + `database.seed` + "`" + `, the
+report says this near the top:
 
-> This ran on an empty database. database.source_url_env names nothing, so the
-> migrations built the schema and no production data was masked or branched.
-> Set ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret
-> to the repository.
+> **This ran on an empty database.** ` + "`" + `antifailure.yaml` + "`" + ` names no production
+> database and no seed command, so the migrations built the schema and it has no
+> rows. There are three ways to get rows. (1) Set ` + "`" + `database.seed` + "`" + ` to a command
+> that creates and fills the tables. (2) Set
+> ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret to the
+> repository. (3) On your machine, use the masked copy that a teammate
+> publishes: set ` + "`" + `database.golden.storage` + "`" + ` and ` + "`" + `storage_url` + "`" + `, name that variable
+> without giving it a value, and run ` + "`" + `af golden pull` + "`" + `. A CI runner needs the same
+> pull before the check.
 
-It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same sentence on a
-workstation.
+It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same words on a
+workstation. [No production access?](/docs/concepts/goldens#no-production-access)
+explains the first and the third way.
 
 ## Turn the integration on
 
@@ -9182,7 +9788,8 @@ result. If the scan finds personal data, the copy is not saved. Your environment
 never see the connection string.
 
 Without this step, the environment has your tables. It has data only if you set
-` + "`" + `database.seed` + "`" + `. [Masking](/docs/concepts/masking) explains how to choose what is
+` + "`" + `database.seed` + "`" + ` or fetch a copy from a teammate. See
+[No production access?](/docs/concepts/goldens#no-production-access). [Masking](/docs/concepts/masking) explains how to choose what is
 replaced.
 
 ### 5. Start an environment
@@ -11091,7 +11698,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
 | ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| ` + "`" + `blocked` + "`" + ` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or ends by saying it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
 
 ` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
 defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
@@ -11203,8 +11810,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as ` + "`" + `CI` + "`" + `, ` + "`" + `GITHUB_ACTIONS` + "`" + `
-or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run with ` + "`" + `GITHUB_BASE_REF` + "`" + ` set or a
-` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
+or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run whose CI system names the branch it
+goes to, or a ` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
 them. Set ` + "`" + `AF_CHECK_CACHE=1` + "`" + ` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set ` + "`" + `AF_CHECK_CACHE=0` + "`" + ` to turn reads
@@ -11234,8 +11841,8 @@ and a linter run over source. Leave them off anything else.
 **` + "`" + `check could not start: command not found` + "`" + `**
 
 The program named in ` + "`" + `command` + "`" + ` is not on the ` + "`" + `PATH` + "`" + ` of the machine running
-` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
+` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
 must be installed for a Node check, and ` + "`" + `go` + "`" + ` for a Go one.
 
 **` + "`" + `inputs matched no files` + "`" + `**
@@ -12767,6 +13374,43 @@ This is the gate that works on a self-hosted runner, where GitHub's own rule
 buys you nothing: the Docker daemon, the registry login and the network are
 already on the machine, and self-hosted is the ordinary shape here because an
 environment needs a daemon and a golden.
+
+### On another CI system
+
+The policy also applies on GitLab CI, Bitbucket Pipelines, Azure Pipelines and
+Jenkins. They do not all tell a job the same about forks:
+
+| System | What the job is told | What counts as a fork |
+| --- | --- | --- |
+| GitLab CI | A merge request pipeline names the project the code comes from | Another project than the one the merge request goes to, or none named |
+| Bitbucket Pipelines | Nothing. Bitbucket starts no pipeline for a pull request from a fork | Nothing, because no such job runs |
+| Azure Pipelines | A pull request run says whether it is from a fork | A run that says yes or says nothing. A run that somebody starts by hand for ` + "`" + `refs/pull/<number>/merge` + "`" + ` says nothing |
+| Jenkins | A multibranch project names the fork in ` + "`" + `CHANGE_FORK` + "`" + `, when its branch source reports one | A pull request with ` + "`" + `CHANGE_FORK` + "`" + `. One without it counts as your own |
+
+On Jenkins, two things are yours to set up:
+
+- **Look at whether your branch source reports forks.** Open a pull request from a
+  fork and print ` + "`" + `CHANGE_FORK` + "`" + ` in the job. If it is empty, remove the behaviour that
+  discovers pull requests from forks from the branch source, or set ` + "`" + `CHANGE_FORK` + "`" + `
+  to the name of the fork yourself.
+- **Do not build forks in a job that is not part of a multibranch project.** Such a
+  job has no ` + "`" + `CHANGE_ID` + "`" + `, so Antifailure sees no pull request there and the policy
+  does not apply.
+
+The label cannot approve a pull request there, because none of these systems tells
+a job which commit the label was given to. With ` + "`" + `label` + "`" + `, the check stays red. To
+have the code checked, look at it and push its commits to a branch of your own
+repository.
+
+The policy is read from the target branch that the job fetched from the repository
+the pull request goes to. When that branch is not in the checkout, the policy is
+` + "`" + `label` + "`" + `. It is also ` + "`" + `label` + "`" + ` when a GitLab pipeline runs in the fork's project, because
+` + "`" + `origin` + "`" + ` is the fork there.
+
+On Jenkins, Antifailure compares the address of ` + "`" + `origin` + "`" + ` with the address of the pull
+request. When it cannot tell that both are the same repository, the policy is ` + "`" + `label` + "`" + `
+too. That is always so for Azure Repos, and for a GitLab that is served below a path
+and cloned over ssh.
 
 ### The policy is read from the base branch
 
@@ -15160,6 +15804,24 @@ provider to ` + "`" + `capture` + "`" + ` in the [network rules](/docs/concepts/
 A workflow always names a test user. For a public page, use one with ` + "`" + `login: none` + "`" + `. No
 account is created for it.
 
+### How a sign in is judged
+
+A field is found by its label, its placeholder, its title or its ` + "`" + `name` + "`" + `. A form with a
+label and a button such as *Sign in* or *Continue* is tried before one that only asks
+for an address.
+
+A sign in is refused in two cases:
+
+- The server answered the request that carried the password or the code with a status from
+  400 to 499, and the form is still there after a real wait.
+- The page where the workflow starts leads to the same sign in form again.
+
+In every other case the words on the page decide, such as *Sign out*, *Dashboard* or
+*Invalid password*. When the form is still there although a word says that the user is signed
+in, the report says so. A workflow that starts on the page with the sign in form is judged by
+the words alone, so it can test what a refused sign in looks like. So is one whose user is
+shown a page with a word such as *Sign out* after the button was pressed.
+
 ### ` + "`" + `sign_in_path` + "`" + `
 
 The agent looks for a sign in form where the workflow starts, then in the usual places. If
@@ -15217,6 +15879,16 @@ auth:
       plan: subscription_tier
     timestamps: [created_at, updated_at]
 ` + "`" + "`" + "`" + `
+
+A new user needs a value in every column that your table requires. When the database refuses
+the user because one is missing, Antifailure fills in what it can tell from the column's name:
+the test user's name for ` + "`" + `name` + "`" + ` or ` + "`" + `username` + "`" + `, ` + "`" + `0` + "`" + ` for a counter, the current time for
+` + "`" + `created_at` + "`" + ` and the like, and ` + "`" + `false` + "`" + ` for a yes or no. A column such as ` + "`" + `is_active` + "`" + ` gets
+` + "`" + `true` + "`" + `, so that the user can sign in. Your defaults and triggers come first.
+
+Any other required column stops the run, and the message names it. Examples are a second
+password column, ` + "`" + `can_sign_in` + "`" + `, the end of a trial, or the key of a row in another table. Write its value
+under ` + "`" + `attributes` + "`" + `, or create the users with a command of your own and ` + "`" + `adapter: seed` + "`" + `.
 
 Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
 the generated password fits:
@@ -15293,14 +15965,118 @@ The command runs once for each test user, with these variables:
 
 ## Real sessions are removed
 
-Masking does not remove session tokens, and a real one could still sign in as a customer.
-So Antifailure empties the session and token tables of the adapter in use. **If your app
-has its own, list them**, or they stay in the copy:
+A real session in the copy could still sign in as a customer. So Antifailure empties the
+session and token tables, whatever your test users are:
+
+1. When it makes a masked copy, before the copy can be used.
+2. In every branch of that copy, before a migration or your app runs on it.
+3. In the same branch once more, after your migrations have run.
+
+If a table cannot be emptied, the run stops with ` + "`" + `AF-DB-053` + "`" + ` and removes the environment.
+A database that Antifailure cannot prove it made is not deleted. The message then names it and
+says that it can still hold real people's sessions. Delete it where your databases are hosted,
+or empty its session tables there. Until then it counts against the change, in this run and in
+every later ` + "`" + `af down` + "`" + ` from the same checkout.
+
+A database that may be production itself is never emptied, deleted or replaced. The run stops,
+your services are removed and the database stays. Do not delete it before you have made sure
+that it is a copy. Antifailure compares the address of the copy with the one in
+` + "`" + `database.source_url_env` + "`" + `:
+
+- **The two are the same.** Changing the address does not take this back, because one server can
+  have several names. If the database really is a copy, delete it where your databases are hosted
+  and run ` + "`" + `af up` + "`" + ` again. If it may be production, leave it there, correct your settings, and use
+  another git branch for the app copy, for example with ` + "`" + `af up --branch <name>` + "`" + `.
+- **The two cannot be compared.** Correct the address and run ` + "`" + `af up` + "`" + ` again, which compares them
+  once more. If it is a copy, delete it where your databases are hosted and run the command again.
+
+Before a database is deleted, Antifailure also asks your provider for that very database. If
+somebody renamed it, or made it the main branch of its Neon or Xata project, it is not deleted,
+and the message says what it is called now. If the provider does not answer, or your settings
+name another project now, nothing is emptied or deleted either: run the command again later. If you
+changed the database provider or its project on purpose, run ` + "`" + `af down` + "`" + ` once with the old settings.
+
+A new masked copy is compared in the same way before anything is written to it. If it may be
+production, the refresh stops and the database is not deleted. An ` + "`" + `af up` + "`" + ` that made the refresh
+because it was due stops too, and an app copy that is up stays up. Correct your settings, and delete
+the new copy where your databases are hosted, once you are sure that it is not production. A
+later refresh can remove a new copy that was kept, once it is some hours old (with Docker after 15
+minutes), and only if it carries the name or the mark that Antifailure gives its copies.
+
+Without the login of production there is nothing to compare, and ` + "`" + `af down` + "`" + ` removes a database
+that this checkout made as usual, unless an earlier run found that it may be production.
+
+Antifailure knows the tables of Supabase Auth, Auth.js, Better Auth, Lucia,
+` + "`" + `connect-pg-simple` + "`" + `, Django, Rails, Laravel, Doorkeeper and Phoenix. In the ` + "`" + `accounts` + "`" + ` table
+of Auth.js and Better Auth it clears the provider's tokens and keeps the rows. It never
+guesses about another table. The report of ` + "`" + `af ci` + "`" + ` and the output of ` + "`" + `af up` + "`" + ` say what was
+emptied, with the number of rows, and name what looks like it holds sessions and was not.
+
+**List your own tables**, or they stay in the copy:
 
 ` + "`" + "`" + "`" + `yaml
 auth:
   sessions: [app_sessions, api_tokens]
+  keep_sessions: [visits]
 ` + "`" + "`" + "`" + `
+
+` + "`" + `keep_sessions` + "`" + ` is for a table that looks like it holds sessions and does not, also for one of
+yours that looks exactly like a framework's. It is never emptied, and the report names it. If it
+would lose rows all the same, because they are deleted together with a session, the run stops
+before anything is emptied. The message names both tables and what to change.
+
+- **Do not list a table of revoked tokens.** When it is empty, those tokens are valid again.
+- If a migration renames a table in ` + "`" + `sessions` + "`" + `, list both names. The old one is emptied
+  before the migration runs. A table that has only its new name in the list is emptied after
+  your services have started, and the report says so.
+- Names have to match in upper and lower case. If the copy has no table with a name in
+  ` + "`" + `sessions` + "`" + `, the output says so. Such a copy is not published to a store. To publish one,
+  list only tables that your production database has.
+- List tables, not views. If a name in ` + "`" + `sessions` + "`" + ` is a view, the run stops, because the
+  sessions are in the tables behind it.
+- If a migration renames a table and leaves a view under the old name, the run stops, also
+  with both names in the list. Rename the table without the view first. When production has
+  the new name, take the old one out of the list. Then a later migration can add the view.
+- Only Postgres is emptied. If a MySQL datastore has a table that looks like it holds
+  sessions, the report names it. Give its columns a masking rule.
+- The check with the previous release uses the lists of both releases.
+- A change to either list needs a new masked copy. Run ` + "`" + `af golden refresh` + "`" + `.
+- ` + "`" + `af up` + "`" + ` on an environment that is running signs everybody out of it.
+
+If another table refers to a session, its foreign key decides what happens to those rows,
+as when a session ends in your app. A reference that forbids the removal is set to null. The
+report names each table that lost rows or a reference. If a reference cannot be null, the run
+stops and names the table to add to ` + "`" + `auth.sessions` + "`" + `.
+
+Row level security does not get in the way when the login of the copy owns the table, even
+with ` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + `. Antifailure lifts the force while it empties the table and
+puts it back. A login that may not see every row stops the run.
+
+A materialized view over one of these tables is filled again. If that fails, the run stops
+and names the view. If a view calls a function of your app, or can store statistics of the
+database, nobody can say whether it is clean. In an environment the report names that view if
+there were sessions to remove, and again at every later start on the same database. Such a
+copy is not published, and the check with the previous release stops.
+
+The query planner keeps values of a column in its statistics. Antifailure takes them again
+for every table and view that it emptied. If an old value can be left there, or your login
+cannot see whether one is, the run stops and names the table.
+
+Your own triggers and rules do not run while sessions are removed. One that keeps a history
+would write the tokens down again. Your foreign keys go on working, and each trigger is as it
+was afterwards. If the login may not switch one off, the run stops and names it.
+
+A masked copy that an older version made is not used, because it can hold sessions. ` + "`" + `af up` + "`" + `
+says so. Make a new one with ` + "`" + `af golden refresh` + "`" + `, then remove the old one with ` + "`" + `af golden gc --yes` + "`" + `.
+
+### Sessions without a table
+
+Some apps keep no session in the database. They sign it, as a JWT or a cookie, or they keep
+it in Redis. Emptying tables does nothing for those. A session signed with your production
+secret is valid in any environment that has the same secret, and one signed in the
+environment is valid in production. **Give the environment a secret of its own** for names
+such as ` + "`" + `JWT_SECRET` + "`" + `, ` + "`" + `AUTH_SECRET` + "`" + ` and ` + "`" + `SECRET_KEY_BASE` + "`" + `. Antifailure passes on the value
+it finds and does not check whose it is. See [secrets](/docs/guides/secrets).
 
 ## Emailed codes on a Supabase branch
 
@@ -22575,6 +23351,10 @@ af insights --save baseline.json
 af insights --baseline baseline.json
 ` + "`" + "`" + "`" + `
 
+Subcommands:
+
+- [` + "`" + `af insights live` + "`" + `](#af-insights-live) See what your users would notice while a migration runs.
+
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--against` + "`" + ` | - | Commit of the previous release, overriding antifailure.yaml. |
@@ -22584,6 +23364,42 @@ af insights --baseline baseline.json
 | ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip running the migrations. No temporary database is made. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 | ` + "`" + `--save` + "`" + ` | - | Save this report to compare with later. |
+
+### ` + "`" + `af insights live` + "`" + `
+
+See what your users would notice while a migration runs.
+
+Starts the release that runs today on a copy of your safe database copy, opens
+its pages all the time, and runs your new migrations meanwhile. Then it says
+which pages stood still or failed, for how long, and which tables were closed.
+
+It opens the start pages of your workflows and the GET routes of your load block,
+as a visitor who is not signed in. Name other pages with --route. Your app copy
+has to be up: run af up first.
+
+A page or a table that stops for longer than policy.migration_lock.fail_ms in
+antifailure.yaml fails, which is 2 seconds unless you change it.
+
+This is one run on one computer, and the times differ from run to run. On a copy
+with fewer rows than production a migration is quicker than it will be there.
+
+Exits 8 when people would wait too long or get errors, 5 when the migration
+fails, and 7 when nobody can tell.
+
+` + "`" + "`" + "`" + `
+af insights live [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+# Open the pages of today's release while your migrations run.
+af insights live
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--against` + "`" + ` | - | Commit of the release that runs today, overriding antifailure.yaml. |
+| ` + "`" + `--route` + "`" + ` | - | Page to open, such as /orders. Give it more than once for more pages. |
 
 ### ` + "`" + `af invariants` + "`" + `
 
@@ -23827,6 +24643,11 @@ You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
+Without access to production, answer no and give a command that creates your
+tables and fills them with test data. It is saved as database.seed. Without a
+terminal, pass it with --answer. If production is named but has no value here,
+setup uses a masked copy that is already on this machine.
+
 --yes accepts the default for every question that has one. If a question has no
 default, or a column needs a decision about personal details, it stops and prints
 the --answer line to use. You can also put answers in a file with --answers.
@@ -24772,7 +25593,9 @@ knowing before you use it:
 
 A link expires after fourteen days. An invitation stays good after the person
 who sent it has left, because it was authorised when it was sent, and the record
-keeps their name as it was at the time. Accepting adds the account that is
+keeps their name as it was at the time. The exception is an invitation as owner:
+whoever sent it has to be an owner when it is accepted, and otherwise an owner
+has to send a new one. Accepting adds the account that is
 signed in, which is not necessarily the address the invitation was sent to: the
 token is the proof and the address is a label.
 
@@ -26590,6 +27413,54 @@ Antifailure could not reach {target} ({detail}).
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/databases](/docs/providers/databases) |
 
+### AF-DB-053
+
+The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}
+
+**What to do.** Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/personas](/docs/guides/personas) |
+
+### AF-DB-054
+
+People would have to wait while this migration runs: {detail}
+
+**What to do.** The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-055
+
+Nobody can say what people would notice while this migration runs: {detail}
+
+**What to do.** Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `7` + "`" + ` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-056
+
+The version of your app that runs today gives errors when this migration runs: {detail}
+
+**What to do.** Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
 ## Detection
 
 ### AF-DET-001
@@ -26822,7 +27693,7 @@ antifailure.yaml requires {dimension} to match production, but it could not be m
 
 Nothing ran, because of the fork policy on the base branch. {detail}
 
-**What to do.** Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.
+**What to do.** On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.
 
 | | |
 | --- | --- |
@@ -28095,6 +28966,7 @@ on the insights page, beside the rest of what a rehearsal measures.
 | ` + "`" + `LINT-020` + "`" + ` | ` + "`" + `broad_grant` + "`" + ` | Table privilege granted to PUBLIC, anon or authenticated. |
 | ` + "`" + `LINT-021` + "`" + ` | ` + "`" + `tenant_column_removed` + "`" + ` | Tenant scoping column dropped. |
 | ` + "`" + `LINT-022` + "`" + ` | ` + "`" + `db_role_privilege_broadened` + "`" + ` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| ` + "`" + `LINT-023` + "`" + ` | ` + "`" + `rewrites_table` + "`" + ` | Change that writes the whole table again. |
 `,
 	"reference/manifest.md": `---
 title: Manifest reference
@@ -28503,8 +29375,12 @@ policy is read from the base branch, not from the pull request.
 ### ` + "`" + `check_failed` + "`" + `
 
 The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing check does. It defaults
-to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out or could
-not start is ` + "`" + `blocked` + "`" + ` and never reaches this key.
+to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out is a
+failure. One that could not start or that ran no tests is ` + "`" + `blocked` + "`" + `, and
+` + "`" + `unevaluated` + "`" + ` decides what that does. If every check is blocked and there are no
+` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that ends by
+saying it could not reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## ` + "`" + `desktop` + "`" + `
 
@@ -28596,8 +29472,9 @@ replayed in filename order, each statement timed, and nothing is inferred.
 ` + "`" + `table` + "`" + ` names the ledger the script records applied files in, so the pending
 set against a branch is computed the way the script computes it. A file counts
 as applied when its name, its stem or its leading number appears in the
-table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + ` or ` + "`" + `id` + "`" + ` column. Left unset,
-` + "`" + `schema_migrations` + "`" + ` and ` + "`" + `migrations` + "`" + ` are tried, and a branch with neither is
+table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + `, ` + "`" + `version_id` + "`" + ` or ` + "`" + `id` + "`" + ` column.
+Left unset, ` + "`" + `schema_migrations` + "`" + `, ` + "`" + `migrations` + "`" + ` and the tables of goose, sqlx,
+sql-migrate and node-pg-migrate are tried, and a branch with none of them is
 reported as one where every file is pending. ` + "`" + `format` + "`" + ` has one value, ` + "`" + `sql` + "`" + `,
 and it is the default.
 
@@ -28834,7 +29711,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the eighteen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -28843,11 +29720,11 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
-| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
@@ -29104,8 +29981,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With ` + "`" + `label` + "`" + `, ` + "`" + `af ci` + "`" + ` exits ` + "`" + `9` + "`" + `
 until the label is there. With ` + "`" + `never` + "`" + ` it exits ` + "`" + `0` + "`" + ` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to ` + "`" + `label` + "`" + ` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to ` + "`" + `label` + "`" + ` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies ` + "`" + `label` + "`" + ` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its
@@ -29410,7 +30288,8 @@ No tool has an argument that can:
 - choose which runner program to start
 
 Unknown arguments are refused. Every tool works on the branch checked out where
-the server started. ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
+the server started. In a CI job that can be
+[the name of a pull request](/docs/concepts/journal#when-two-checkouts-share-a-name). ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
 that one, and any other name is refused.
 
 In a pull request job for a fork that ` + "`" + `github.fork_policy` + "`" + ` does not allow, every
@@ -30362,6 +31241,7 @@ How personas come to exist. Absent from most manifests, because detection answer
 | ` + "`" + `adapter` + "`" + ` | ` + "`" + `auto` + "`" + `, ` + "`" + `direct` + "`" + `, ` + "`" + `supabase` + "`" + `, ` + "`" + `supabase_api` + "`" + `, ` + "`" + `nextauth` + "`" + `, ` + "`" + `clerk` + "`" + `, ` + "`" + `auth0` + "`" + `, ` + "`" + `workos` + "`" + `, ` + "`" + `seed` + "`" + ` | no | Which authentication scheme personas are created in. auto picks it from the dependency list and the live schema. Defaults to ` + "`" + `auto` + "`" + `. |
 | ` + "`" + `connection` + "`" + ` | string | no | The Auth0 database connection users are created in. Defaults to Username-Password-Authentication. Max length 128. |
 | ` + "`" + `domain` + "`" + ` | string | no | The tenant, for Auth0, for example dev-abc123.us.auth0.com. Max length 253. |
+| ` + "`" + `keep_sessions` + "`" + ` | list of string | no | Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them. Max items 50. |
 | ` + "`" + `password` + "`" + ` | [password rules](#password-rules) | no | The application's password policy, so the generated password satisfies it. |
 | ` + "`" + `sandbox` + "`" + ` | boolean | no | That the configured tenant is a sandbox, development or staging tenant rather than the production one. A hosted adapter refuses to create anybody without this, because the only tenant it could otherwise fall back to is the real one. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `seed` + "`" + ` | string | no | The command the seed adapter runs, once per persona, with the persona in the environment as AF_PERSONA_NAME, AF_PERSONA_EMAIL, AF_PERSONA_PASSWORD, AF_PERSONA_TOTP_SECRET, AF_PERSONA_ROLE, AF_PERSONA_LOGIN and AF_PERSONA_ATTRIBUTES. It must be idempotent, because it runs again on every branch. Max length 2000. |
@@ -30772,7 +31652,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 | --- | --- | --- | --- |
 | ` + "`" + `dir` + "`" + ` | string | **yes** | Directory of .sql files, relative to the repository root, applied in filename order. A directory of numbered files such as 0042_add_index.sql is also recognised without this key when no tool is; declaring it removes the guess. Max length 512. |
 | ` + "`" + `format` + "`" + ` | ` + "`" + `sql` + "`" + ` | no | How the files are read. Only sql exists. Defaults to ` + "`" + `sql` + "`" + `. |
-| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
+| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
 
 ## Mobile application
 
@@ -30874,13 +31754,13 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch. Defaults to ` + "`" + `warn` + "`" + `. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the lines the change adds and removes and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
 | ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
@@ -31042,7 +31922,7 @@ The inspection of the interface that runs with every test. It needs no configura
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `duration` + "`" + ` | string | no | The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `ignore` + "`" + ` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 
@@ -31483,6 +32363,11 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+No transform gives an integer primary key a new number. Keep the key, and
+every column that points at it, with ` + "`" + `preserve` + "`" + `. The number says nothing about
+the person on its own, but anyone who can read production can look it up there.
+For a key of type ` + "`" + `uuid` + "`" + `, ` + "`" + `uuid_remap` + "`" + ` writes a new one.
+
 When a value is a JSON object or list, ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + ` change the
 text and the numbers inside it, and it stays valid JSON. ` + "`" + `null` + "`" + `, ` + "`" + `true` + "`" + ` and ` + "`" + `false` + "`" + ` stay.
 A text inside gets the replacement it has in a column of its own, with one exception: with
@@ -31898,6 +32783,25 @@ outbound request: the host as your manifest writes it, the names of fields and
 the words of the path that your code writes, and the kind of each value. No value
 is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`" + ` and ` + "`" + `type` + "`" + `, when
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
+
+The code reviewer sends source code, from ` + "`" + `af ci` + "`" + ` and from the ` + "`" + `review_change` + "`" + ` tool.
+It carries the changed files, whole or in part, and the lines that the change takes
+away, with a mark such as ` + "`" + `[hidden-1]` + "`" + ` in place of each value that looks like a key, a
+token or a password. Files made to hold secrets, such as private keys, ` + "`" + `.npmrc` + "`" + ` and the
+key file of a service account, are not sent. A ` + "`" + `.env` + "`" + ` file is sent when the change did
+more than write or remove plain secrets in it. Then switches and numbers such as
+` + "`" + `AUTH_DISABLED=true` + "`" + ` are shown, and every other value is hidden. The report names the
+lines that were hidden and the files that the reviewer left out. When a value that can be
+a secret was hidden on a line that the change wrote, that line could not be reviewed, so
+the change is not called ready. In source code, a hidden value that is only the name
+under which the code looks up a secret, a message such as ` + "`" + `Password is required` + "`" + `, or the
+` + "`" + `...` + "`" + ` of an example is named and holds nothing. Nor does the name of a kind of value in a
+list such as ` + "`" + `["password", "token", "secret"]` + "`" + `, or, in any file, a password of letters
+only in the address of a database on ` + "`" + `localhost` + "`" + `. A plain secret in a file of settings
+holds nothing either. A secret on a line that the change takes away is hidden and named
+as well, and it holds the change only when nothing else is left of the line. A secret
+that looks like ordinary text can still pass, so keep secrets out of the code.
+With no model key the reviewer does not run.
 
 ## Telemetry, analytics and crash reporting
 
@@ -32778,6 +33682,10 @@ The bootstrap job is idempotent and applies whatever is outstanding.
 ` + "`" + "`" + "`" + `sh
 az containerapp job start -n afcp-bootstrap -g af-cp-centralus
 ` + "`" + "`" + "`" + `
+
+If your installation has a company directory connected, read
+[what to check before migration 0058](/docs/enterprise/scim#before-you-upgrade-an-installation-that-has-a-directory)
+first.
 
 ### Upgrade and rollback, the manual path
 
@@ -35150,6 +36058,35 @@ traffic back to the previous revision and fails, so somebody looks. When another
 deploy is already on its way it waits for that one to finish and asks again. It
 leaves a commit that a person deployed by hand. It does not undo a migration.
 The next push deploys as usual.
+
+### A rollback that does not start
+
+A deploy and a rollback never run at the same time. A deploy that is still
+waiting for a GitHub machine counts as running, so a rollback waits behind it.
+Look for one:
+
+` + "`" + "`" + "`" + `sh
+gh run list --workflow cd.yml --status queued
+gh run view RUN_ID --json jobs --jq '.jobs[] | "\(.name) \(.status)"'
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `queued` + "`" + `, that deploy has not changed anything yet. Cancel
+it, and the rollback can start:
+
+` + "`" + "`" + "`" + `sh
+gh run cancel RUN_ID
+gh run list --workflow cd-rollback.yml --limit 3
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `in_progress` + "`" + `, let it finish. It is changing production, and
+it puts the previous revision back by itself when the public address fails.
+
+The rollback needs a GitHub machine too. When all of them are busy, cancel runs of
+pull requests, which can be started again later. If you cannot wait, move the
+traffic by hand with
+[Upgrade and rollback, the manual path](/docs/self-hosting/azure#upgrade-and-rollback-the-manual-path).
+The deploy you cancelled does not come back by itself. The next push to ` + "`" + `main` + "`" + `
+deploys its commit too, or run ` + "`" + `cd` + "`" + ` by hand.
 
 The ` + "`" + `production` + "`" + ` environment must have **no required reviewers rule**. With one,
 every deploy waits for a person to approve it. The rule is removed at the

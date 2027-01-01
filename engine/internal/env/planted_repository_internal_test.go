@@ -37,7 +37,7 @@ func TestOrchestrator_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	rev, _, err := resolveBaseline(r.App, schema.BaselineMergeBase, "")
 	require.NoError(t, err)
 	require.Equal(t, r.Commit, rev)
-	_, why := o.baseSecretNames(context.Background())
+	_, why := o.baseSecretNames(context.Background(), nil)
 	require.Empty(t, why)
 
 	reader, err := o.RepoReader(context.Background(), ChangeOptions{Base: "HEAD^", WorkingTree: true})
@@ -46,8 +46,9 @@ func TestOrchestrator_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found, "it is above the project's folder")
 	require.Equal(t, "new\n", body)
-	_, err = manifestListedAtRef(context.Background(), r.App, r.Commit, "app/")
+	absent, err := absentAtRef(context.Background(), r.App, r.Commit, "app/antifailure.yaml")
 	require.NoError(t, err, "the planted repository does not have the commit")
+	require.False(t, absent)
 	listed, _, err := checkoutFiles(context.Background(), r.App, false)
 	require.NoError(t, err)
 	require.Contains(t, listed, "antifailure.yaml")
@@ -80,9 +81,9 @@ func TestOrchestrator_AFolderTypedInAnotherCaseIsTheSameProject(t *testing.T) {
 		"database:\n  provider: docker\n  version: 17\n  url_env: SHOP_DATABASE_URL\n")
 	plantedrepo.Git(t, top, "add", "-A")
 	plantedrepo.Git(t, top, "commit", "-qm", "first")
-	names := func(root string) []string {
+	names := func(root string) map[string]string {
 		c := checkout{t: t, root: root, env: map[string]string{"GITHUB_BASE_REF": "main"}}
-		names, why := c.orchestrator().baseSecretNames(context.Background())
+		names, why := c.orchestrator().baseSecretNames(context.Background(), nil)
 		require.Empty(t, why)
 		return names
 	}
@@ -97,4 +98,48 @@ func TestOrchestrator_AFolderTypedInAnotherCaseIsTheSameProject(t *testing.T) {
 	defer clean()
 	require.FileExists(t, filepath.Join(dir, "antifailure.yaml"))
 	require.NoFileExists(t, filepath.Join(dir, "README.md"), "only the project's folder")
+}
+
+// Somebody's other worktree can be on a disk that is not there now. Checking out the
+// previous release must not make git forget it.
+func TestThePreviousReleaseLeavesOtherWorktreesAlone(t *testing.T) {
+	c := checkout{t: t, root: t.TempDir()}
+	c.git("init", "-q", "-b", "main")
+	c.write("a.txt", "a")
+	c.commit()
+	away := filepath.Join(t.TempDir(), "away")
+	c.git("worktree", "add", "-q", "--detach", away)
+	require.NoError(t, os.RemoveAll(away))
+
+	_, cleanup, err := c.orchestrator().exportCommit("HEAD")
+	require.NoError(t, err)
+	cleanup()
+	list := c.gitOut("worktree", "list", "--porcelain")
+	require.Contains(t, list, away)
+	require.NotContains(t, list, "af-previous-")
+}
+
+// On a Mac the temporary directory is behind a link, and git writes down where it leads. A
+// run that was killed leaves its worktree there, and a sweeper takes only the files.
+func TestThePreviousReleaseIsCheckedOutAgainBehindALink(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "tmp")
+	require.NoError(t, os.Symlink(t.TempDir(), link))
+	c := checkout{t: t, root: t.TempDir()}
+	c.git("init", "-q", "-b", "main")
+	c.write("a.txt", "a")
+	c.commit()
+	away := filepath.Join(t.TempDir(), "away")
+	c.git("worktree", "add", "-q", "--detach", away)
+	require.NoError(t, os.RemoveAll(away))
+	t.Setenv("TMPDIR", link)
+
+	dir, _, err := c.orchestrator().exportCommit("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+	_, cleanup, err := c.orchestrator().exportCommit("HEAD")
+	require.NoError(t, err)
+	cleanup()
+	list := c.gitOut("worktree", "list", "--porcelain")
+	require.NotContains(t, list, "af-previous-")
+	require.Contains(t, list, away, "only ours is forgotten")
 }

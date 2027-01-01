@@ -78,6 +78,30 @@ func countTwoCopies(t *testing.T, attempt int) bool {
 	return true
 }
 
+// A copy that nobody asked anything yet has no count that could go down.
+func TestReadCounts_ForgottenWhileACopyWasNew(t *testing.T) {
+	ctx := context.Background()
+	db, done := requireDatabase(t, "besideforgot")
+	defer done()
+	_, err := db.conn.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+	require.NoError(t, err)
+	if _, err := db.conn.Exec(ctx, "SELECT stats_reset FROM pg_stat_statements_info"); err != nil {
+		t.Skipf("skipped: this server does not say when it forgot its counts: %v", err)
+	}
+	_, err = db.conn.Exec(ctx, "SELECT pg_stat_statements_reset()")
+	require.NoError(t, err)
+	before, err := insights.ReadCounts(ctx, db.conn, time.Now())
+	require.NoError(t, err)
+	_, err = db.conn.Exec(ctx, "SELECT id FROM users WHERE id = $1", 1)
+	require.NoError(t, err)
+	_, err = db.conn.Exec(ctx, "SELECT pg_stat_statements_reset()")
+	require.NoError(t, err)
+	after, err := insights.ReadCounts(ctx, db.conn, time.Now())
+	require.NoError(t, err)
+	_, err = after.Since(before)
+	require.ErrorContains(t, err, "dropped some of its query counts")
+}
+
 // The condition of a query changes. Once it can no longer use the index, and once it
 // can, and Postgres itself says how much was read.
 func TestReadCounts_AQueryThatLostItsIndex(t *testing.T) {

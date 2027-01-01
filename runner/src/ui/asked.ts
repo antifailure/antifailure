@@ -11,7 +11,9 @@
 // looks that both stood on the page and met nothing. A look can miss what is
 // there, so before the second kind stands, this change is looked at twice more in
 // the same way. What shows there both times is new. What shows once is looked for
-// twice more on the target branch. What does not show there either is nobody's yet.
+// twice more on the target branch. When it does not show there either, something that does
+// not work is new. Something that only looks wrong is not called new for that, because a
+// page that moves now and then does so on both sides.
 // Everything else is "no answer", and nobody may read that as either.
 
 import { fnv1a } from '../random.ts';
@@ -40,9 +42,9 @@ interface Sight { readonly viewport: string; readonly says: string; readonly par
  *  from the runner to the engine and back and is never written down. */
 export interface Ask { readonly at: string; readonly kind: string; readonly page: string; readonly condition: string; readonly control: string; readonly sights: readonly Sight[] }
 export type Verdict = 'seen' | 'not seen' | 'no answer';
-/** Aside is why a finding without an answer does not hold a change back by itself:
- *  another one does already, or this one did not show again. */
-export type Aside = 'another is new' | 'did not show again';
+/** Aside is set on a finding nobody asked about to its end, because another one already
+ *  holds the change back. */
+export type Aside = 'another is new';
 export interface Answer { readonly key: string; readonly answer: Verdict; readonly why: string; readonly aside?: Aside }
 
 /** same is the text of an error as it reads in two builds of one application: without the
@@ -192,14 +194,14 @@ function inWords(part: string): string {
 export const shows = (ask: Ask, sight: Sight, met: readonly Met[], seed: string): boolean => present(ask, sight, met, seed)?.size === partsOf(sight).length;
 
 /** moved is a question with every address on the server that is asked now. */
-export function moved(ask: Ask, to: string): Ask {
+export function moved<T extends { readonly at: string }>(ask: T, to: string): T {
   const [from, now] = [new URL(ask.at).origin, new URL(to).origin];
   const go = (v: unknown): unknown => {
     if (typeof v === 'string') return v === from || v.startsWith(`${from}/`) || v.startsWith(`${from}?`) || v.startsWith(`${from}#`) ? now + v.slice(from.length) : v;
     if (Array.isArray(v)) return v.map(go);
     return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v;
   };
-  return go(ask) as Ask;
+  return go(ask) as T;
 }
 
 /** Standing is whether the place a check begins at is there on the target branch. */
@@ -207,7 +209,7 @@ export type Standing = 'there' | 'absent' | 'unknown';
 export interface Looked { readonly met: readonly Met[]; /** whole is false when the check could not be made to its end. */ readonly whole: boolean }
 /** Asked is a set of questions and where to look. */
 export interface Asked {
-  readonly asks: readonly { readonly key: string; readonly ask: Ask }[];
+  readonly asks: readonly { readonly key: string; readonly ask: Ask; /** looks is whether it only looks wrong. */ readonly looks?: boolean }[];
   readonly seed: string;
   readonly atOnce: number;
   /** until is when the last answer has to be there. */
@@ -266,7 +268,7 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
   const looked = (i: number, s: number, times: number) => of(i, s).every((j) => j.absent || j.whole >= times);
   /** times is how often each part the target branch lacks showed on this change. */
   const times = (i: number, s: number, again: Twice) => lost(i, s).map((p) => again.looks.filter((l) => l?.includes(p)).length);
-  type Stands = 'seen' | 'absent' | 'new' | 'gone' | 'unlike' | 'open';
+  type Stands = 'seen' | 'absent' | 'new' | 'once' | 'gone' | 'unlike' | 'open';
   const stands = (i: number, s: number): Stands => {
     if (lost(i, s).length === 0) return 'seen';
     const mine = of(i, s);
@@ -279,7 +281,9 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
     if (shown.every((n) => n === 0)) return 'gone';
     // How many rows a list has is its data, and what a person did before.
     if (lost(i, s).every((p, n) => shown[n] === 0 || states[i]![s]!.few.has(p))) return 'unlike';
-    return (shown.some((n) => n >= 2) && !half(i, s)) || looked(i, s, 4) ? 'new' : 'open';
+    const both = shown.some((n) => n >= 2);
+    if (both && !half(i, s)) return 'new';
+    return !looked(i, s, 4) ? 'open' : r.asks[i]!.looks && !both ? 'once' : 'new';
   };
   const isNew = (i: number, s: number) => ['absent', 'new'].includes(stands(i, s));
   const verdict = (i: number): Verdict => { const all = r.asks[i]!.ask.sights.map((_, s) => s); return all.length > 0 && all.every((s) => stands(i, s) === 'seen') ? 'seen' : all.some((s) => isNew(i, s)) ? 'not seen' : 'no answer'; };
@@ -346,15 +350,19 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
     const answer = verdict(i); const all = ask.sights.map((_, s) => s);
     if (answer === 'seen') return { key, answer, why: '' };
     if (answer === 'not seen') return { key, answer, why: newness(i, all.filter((s) => isNew(i, s))) };
-    // The reason that leaves most open comes first. Only when nothing but the last two
-    // is left does the finding not count by itself.
+    // The reason that leaves most open comes first.
     const reasons = all.map((s) => { const [x, st] = [states[i]![s]!, stands(i, s)]; const mine = of(i, s).filter((j) => !j.absent);
-      return st === 'seen' ? undefined : st === 'gone' ? 'gone' : mine.length === 0 ? 'never' : x.late || mine.some((j) => j.late) ? 'late' : st === 'open' && (x.stopped || mine.some((j) => j.stopped)) ? 'other' : 'unlike'; });
+      return st === 'seen' ? undefined : st === 'gone' || st === 'once' ? 'gone' : mine.length === 0 ? 'never' : x.late || mine.some((j) => j.late) ? 'late' : st === 'open' && (x.stopped || mine.some((j) => j.stopped)) ? 'other' : 'unlike'; });
     if (all.length === 0 || reasons.includes('never')) return { key, answer, why: 'it cannot be looked for a second time' };
     if (reasons.includes('late')) return { key, answer, why: 'the time for it ran out' };
     if (reasons.includes('unlike')) return { key, answer, why: 'the target branch or this change could not be looked at in the same way' };
     if (reasons.includes('other')) return { key, answer, why: 'another finding was already known to be new', aside: 'another is new' };
-    return { key, answer, why: `${all.some((s) => states[i]![s]!.met) ? 'the target branch shows some of it, and the rest' : 'it'} did not show again when this change was looked at twice more`, aside: 'did not show again' };
+    const it = all.some((s) => states[i]![s]!.met) ? 'the target branch shows some of it, and the rest' : 'it';
+    if (!r.asks[i]!.looks) return { key, answer, why: `${it} did not show again when this change was looked at twice more` };
+    // The sight that showed most often speaks for the finding.
+    const [s, shown] = all.filter((s) => ['gone', 'once'].includes(stands(i, s))).map((s) => [s, Math.max(...times(i, s, states[i]![s]!.again!))] as const).reduce((a, b) => (b[1] > a[1] ? b : a));
+    const there = Math.min(...of(i, s).filter((j) => !j.absent).map((j) => j.whole));
+    return { key, answer, why: `${it} showed in ${shown} of 2 more looks at this change and in 0 of ${there} looks at the target branch` };
   });
 
   function newness(i: number, some: readonly number[]): string {

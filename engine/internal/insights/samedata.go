@@ -44,6 +44,11 @@ type SameData struct {
 	Unread  string
 	Differs []string
 	LeftOut []string
+	// How is what each of Differs was told by, for the log.
+	How []string
+	// HeldUp is whether time alone may have made the difference: only times differ, by no
+	// more than the last seed ran longer than usual. Seeds that run again tell.
+	HeldUp bool
 }
 
 // Same is whether both hold the same data. No answer is no.
@@ -80,12 +85,15 @@ func CompareSeeds(ctx context.Context, old [2]SeededCopy, now SeededCopy) SameDa
 	if c.out.Unread == "" && ctx.Err() != nil {
 		c.out.Unread = "the time to compare the test data ran out"
 	}
+	c.out.HeldUp = c.out.Unread == "" && c.late > 0 && c.late == len(c.out.Differs)
 	slices.Sort(c.out.Differs)
 	c.out.Differs = slices.Compact(c.out.Differs)
 	return c.out
 }
 
 type seedComparison struct {
+	// late counts the differences that HeldUp explains.
+	late  int
 	sides [3]SeededCopy
 	tx    [3]pgx.Tx
 	out   SameData
@@ -263,10 +271,10 @@ func (c *seedComparison) contents(ctx context.Context) {
 			c.out.LeftOut = append(c.out.LeftOut, t.name+"."+col.name)
 			switch at := quoted(col.name); col.kind {
 			case "time":
-				ok = c.times(ctx, t, at, "(SELECT 1)")
+				ok = c.times(ctx, t, col.name, at, "(SELECT 1)")
 			case "text":
 				// Each time of a text by its place, because one can stay and the next move.
-				ok = c.kinds(ctx, t, col) && c.times(ctx, t, "af_m[1]::timestamp", "regexp_matches("+at+"::text,'("+aTime+")','g') WITH ORDINALITY")
+				ok = c.kinds(ctx, t, col) && c.times(ctx, t, col.name, "af_m[1]::timestamp", "regexp_matches("+at+"::text,'("+aTime+")','g') WITH ORDINALITY")
 			default:
 				ok = c.kinds(ctx, t, col)
 			}
@@ -335,12 +343,12 @@ func (c *seedComparison) columns(ctx context.Context, t *seededTable) bool {
 		return c.unread("two runs of the old command made a different number of rows in %s", t.name)
 	}
 	if got[0][0] != got[2][0] {
-		c.differs(t)
+		c.differs(t, "the number of rows")
 		return true
 	}
 	for i, col := range t.columns {
 		if col.varies = got[0][i+1] != got[1][i+1]; !col.varies && got[2][i+1] != got[0][i+1] {
-			c.differs(t)
+			c.differs(t, "the values in "+col.name)
 		}
 	}
 	if !c.maskTexts(ctx, t) {
@@ -361,14 +369,15 @@ func (c *seedComparison) columns(ctx context.Context, t *seededTable) bool {
 	case whole[0][0] != whole[1][0]:
 		return c.unread("two runs of the old command put the values of %s into different rows", t.name)
 	case whole[0][0] != whole[2][0]:
-		c.differs(t)
+		c.differs(t, "which values are in one row")
 	}
 	return true
 }
 
 // What stands in a text and is new in every run: times, ids and long random tokens. The
 // hash of a password begins behind a dollar sign. A long hash can be of digits alone.
-// Anything shorter can be a word, and another word is another meaning.
+// Anything shorter can be a word, and another word is another meaning. For a token of
+// letters alone see lettersMade.
 const (
 	aTime  = `\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?`
 	anID   = `[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`
@@ -384,6 +393,13 @@ func (c *seedComparison) maskTexts(ctx context.Context, t *seededTable) bool {
 	for _, col := range t.columns {
 		if col.varies && col.kind == "text" {
 			col.masked = "regexp_replace(regexp_replace(regexp_replace(" + quoted(col.name) + "::text,'" + aTime + "','<time>','g'),'" + anID + "','<id>','g'),'" + aToken + "','<new>','g')"
+			made, ok := c.lettersMade(ctx, t, col)
+			if !ok {
+				return false
+			}
+			if len(made) > 0 {
+				col.masked = withoutLetters(col.masked, made)
+			}
 			cols, sums = append(cols, col), append(sums, "concat(sum(hashtextextended("+col.masked+",0)))")
 		}
 	}
@@ -397,6 +413,133 @@ func (c *seedComparison) maskTexts(ctx context.Context, t *seededTable) bool {
 		}
 	}
 	return ok
+}
+
+// A random token can be of letters alone, as 3 in 100 ids of 21 signs are. What tells it
+// from a word is that both old runs made it anew, that its letters do not follow each other
+// as they do in words, and how many capitals it has. A word that both runs wrote is always
+// compared.
+//
+// spelled has the 170 most common pairs of letters in the dictionaries of eight European
+// languages. They are 7 to 10 in 10 pairs of a long word, and 1 in 4 of a random token, or
+// fewer when it mixes upper and lower case.
+const spelled = "a:bcdfgiklmnprstu b:aeiloru c:aehiko d:aeiou e:abcdegiklmnprst f:aeio g:aeior h:aeio i:acdefgklmnorstvz k:aeio l:aeilotu m:aeiopu " +
+	"n:acdegiost o:cdglmnoprstuw p:aeilor q:u r:adegimnorstu s:acehimopstu t:aehiortu u:ilmnrst v:aei w:aei z:aei"
+
+// spelledPair finds the first letter of such a pair. A capital behind a small letter
+// begins another word, so the two are no pair of one.
+var spelledPair = func() string {
+	var out []string
+	for _, of := range strings.Fields(spelled) {
+		first, then, _ := strings.Cut(of, ":")
+		out = append(out, first+"(?=["+then+"])", strings.ToUpper(first)+"(?=["+then+strings.ToUpper(then)+"])")
+	}
+	return strings.Join(out, "|")
+}()
+
+// letters is a token by its signs: how many there are, how many are letters, and capitals,
+// how many pairs of letters stand side by side, and how many of these are such as words have.
+type letters struct {
+	long, letters, capitals, pairs, spelled int
+	digit                                   bool
+}
+
+// like says how much a token looks like words: the share of its pairs that words have, less
+// the share of its letters that are capitals. In a name of several words, as programs have
+// them, few letters are. A random token has about 19 and 50 in a hundred of them.
+func (l letters) like() int {
+	if l.pairs < 12 {
+		return 100
+	}
+	if l.capitals == l.letters {
+		return 100 * l.spelled / l.pairs
+	}
+	return 100*l.spelled/l.pairs - 100*l.capitals/l.letters
+}
+
+func (l letters) mixed() bool { return l.capitals > 0 && l.capitals < l.letters }
+
+// random is whether hardly any word looks like it.
+func (l letters) random() bool { return l.like() <= 45 && !l.mixed() || l.like() <= 0 }
+
+// maybe is whether a few words look like it, and some random tokens as well.
+func (l letters) maybe() bool { return l.like() <= 55 && !l.mixed() || l.like() <= 20 }
+
+func readLetters(rows pgx.Rows) (map[int64]letters, error) {
+	out := map[int64]letters{}
+	for rows.Next() {
+		var hash int64
+		var l letters
+		if err := rows.Scan(&hash, &l.long, &l.letters, &l.capitals, &l.pairs, &l.spelled, &l.digit); err != nil {
+			return nil, err
+		}
+		out[hash] = l
+	}
+	return out, nil
+}
+
+// lettersMade are the hashes of the tokens in a column that have no digit and are new in
+// every run.
+func (c *seedComparison) lettersMade(ctx context.Context, t *seededTable, col *seededColumn) ([]int64, bool) {
+	got, ok := ask(ctx, c, t.name, fmt.Sprintf(`WITH af_x AS MATERIALIZED (SELECT DISTINCT af_m[1] af_v FROM ONLY %s,regexp_matches(%s::text,'([\w+=-]{16,})','g') af_m),
+ af_w AS (SELECT af_v w FROM af_x WHERE af_v ~ '^[A-Za-z0-9_+=-]{20,}$' AND af_v ~ '[a-z]' AND af_v ~ '[A-Z]'
+  UNION SELECT af_m[1] FROM af_x,regexp_matches(af_v,'([[:alnum:]]{16,})','g') af_m WHERE af_m[1] ~ '^[A-Za-z0-9]+$' AND af_m[1] ~ '[A-Za-z]' LIMIT %d)
+ SELECT hashtextextended(w,0),length(w),length(regexp_replace(w,'[^A-Za-z]','','g')),length(regexp_replace(w,'[^A-Z]','','g')),
+ length(w)-length(regexp_replace(w,'[A-Za-z](?=[A-Za-z])','','g')),length(w)-length(regexp_replace(w,'%s','','g')),w ~ '[0-9]' FROM af_w`,
+		t.name, quoted(col.name), listed, spelledPair), readLetters)
+	if !ok || max(len(got[0]), len(got[1]), len(got[2])) >= listed {
+		return nil, ok
+	}
+	return madeAnew(got), true
+}
+
+// madeAnew picks the tokens without a digit that a run made by chance. One that may as well
+// be a word is among them only where both old runs made others of its length, and nearly all
+// of those are surely random. A digit makes one sure.
+func madeAnew(got [3]map[int64]letters) []int64 {
+	shared := func(hash int64) bool {
+		_, inA := got[0][hash]
+		_, inB := got[1][hash]
+		return inA && inB
+	}
+	var sure, unsure [2]map[int]int
+	for i := range sure {
+		sure[i], unsure[i] = map[int]int{}, map[int]int{}
+		for hash, l := range got[i] {
+			switch {
+			case shared(hash):
+			case l.digit || l.random():
+				sure[i][l.long]++
+			default:
+				unsure[i][l.long]++
+			}
+		}
+	}
+	ids := func(long int) bool {
+		return sure[0][long] > 4*unsure[0][long] && sure[1][long] > 4*unsure[1][long]
+	}
+	var out []int64
+	for _, side := range got {
+		for hash, l := range side {
+			if !l.digit && !shared(hash) && (l.random() || l.maybe() && ids(l.long)) {
+				out = append(out, hash)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// withoutLetters reads a masked text without those tokens as well. Like aToken it looks at
+// whole runs first, and then at what stands between other signs.
+func withoutLetters(masked string, made []int64) string {
+	list := strings.ReplaceAll(strings.Trim(fmt.Sprint(made), "[]"), " ", ",")
+	text := "af_v"
+	for _, signs := range []string{`\w+=-`, `[:alnum:]`} {
+		text = fmt.Sprintf(`(SELECT string_agg(CASE WHEN length(af_m[1])>=16 AND hashtextextended(af_m[1],0)=ANY('{%s}'::bigint[]) THEN '<new>' ELSE af_m[1] END,'' ORDER BY af_n)
+ FROM regexp_matches(%s,'([%[3]s]+|[^%[3]s]+)','g') WITH ORDINALITY af_t(af_m,af_n))`, list, text, signs)
+	}
+	return "(SELECT CASE WHEN af_v ~ '[A-Za-z_+=-]{16,}' THEN " + text + " ELSE af_v END FROM (SELECT " + masked + " af_v OFFSET 0) af_s)"
 }
 
 // rows adds up the hashes of whole rows, so their order does not matter.
@@ -416,7 +559,12 @@ func (c *seedComparison) rows(ctx context.Context, t *seededTable) ([3][]string,
 	return ask(ctx, c, t.name, "SELECT concat(sum("+t.fixed+")) FROM ONLY "+t.name, texts)
 }
 
-func (c *seedComparison) differs(t *seededTable) { c.out.Differs = append(c.out.Differs, t.name) }
+func (c *seedComparison) differs(t *seededTable, how string) {
+	c.out.Differs = append(c.out.Differs, t.name)
+	if said := how + " of " + t.name; !slices.Contains(c.out.How, said) {
+		c.out.How = append(c.out.How, said)
+	}
+}
 
 // bounds are what a group of numbers or times holds.
 type bounds struct {
@@ -442,7 +590,7 @@ func near(a, b, by float64) bool { return a == b || math.Abs(a-b) <= by }
 
 // times compares the times that at reads out of a table by the distance to the moment
 // its seed ended. each lists them when a row has several.
-func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each string) bool {
+func (c *seedComparison) times(ctx context.Context, t *seededTable, name, at, each string) bool {
 	names := "af_f(af_n)"
 	if strings.HasPrefix(at, "af_m") {
 		names = "af_f(af_m,af_n)"
@@ -458,19 +606,35 @@ func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each str
 	}
 	took := max(c.sides[0].Took, c.sides[1].Took).Seconds() + 5
 	loose := 2 * took
-	alike := func(a, b int, by float64) bool {
+	// The change's seed can be held up where the other two were not. A row that it
+	// writes as it runs is then older at the end, by no more than it ran. How long it runs
+	// is up to the change, so this never makes two times the same. It only says that
+	// running the seeds again may.
+	older := max(loose, c.sides[2].Took.Seconds()+5)
+	differs := func(how string, same func(below float64) bool) {
+		if same(loose) {
+			return
+		}
+		if same(older) {
+			c.late++
+		}
+		c.differs(t, how+name)
+	}
+	alike := func(a, b int, below, above float64) bool {
+		near := func(x, y float64) bool {
+			x, y = x-ends[a], y-ends[b]
+			return x == y || y-x >= -below && y-x <= above
+		}
 		for at, x := range got[a] {
 			y := got[b][at]
-			if x.n != y.n || x.n > 0 && !(near(x.low-ends[a], y.low-ends[b], by) && near(x.high-ends[a], y.high-ends[b], by) && near(x.by-ends[a], y.by-ends[b], by)) {
+			if x.n != y.n || x.n > 0 && !(near(x.low, y.low) && near(x.high, y.high) && near(x.by, y.by)) {
 				return false
 			}
 		}
 		return true
 	}
-	if alike(0, 1, took) {
-		if !alike(0, 2, loose) {
-			c.differs(t)
-		}
+	if alike(0, 1, took, took) {
+		differs("the times in ", func(below float64) bool { return alike(0, 2, below, loose) })
 		return true
 	}
 	// Random times. They have to stay where the old seed puts them, and on the same
@@ -486,24 +650,25 @@ func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each str
 		}
 	}
 	a, b, is := all[0], all[1], all[2]
-	if !within(a, b, is, loose) || is.high > loose && max(a.high, b.high) <= took || is.low < -loose && min(a.low, b.low) >= -took {
-		c.differs(t)
-	}
+	differs("the random times in ", func(below float64) bool {
+		return within(a, b, is, below, loose) && (is.high <= loose || max(a.high, b.high) > took) && (is.low >= -below || min(a.low, b.low) < -took)
+	})
 	return true
 }
 
 // within is whether random values stay in the range that both old runs show. The
-// range of a few values is known badly, so it gets a little more on both ends.
-func within(a, b, is bounds, more float64) bool {
+// range of a few values is known badly, so it gets a little more on both ends, and what
+// the caller allows for below and above.
+func within(a, b, is bounds, below, above float64) bool {
 	if is.n == 0 && min(a.n, b.n) > 0 {
 		return false
 	}
 	low, high, n := min(a.low, b.low), max(a.high, b.high), float64(max(1, min(a.n, b.n)))
-	room := (high-low)*min(0.1, 10/n) + more
+	room := (high - low) * min(0.1, 10/n)
 	if !near(float64(a.n), float64(is.n), math.Abs(float64(a.n-b.n))*2) {
 		return false
 	}
-	return is.n == 0 || is.low >= low-room && is.high <= high+room
+	return is.n == 0 || is.low >= low-room-below && is.high <= high+room+above
 }
 
 // kindOf is what a column holds beside the values themselves: how long they are, or how
@@ -550,20 +715,20 @@ func (c *seedComparison) kinds(ctx context.Context, t *seededTable, col *seededC
 		return c.unread("%s.%s holds too many values to compare", t.name, col.name)
 	}
 	if !sameKind(got[0], got[1], got[2], col.kind) {
-		c.differs(t)
+		c.differs(t, "the kind of values in "+col.name)
 	}
 	return true
 }
 
 func sameKind(a, b, is kindOf, kind string) bool {
 	number := kind == "integer" || kind == "number"
-	if !number && !within(a.size, b.size, is.size, 0) {
+	if !number && !within(a.size, b.size, is.size, 0, 0) {
 		return false
 	}
 	if kind == "text" {
 		return kept(a.values, b.values, is.values)
 	}
-	if number && (!within(a.value, b.value, is.value, 0) || !known(a.signs, b.signs, is.signs)) {
+	if number && (!within(a.value, b.value, is.value, 0, 0) || !known(a.signs, b.signs, is.signs)) {
 		return false
 	}
 	shared := 0
@@ -625,7 +790,7 @@ func (c *seedComparison) ties(ctx context.Context, tables []*seededTable) bool {
 				continue
 			}
 			if got[2][0] != got[0][0] {
-				c.differs(t)
+				c.differs(t, "which rows share a value in "+col.name)
 			}
 			// Small numbers of two tables are equal by chance. For them keys asks.
 			if col.kind == "text" {
@@ -682,7 +847,7 @@ func (c *seedComparison) keys(ctx context.Context, tables []*seededTable) {
 		}
 		// A key that chance sets says nothing. Whose it is was random before.
 		if got[0][0] == got[1][0] && got[2][0] != got[0][0] {
-			c.differs(from)
+			c.differs(from, "which row of "+to.name+" belongs to a row")
 		}
 	}
 }

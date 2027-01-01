@@ -135,11 +135,13 @@ func (a *authApp) handler() http.Handler {
 
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
+			a.t.Logf("%s the app showed its sign in page", time.Now().Format("05.000"))
 			a.render(w, a.loginPage(false))
 			return
 		}
 		_ = r.ParseForm()
 		email := strings.TrimSpace(r.FormValue("email"))
+		a.t.Logf("%s the app was asked to sign in %q%q", time.Now().Format("05.000"), email, r.FormValue("phone"))
 
 		switch a.strategy {
 		case schema.LoginMagicLink:
@@ -451,7 +453,7 @@ case "$subcmd" in
               }
             }
             if (Date.now() >= deadline) {
-              console.error("No matching message found");
+              console.log(JSON.stringify({ code: "AF-NET-011", message: "No matching message found" }));
               process.exitCode = 1;
               return;
             }
@@ -798,9 +800,9 @@ func TestTheInboxStandInWaitsForAMessageThatIsStillOnItsWay(t *testing.T) {
 func TestTheInboxStandInFailsWhenTheMessageNeverComes(t *testing.T) {
 	afPath, _ := requireInboxStandIn(t)
 	began := time.Now()
-	stdout, stderr, exit := inboxWait(t, afPath, "owner@example.test", "1s")
+	stdout, _, exit := inboxWait(t, afPath, "owner@example.test", "1s")
 	require.Equalf(t, 1, exit, "a message that never came did not fail the wait: %s", stdout)
-	require.Contains(t, stderr, "No matching message found")
+	require.Contains(t, stdout, `"code":"AF-NET-011"`, "af prints its error as a document on standard output")
 	require.GreaterOrEqual(t, time.Since(began), time.Second, "the stand in did not wait for its timeout")
 }
 

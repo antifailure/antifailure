@@ -74,6 +74,8 @@ type OracleResult struct {
 	// false here with Keep unset is a leak somebody has to finish by hand, and
 	// the command says the exact line to run.
 	BaselineTornDown bool
+	// Leftover is what of it was not removed, and why.
+	Leftover []Leftover
 	// BaselineBranch is the branch name the baseline environment was created
 	// under, which is what `af down --branch` takes.
 	BaselineBranch string
@@ -141,13 +143,8 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 		// prevent. Registered before the error is checked, because a failed Up
 		// leaves resources behind and those are exactly the ones to remove.
 		defer func() {
-			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-			defer cancel()
-			if td, downErr := baseline.Down(c); downErr == nil {
-				result.BaselineTornDown = true
-				o.progress("the baseline is torn down, " +
-					plural(td.Removed, "resource", "resources") + " removed")
-			}
+			result.Leftover = removeBase(ctx, baseline, "the baseline", baselineSuffix, o.progress)
+			result.BaselineTornDown = len(result.Leftover) == 0
 		}()
 	}
 	if upErr != nil {
@@ -197,6 +194,23 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 	}
 	result.Result = res
 	return result, nil
+}
+
+// removeBase removes the second app copy of a comparison, and says what of it stayed.
+func removeBase(ctx context.Context, base *Orchestrator, name, suffix string, progress func(string)) []Leftover {
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	td, err := base.Down(c)
+	left := leftBehind(td, err)
+	if len(left) == 0 {
+		progress(name + " is torn down, " + plural(td.Removed, "resource", "resources") + " removed")
+		return nil
+	}
+	for _, l := range left {
+		progress(name + " was not wholly removed: " + l.Line)
+	}
+	progress("to remove the rest, run: " + base.finishTeardown(suffix))
+	return left
 }
 
 // snapshotBoth reads the two branches, naming which one failed.

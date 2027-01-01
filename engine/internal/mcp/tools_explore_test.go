@@ -590,6 +590,25 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	require.Equal(t, "Wire it up.", body.Findings.Items[0].Fix)
 }
 
+func TestRunWorkflows_AProblemNobodyComparedSaysSo(t *testing.T) {
+	t.Parallel()
+	h := newToolHarness(t)
+	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "checkout"}}}
+	rep := &env.TestReport{
+		Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")}, Passed: 1,
+		UI:         &uiinspect.Report{Verdict: "fail", NotCompared: "the change touches the manifest"},
+		UIFindings: []report.Finding{{Rule: "ui.dead_control", Level: report.LevelFail, NotChecked: true, Count: 1, Title: "Dead control on /cart"}},
+	}
+	native, body, fault := runWorkflows(context.Background(), h.project, h.engine, fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+	require.Nil(t, fault)
+	require.NotEqual(t, report.VerdictPass, native)
+	require.Contains(t, body.Summary, "nobody knows whether this change made it: Dead control on /cart")
+	require.NotContains(t, body.Summary, "this change can reach")
+	require.True(t, body.Findings.Items[0].NotChecked)
+	require.Len(t, body.Detail.(*workflowsDoc).NotInspected, 1)
+	require.Contains(t, body.Detail.(*workflowsDoc).NotInspected[0], "the change touches the manifest")
+}
+
 // A model gets the rule's name, our own words and a count, and nothing that was
 // read out of the database. The other readers are tested in internal/cli.
 func TestWorkflows_WhatTheWatchReadIsWithheld(t *testing.T) {

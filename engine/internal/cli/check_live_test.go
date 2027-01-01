@@ -20,7 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
-	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // af test and af ci on a real Postgres, through the command line. The project is
@@ -101,6 +101,7 @@ type shop struct {
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
+	owncomputer.Use(t)
 	cilive.NeedDaemon(t)
 	for _, tool := range []string{"node", "psql", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -161,12 +162,7 @@ func (s *shop) af(ctx context.Context, args ...string) (int, string, string) {
 	var out, errs cilive.Buffer
 	code := cli.Execute(ctx, args, cli.Options{
 		Stdout: &out, Stderr: &errs, Stdin: strings.NewReader(""),
-		Getenv: func(k string) string {
-			if strings.HasPrefix(k, "GITHUB_") {
-				return ""
-			}
-			return os.Getenv(k)
-		}, Clock: clock.New(), WorkDir: s.dir,
+		Clock: clock.New(), WorkDir: s.dir,
 	})
 	return code, out.String(), errs.String()
 }
@@ -466,11 +462,6 @@ func TestLive_AnInterruptLeavesNothingAfDownCannotFind(t *testing.T) {
 }
 
 func TestLive_InvariantPrivacy(t *testing.T) {
-	// Return an empty value so InCI visits every marker without stopping.
-	env.InCI(func(key string) string {
-		t.Setenv(key, "")
-		return ""
-	})
 	s := newShop(t)
 	src, err := os.ReadFile(filepath.Join(s.dir, "antifailure.yaml"))
 	require.NoError(t, err)
@@ -549,4 +540,86 @@ func TestLive_NoChaos(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	require.NotEmpty(t, result.Skipped)
 	require.False(t, result.Held || result.Verified)
+}
+
+func TestLive_MigrationStopsTheChangeBeforeWorkflows(t *testing.T) {
+	s := newShop(t)
+	const file = "migrations/0002_duplicate.sql"
+	s.write(file, "INSERT INTO orders (id, total_cents) SELECT id, total_cents FROM orders LIMIT 1;\n")
+	s.commit("duplicate an order")
+	path := filepath.Join(t.TempDir(), "result.json")
+	code, out, errs := s.af(t.Context(), "ci", "--runner", s.runner, "--report-json", path)
+	require.Equal(t, 8, code, out+errs)
+	require.Contains(t, out, "Not ready to merge")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var run struct {
+		Conclusion struct{ Answer string }
+		Findings   []liveFinding
+	}
+	require.NoError(t, json.Unmarshal(raw, &run))
+	require.Equal(t, "not_ready", run.Conclusion.Answer)
+	require.NotEmpty(t, run.Findings)
+	require.Equal(t, "migration_failed", run.Findings[0].Rule)
+	require.Equal(t, file+":1", run.Findings[0].Where)
+	require.Contains(t, run.Findings[0].Detail, `duplicate key value violates unique constraint "orders_pkey"`)
+	require.NotContains(t, string(raw), "Key (id)=")
+	require.NotContains(t, string(raw), "af mask decide")
+	require.Empty(t, s.containers())
+}
+
+func TestLive_MigrationEvidenceAfterRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql, detail string
+		exit              int
+	}{
+		{"unique", "UPDATE orders SET total_cents=7;\nALTER TABLE orders ADD CONSTRAINT once_only UNIQUE(total_cents);", "once_only", 8},
+		{"foreign key", "ALTER TABLE orders ADD CONSTRAINT needs_order FOREIGN KEY(total_cents) REFERENCES orders;", "needs_order", 8},
+		{"cast", "UPDATE orders SET state='private-row';\nUPDATE orders SET total_cents=state::int;", "invalid input syntax", 8},
+		{"cast masked", "UPDATE orders SET customer_name='private-row';\nUPDATE orders SET total_cents=customer_name::int;", "Could not tell", 1},
+		{"check original", "ALTER TABLE orders ADD CONSTRAINT payment CHECK (total_cents < 1);", "payment", 8},
+		{"check kept", "ALTER TABLE orders ADD CONSTRAINT short_state CHECK (length(state) <= 2);", "short_state", 8},
+		{"check catalog", "ALTER TABLE orders VALIDATE CONSTRAINT short_state;", "short_state", 8},
+		{"check state", "ALTER TABLE orders ADD CONSTRAINT specific_state CHECK (state = 'one_specific_state');", "specific_state", 8},
+		{"check lost", "ALTER TABLE orders ADD CONSTRAINT specific_name CHECK (customer_name = 'one_specific_name');", "Could not tell", 1},
+		{"check function", "CREATE FUNCTION allowed(int) RETURNS boolean LANGUAGE sql AS 'SELECT $1 < (SELECT min(id) FROM orders)';\nALTER TABLE orders ADD CONSTRAINT valid_total CHECK (allowed(total_cents));", "Could not tell", 1},
+		{"partial", "UPDATE orders SET total_cents=7;\nCREATE UNIQUE INDEX only_paid ON orders(total_cents) WHERE total_cents>0;", "Could not tell", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newShop(t)
+			if strings.Contains(tc.sql, "customer_name") {
+				// A copy keeps the ordinary words in state and replaces a name.
+				s.git("checkout", "-q", "main")
+				named := strings.Replace(orderSchema, "'paid'", "'paid', customer_name text NOT NULL DEFAULT 'Sam Example'", 1)
+				s.write("seed.sql", strings.Replace(orderSeed, orderSchema, named, 1))
+				s.write("migrations/0001_orders.sql", named)
+				s.commit("record who ordered")
+				s.git("checkout", "-qB", "feature")
+			}
+			s.write("migrate.sh", strings.Replace(orderMigrate, "-q -f", "-q -1 -f", 1))
+			file := "migrations/0002_change.sql"
+			if tc.name == "check catalog" {
+				s.write(file, "ALTER TABLE orders ADD CONSTRAINT short_state CHECK (length(state) <= 2) NOT VALID;\n")
+				file = "migrations/0003_validate.sql"
+			}
+			s.write(file, tc.sql+"\n")
+			s.commit("try the migration in one transaction")
+			path := filepath.Join(t.TempDir(), "result.json")
+			code, out, errs := s.af(t.Context(), "ci", "--runner", s.runner, "--report-json", path)
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NotContains(t, out+errs+string(raw), "private-row")
+			require.Equal(t, tc.exit, code, out+errs)
+			if tc.exit == 8 {
+				require.Contains(t, out, "Not ready to merge")
+				require.Contains(t, string(raw), "migration_failed")
+				require.Contains(t, string(raw), file)
+				require.Contains(t, string(raw), tc.detail)
+			} else {
+				require.Contains(t, out, tc.detail)
+				require.NotContains(t, string(raw), "migration_failed")
+			}
+			require.Empty(t, s.containers())
+		})
+	}
 }

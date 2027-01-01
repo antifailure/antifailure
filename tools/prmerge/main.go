@@ -23,7 +23,9 @@
 //     trailer in a commit;
 //   - a subject or body carrying an em dash, an en dash or a double hyphen,
 //     which this repository bans in commit messages and which prosecheck
-//     cannot see, because a commit message is not a tracked file.
+//     cannot see, because a commit message is not a tracked file;
+//   - an empty body when the pull request has a text, because the public
+//     changelog is made from the commit and would show only the headline.
 //
 // WHAT IT NEVER DOES. It never passes `--delete-branch`. That flag deletes the
 // branch even when the merge is REFUSED, and deleting the branch closes the
@@ -474,6 +476,15 @@ func (h hub) checks(sha string) ([]check, error) {
 	return all, nil
 }
 
+// description is the text of a pull request.
+func (h hub) description(number int) (string, error) {
+	out, err := h.gh("pr", "view", fmt.Sprint(number), "--repo", h.repo, "--json", "body", "--jq", ".body")
+	if err != nil {
+		return "", fmt.Errorf("reading the description of pull request %d: %w", number, err)
+	}
+	return string(out), nil
+}
+
 // commitMessage is the full message of a commit on the remote.
 func (h hub) commitMessage(sha string) (string, error) {
 	out, err := h.gh(commitArgs(h.repo, sha)...)
@@ -542,6 +553,28 @@ func bodyFor(given string) (string, error) {
 		return "", errors.New(strings.Join(problems, "\n  "))
 	}
 	return given, nil
+}
+
+// comment is an HTML comment, which nobody who reads the description sees.
+var comment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// saysSomething reports whether a description holds anything a reader would see.
+func saysSomething(description string) bool {
+	return strings.TrimSpace(comment.ReplaceAllString(description, "")) != ""
+}
+
+// unusedText is the refusal of an empty body when the pull request has a text.
+//
+// The public changelog is made from commit messages, so a merge without a body
+// publishes a headline that explains nothing, and a commit on main cannot be
+// completed afterwards. Five merges in a row went out like that while the text stood
+// in the pull request. The text is not taken over without asking, because then
+// nobody would have chosen it as the commit message.
+func unusedText(number int) string {
+	return fmt.Sprintf("the body is empty and the pull request has a text. The public changelog is "+
+		"made from the commit, so it would show only the headline. Read the text, and pass it on:\n"+
+		"    gh pr view %[1]d --json body --jq .body > /tmp/merge-%[1]d.md\n"+
+		"    just merge %[1]d -body-file /tmp/merge-%[1]d.md", number)
 }
 
 // prose refuses the characters this repository bans in a commit message.
@@ -890,13 +923,13 @@ func checkAttribution(r runner, h hub, rang string, number int, out io.Writer) e
 	}
 
 	if number > 0 {
-		raw, err := h.gh("pr", "view", fmt.Sprint(number), "--repo", h.repo, "--json", "body", "--jq", ".body")
+		text, err := h.description(number)
 		if err != nil {
-			return fmt.Errorf("reading the description of pull request %d: %w", number, err)
+			return err
 		}
 		before := len(problems)
 		examined++
-		problems = append(problems, attributionIn(fmt.Sprintf("description of pull request %d", number), string(raw))...)
+		problems = append(problems, attributionIn(fmt.Sprintf("description of pull request %d", number), text)...)
 		if len(problems) == before {
 			_, _ = fmt.Fprintf(out, "ok  %-44s\n", fmt.Sprintf("description of pull request %d attributes nothing", number))
 		}
@@ -1208,6 +1241,15 @@ func merge(h hub, number int, given string, dry bool, attempts int, interval tim
 	}
 	problems = append(problems, prose("subject", subject)...)
 	problems = append(problems, prose("body", body)...)
+	if strings.TrimSpace(given) == "" {
+		text, err := h.description(number)
+		if err != nil {
+			return err
+		}
+		if saysSomething(text) {
+			problems = append(problems, unusedText(number))
+		}
+	}
 
 	args := mergeArgs(h.repo, number, p.HeadRefOid, subject, body)
 

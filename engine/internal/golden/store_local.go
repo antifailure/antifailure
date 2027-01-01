@@ -68,7 +68,7 @@ func (s *localStore) resolve(name string) (string, error) {
 	return filepath.Join(s.root, clean), nil
 }
 
-func (s *localStore) Put(ctx context.Context, name string, _ int64, body io.Reader) error {
+func (s *localStore) Put(ctx context.Context, name string, size int64, body io.Reader) error {
 	path, err := s.resolve(name)
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func (s *localStore) Put(ctx context.Context, name string, _ int64, body io.Read
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 
-	if _, err := io.Copy(tmp, body); err != nil {
+	if _, err := io.Copy(tmp, exactly(body, size)); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("golden: writing %s: %w", name, err)
 	}
