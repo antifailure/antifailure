@@ -1250,6 +1250,13 @@ export class Session {
             await meant.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
+          // A submitter can still be awaiting validation. Wait for that
+          // button instead of falling through to a heading with its name.
+          const pending = pw.getByRole('button', { name: control });
+          if (await pending.count() > 0) {
+            await pending.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
           // Falls back to anything with that accessible name, which covers the
           // div somebody made into a button. Failing here rather than guessing
           // at a selector keeps the failure honest.
