@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -11,7 +12,7 @@ import (
 
 // The project maps the source, durable work and consumer records into a
 // single row. Reject ambiguous sources instead of choosing the first one.
-func (o *Orchestrator) readOutbox(ctx context.Context) (check.Outbox, error) {
+func (o *Orchestrator) readOutbox(ctx context.Context) (result check.Outbox, err error) {
 	conn, closeCopy, err := o.connectBranch(ctx)
 	if err != nil {
 		return check.Outbox{}, err
@@ -21,7 +22,7 @@ func (o *Orchestrator) readOutbox(ctx context.Context) (check.Outbox, error) {
 	if err != nil {
 		return check.Outbox{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { err = errors.Join(err, tx.Rollback(ctx)) }()
 	// Follow view dependencies through their rewrite rules. UNION removes
 	// self-edges and shared dependencies. Names and definitions stay local,
 	// and sorting by qualified name keeps copy-specific OIDs out of replay.

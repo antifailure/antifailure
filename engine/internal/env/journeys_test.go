@@ -30,13 +30,14 @@ func TestAlternativeJourneysDependOnReplies(t *testing.T) {
 				mu.Unlock()
 				w.Header().Set("Content-Type", "text/html")
 				w.Header().Set("Set-Cookie", "color=blue")
-				if r.URL.Path == "/calendar/week" {
+				switch r.URL.Path {
+				case "/calendar/week":
 					w.Header().Set("Location", "/redirect")
 					w.WriteHeader(status)
 					fmt.Fprint(w, `<nav><a href="/calendar/month">Month</a>
         <a href="/calendar/agenda">Agenda</a><a href="/calendar/agenda">Agenda</a>
         <a href="/other">Other</a><a href="/calendar/year?view=all">Year</a></nav>`)
-				} else if r.URL.Path == "/calendar/agenda" {
+				case "/calendar/agenda":
 					fmt.Fprint(w, `<nav><a href="/calendar/year">Year</a></nav>`)
 				}
 			}))

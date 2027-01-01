@@ -575,7 +575,8 @@ export function pendingPlatformLabel(
 ): string | undefined {
   if (workflow.control) return undefined;
   const { description } = workflow;
-  const labels = description.trim().replace(/\.$/, '').split(/\s+then\s+/i)
+  const actions = description.split(/\s+and see\s+/i, 1)[0]!;
+  const labels = actions.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
     /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
