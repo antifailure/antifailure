@@ -1158,6 +1158,42 @@ The sessions of real people could not be removed from the copy of the database, 
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/personas](/docs/guides/personas) |
 
+### AF-DB-054
+
+People would have to wait while this migration runs: {detail}
+
+**What to do.** The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.
+
+| | |
+| --- | --- |
+| Exit code | `8` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-055
+
+Nobody can say what people would notice while this migration runs: {detail}
+
+**What to do.** Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.
+
+| | |
+| --- | --- |
+| Exit code | `7` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-056
+
+The version of your app that runs today gives errors when this migration runs: {detail}
+
+**What to do.** Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.
+
+| | |
+| --- | --- |
+| Exit code | `8` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
 ## Detection
 
 ### AF-DET-001

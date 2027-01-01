@@ -400,6 +400,82 @@ time of a run.
 
 `--against` changes it for one run.
 
+## What users notice during a migration
+
+A lock is hard to picture. This command shows what your users would notice:
+
+```sh
+af up
+af insights live
+```
+
+It starts the release that runs today on a copy of the database of its own. It opens the
+pages of that release about three times a second, runs your new migrations in the middle, and
+goes on for a few seconds afterwards. The first line is the answer, and the last line repeats
+it with the exit status:
+
+```
+FAILED: Visitors have to wait. /orders stood still for 2.3 seconds while orders was closed.
+The limit is 2.0 seconds.
+```
+
+Below it are the pages that stood still, the ones that failed, the ones that still answered, and the
+tables that were closed, with the line of your migration that closed them when it can be found.
+
+| Exit status | What it means |
+| --- | --- |
+| `0` | No page waited and no table was closed for longer than the limit, or your change has no new migration. |
+| `8` | A page or a table was closed for too long, or a page failed that worked before. |
+| `5` | The migration failed. |
+| `7` | Nobody can tell. The report names the reason. |
+
+The limit is `policy.migration_lock.fail_ms`, which is 2 seconds unless you change it. The whole
+time that a visitor waits longer than usual counts, also the queue after the table is open again.
+When a lock was so close to the limit that it could have been longer, the answer is `7`.
+Antifailure looks at the locks about 20 times a second. So with a limit under 150 milliseconds every
+lock that it sees gives `7`, and a limit of 50 milliseconds or less never passes.
+
+The command opens the start pages of your workflows and the `GET` routes of your `load` block, 10
+pages at most. Choose others with `--route`:
+
+```sh
+af insights live --route /orders --route /products
+```
+
+It does not open a start page that is in `load.unsafe_routes`.
+
+Each page is compared with itself from before the migration. A page that was already slow or
+broken then is not judged, and neither is one that nobody opened while a table was closed.
+
+The locks of your app are not blamed on the migration. Antifailure runs SQL files itself, and
+gives your own migration command the variable `PGAPPNAME`, so that the database shows which
+connections are the migration's. Some tools ignore it and use a name of their own, and a SQL file can
+open another connection, with `dblink` for example. When a table is then closed for too long, nobody
+can tell who did it, and the answer is `7`. A command that ignores the name never passes when its
+tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
+the command changed anything.
+
+The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
+every other run. The copy and everything else is removed at the end.
+
+What it does not show:
+
+- It is one run on one computer. The times differ from run to run, so a time close to the limit
+  can be over it the next time.
+- Your database copy can be smaller than production, and then a migration is quicker here than
+  it will be there. A copy made from a seed or from a part of your data can show a problem, but
+  it never passes.
+- It only opens pages, as a visitor who is not signed in. It does not save anything, and it does not see
+  pages that need a login. A table that cannot be written to is still reported.
+- A page can answer `200` and show an error. Antifailure only compares the size and the type of the
+  answers. When one of them is very different from the answers before the migration, the answer is `7`,
+  also when it was only different for a moment. A smaller difference is not seen.
+- A page that comes from a cache still answers when the query behind it is broken.
+- It does not count how many people use your app, and production can have slow queries of its own
+  that the migration has to wait for.
+
+It is not part of `af ci`.
+
 ## Slower queries
 
 Antifailure reads the queries your app ran from `pg_stat_statements`, so you do not

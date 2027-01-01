@@ -1026,6 +1026,39 @@
       "planned": false
     },
     {
+      "code": "AF-DB-054",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "People would have to wait while this migration runs: {detail}",
+      "resolution": "The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.",
+      "docs": "https://antifailure.dev/docs/concepts/insights",
+      "retryable": false,
+      "exitCode": 8,
+      "planned": false
+    },
+    {
+      "code": "AF-DB-055",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "Nobody can say what people would notice while this migration runs: {detail}",
+      "resolution": "Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.",
+      "docs": "https://antifailure.dev/docs/concepts/insights",
+      "retryable": true,
+      "exitCode": 7,
+      "planned": false
+    },
+    {
+      "code": "AF-DB-056",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "The version of your app that runs today gives errors when this migration runs: {detail}",
+      "resolution": "Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.",
+      "docs": "https://antifailure.dev/docs/concepts/insights",
+      "retryable": false,
+      "exitCode": 8,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",
