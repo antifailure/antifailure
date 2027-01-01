@@ -969,7 +969,7 @@ async function driveOnAScreen(
   // the exit that kill causes would otherwise arrive in time to be read as the
   // program's own, and a program the driver stopped would be reported as one
   // that failed.
-  const ended = exited;
+  const ended = exited ?? (explore ? pendingExit(child) : undefined);
   await release(child, ended !== undefined);
   tail.close();
   screen.dispose();
@@ -1377,6 +1377,13 @@ interface WindowsAgent {
   readonly _exitCode?: number;
   readonly _inSocket?: { destroy(): void };
   readonly _outSocket?: { destroy(): void };
+}
+
+/** ConPTY can still be flushing the screen when the program has already
+ *  exited. Read the same status release uses, before cleanup can change it. */
+export function pendingExit(child: unknown): { code: number; signal: undefined } | undefined {
+  const code = (child as { _agent?: WindowsAgent })._agent?._exitCode;
+  return code === undefined ? undefined : { code, signal: undefined };
 }
 
 /** release lets go of a program's pseudo terminal once the workflow is over.

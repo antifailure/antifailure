@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execPath } from 'node:process';
-import { runTerminal, type TerminalWorkflow } from '../src/drivers/terminal.ts';
+import { pendingExit, runTerminal, type TerminalWorkflow } from '../src/drivers/terminal.ts';
 import { nullSink } from '../src/live.ts';
 
 function optIn(t: TestContext, value?: string) {
@@ -78,3 +78,10 @@ for (const code of [0, 1]) {
     assert.match(result.detail, /resiz/);
   });
 }
+
+test('a Windows resize crash counts while the console is still flushing', () => {
+  assert.deepEqual(pendingExit({ _agent: { _exitCode: 2 } }), { code: 2, signal: undefined });
+  assert.equal(pendingExit({ _agent: { _exitCode: 0 } })?.code, 0);
+  assert.equal(pendingExit({ _agent: {} }), undefined);
+  assert.equal(pendingExit({}), undefined);
+});
