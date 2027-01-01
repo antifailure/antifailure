@@ -33,7 +33,7 @@ func (r *Runner) runWithOverlap(ctx context.Context, s Spec, turns []string) (ou
 	if err != nil {
 		return r.runOne(ctx, s), unavailable
 	}
-	defer os.Remove(dir)
+	defer func() { _ = os.Remove(dir) }()
 	s.overlapProbe = filepath.Join(dir, "probe")
 	listener, err := net.Listen("unix", s.overlapProbe)
 	if err != nil {
@@ -48,11 +48,11 @@ func (r *Runner) runWithOverlap(ctx context.Context, s Spec, turns []string) (ou
 			done <- unavailable
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		done <- sampleOverlap(ctx, s.overlapTag, turns)
 	}()
 	raw := r.runOne(ctx, s)
-	listener.Close()
+	_ = listener.Close()
 	return raw, <-done
 }
 

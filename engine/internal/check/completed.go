@@ -17,8 +17,9 @@ type CompletedPath struct {
 }
 
 func (p CompletedPath) Valid() bool {
+	validEnding := p.Verdict == VerdictFail || p.Verdict == VerdictPass && len(p.Actions) > 0
 	if len(p.Observations) != len(p.Actions)+1 || len(p.Observations) > maxPrefixes ||
-		!(p.Verdict == VerdictFail || p.Verdict == VerdictPass && len(p.Actions) > 0) {
+		!validEnding {
 		return false
 	}
 	for _, a := range p.Actions {
