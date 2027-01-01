@@ -406,12 +406,19 @@ async function apply(
         if (check === undefined || TERMINAL_STATUSES.includes(subscription.status)) return written
         // A local snapshot can have a later timestamp than a change made
         // while it was in flight. Never apply the stale payload itself.
-        const [row] = await db.execute<{ version: string; status: string; price_id: string | null }>(sql`
-          SELECT xmin::text AS version, status, price_id FROM subscriptions
+        // Compare all mutable billing fields, including a scheduled
+        // cancellation that leaves both the price and status unchanged.
+        const candidate = check.current ?? subscription
+        const [row] = await db.execute<{ version: string; status: string }>(sql`
+          SELECT xmin::text AS version, status FROM subscriptions
           WHERE org_id = ${orgId}::uuid AND stripe_customer_id = ${customerId}
-            AND stripe_subscription_id = ${subscription.id}`)
-        if (!row || TERMINAL_STATUSES.includes(row.status) ||
-            (row.status === subscription.status && row.price_id === subscription.priceId)) return written
+            AND stripe_subscription_id = ${subscription.id}
+            AND (status, price_id, quantity, cancel_at_period_end, canceled_at,
+                 current_period_start, current_period_end) IS DISTINCT FROM
+                (${candidate.status}, ${candidate.priceId}, ${candidate.quantity},
+                 ${candidate.cancelAtPeriodEnd}, ${iso(candidate.canceledAt)}::timestamptz,
+                 ${iso(candidate.currentPeriodStart)}::timestamptz, ${iso(candidate.currentPeriodEnd)}::timestamptz)`)
+        if (!row || TERMINAL_STATUSES.includes(row.status)) return written
         if (row.version !== check.version) throw new SubscriptionConflict(subscription.id, row.version)
         const current = check.current
         if (!current || current.id !== subscription.id || current.customerId !== customerId) return written

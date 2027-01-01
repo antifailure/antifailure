@@ -848,6 +848,20 @@ describe('one payable checkout per organization', {
       provider.objects.set(id, upgrade)
       await update(upgrade)
       assert.equal(await planOf(org), 'enterprise')
+      const scheduled = { ...upgrade, cancel_at_period_end: true }
+      const cancellationPending = async () => {
+        const [row] = await h.admin`SELECT cancel_at_period_end FROM subscriptions
+          WHERE org_id = ${org.orgId} AND stripe_subscription_id = ${id}`
+        return row?.cancel_at_period_end
+      }
+      provider.objects.set(id, scheduled)
+      await update(scheduled)
+      assert.equal(await cancellationPending(), true)
+      await update(upgrade)
+      assert.equal(await cancellationPending(), true)
+      provider.objects.set(id, upgrade)
+      await update(upgrade)
+      assert.equal(await cancellationPending(), false)
       await update({ ...team, status: 'paused' })
       assert.equal(await planOf(org), 'enterprise')
       provider.objects.set(id, team)
