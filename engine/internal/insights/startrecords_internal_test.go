@@ -26,6 +26,12 @@ func withUsers(r *Records) *Records {
 	return r
 }
 
+func TestRemovalLineInSQLRehearsal(t *testing.T) {
+	var r Rehearsal
+	r.compareRecords(held(9, 9).snap, held(6, 6).snap)
+	require.Contains(t, r.Explain(), "If this is intended, add this line to the migration.\n-- antifailure: removes records from public.orders because <reason>\n")
+}
+
 func TestCompareStarts(t *testing.T) {
 	steady := []*Records{held(9, 9), held(9, 9), held(9, 9)}
 	const line = "antifailure: removes records from orders because they are old"
@@ -76,7 +82,7 @@ func TestCompareStarts(t *testing.T) {
 		"nothing in the old database": {[]*Records{held(0, 0), held(0, 0), held(0, 0)}, held(0, 0), nil, "", "left none in its database"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := CompareStarts(c.base, c.after, c.added)
+			r := CompareStarts(c.base, c.after, nil, c.added)
 			if c.kind == "" {
 				require.Empty(t, r.Records)
 				require.Contains(t, r.RecordSummary(), c.says)
@@ -92,10 +98,10 @@ func TestCompareStarts(t *testing.T) {
 			require.Equal(t, compared, r.RecordsCompared)
 		})
 	}
-	require.Contains(t, CompareStarts(steady, held(6, 6), nil).Records[0].Detail, "behind its comment sign")
+	require.Contains(t, CompareStarts(steady, held(6, 6), nil, nil).RecordSummary(), "behind its comment sign")
 	more := withUsers(held(12, 12))
 	more.snap.tables[1].count = 6
-	r := CompareStarts([]*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}, more, nil)
+	r := CompareStarts([]*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}, more, nil, nil)
 	require.Equal(t, []string{"Not checked: lost records in public.orders, public.users, because new records could hide a lost one."}, r.RecordNotes)
 	require.Zero(t, r.RecordsCompared)
 }
@@ -137,7 +143,7 @@ func TestCompareStarts_AColumnThatDriftsDoesNotExcuseTheNext(t *testing.T) {
 		}
 		return r
 	}
-	r := CompareStarts([]*Records{with(9, true), with(7, true), with(5, true)}, with(1, false), nil)
+	r := CompareStarts([]*Records{with(9, true), with(7, true), with(5, true)}, with(1, false), nil, nil)
 	require.Len(t, r.Records, 2)
 	require.Equal(t, RecordMoving, r.Records[0].Kind)
 	require.Equal(t, RecordLoss, r.Records[1].Kind)
@@ -150,8 +156,115 @@ func TestCompareStarts_ABusyDatabaseIsAnOpenQuestion(t *testing.T) {
 	busy := held(5, 5)
 	busy.snap.busy = true
 	was := []*Records{held(5, 5), held(5, 5), held(5, 5)}
-	r := CompareStarts(was, busy, nil)
+	r := CompareStarts(was, busy, nil, nil)
 	require.Equal(t, []string{"Not checked: lost records, because another session had an open transaction on this copy."}, r.RecordsUnread)
 	require.Zero(t, r.RecordsCompared)
-	require.Equal(t, 1, CompareStarts(was, held(5, 5), nil).RecordsCompared)
+	require.Equal(t, 1, CompareStarts(was, held(5, 5), nil, nil).RecordsCompared)
+}
+
+// Each start removes real people's sessions. What Antifailure took away itself is no loss
+// of the change, and one row more than that is.
+func TestCompareStarts_WhatAntifailureRemovedItselfIsNoLossOfTheChange(t *testing.T) {
+	was := []*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}
+	const rows, column = "Not checked: lost records in public.orders, because it is ours.", "Not checked: column note of public.orders, because it is ours."
+	orders, note, logins := TakenFrom{Table: "public.orders"}, TakenFrom{"public.orders", "note"}, TakenFrom{Table: "public.logins"}
+	id := TakenFrom{"public.orders", "id"}
+	type ours map[TakenFrom]int64
+	renamed := func(r *Records) *Records {
+		return changed(r, func(t *recordTable) { t.name, t.label = "logins", "public.logins" })
+	}
+	column2 := func(r *Records) *Records { return changed(r, func(t *recordTable) { t.columns[1].name = "remark" }) }
+	dropped := changed(held(6, 6), func(t *recordTable) { t.columns = t.columns[:1] })
+	for name, c := range map[string]struct {
+		after    *Records
+		old, new ours
+		notes    []string
+		loss     string
+	}{
+		"the rows it removed":                {held(6, 6), ours{orders: 3, id: 3, note: 3}, nil, []string{rows}, ""},
+		"some before and some after":         {held(6, 6), ours{orders: 1, id: 1, note: 1}, ours{orders: 2, id: 2, note: 2}, []string{rows}, ""},
+		"more than it removed":               {held(6, 6), ours{orders: 2, id: 3, note: 3}, nil, nil, "lost 3 records"},
+		"it removed only values":             {held(6, 6), ours{note: 9}, nil, nil, "lost 3 records"},
+		"in another table":                   {held(6, 6), ours{{Table: "public.users"}: 9}, nil, nil, "lost 3 records"},
+		"and the rest lost values":           {held(6, 5), ours{orders: 3, id: 3, note: 3}, nil, []string{rows}, "column note of public.orders has 4 fewer filled values"},
+		"and the rest lost a column":         {dropped, ours{orders: 3, id: 3, note: 3}, nil, []string{rows}, "column note of public.orders is gone"},
+		"before, under the old name":         {renamed(held(6, 6)), ours{orders: 3, id: 3, note: 3}, nil, []string{rows}, ""},
+		"after, under the new name":          {renamed(held(6, 6)), nil, ours{logins: 3, {"public.logins", "id"}: 3, {"public.logins", "note"}: 3}, []string{rows}, ""},
+		"before, from another of that name":  {renamed(held(6, 6)), ours{logins: 3}, nil, nil, "lost 3 records"},
+		"after, from another of that name":   {renamed(held(6, 6)), nil, ours{orders: 3}, nil, "lost 3 records"},
+		"the values it removed":              {held(9, 5), ours{note: 4}, nil, []string{column}, ""},
+		"more values than it removed":        {held(9, 4), ours{note: 4}, nil, nil, "column note of public.orders has 5 fewer filled values"},
+		"values of another column":           {held(9, 5), ours{id: 4}, nil, nil, "column note of public.orders has 4 fewer filled values"},
+		"rows, but no value of that column":  {held(9, 5), ours{orders: 4}, nil, nil, "column note of public.orders has 4 fewer filled values"},
+		"after, from a column with new name": {column2(held(9, 5)), nil, ours{{"public.orders", "remark"}: 4}, []string{column}, ""},
+		"before, from one with its new name": {column2(held(9, 5)), ours{{"public.orders", "remark"}: 4}, nil, nil, "column note (now renamed) of public.orders has 4 fewer"},
+		"a column that is gone is lost":      {changed(held(9, 9), func(t *recordTable) { t.columns = t.columns[:1] }), ours{note: 9}, nil, nil, "column note of public.orders is gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			of := func(all ours) map[TakenFrom]Taken {
+				out := map[TakenFrom]Taken{}
+				for at, n := range all {
+					out[at] = Taken{n, "it is ours"}
+				}
+				return out
+			}
+			c.after.Emptied = Emptied{Old: of(c.old), New: of(c.new)}
+			r := CompareStarts(was, withUsers(c.after), nil, nil)
+			if c.loss == "" {
+				require.Empty(t, r.Records)
+			} else {
+				require.Len(t, r.Records, 1)
+				require.Equal(t, RecordLoss, r.Records[0].Kind)
+				require.Contains(t, r.Records[0].Detail, c.loss)
+			}
+			require.Equal(t, c.notes, r.RecordNotes)
+			if c.notes != nil {
+				require.Zero(t, r.RecordsCompared, "it was not compared as a whole")
+			}
+		})
+	}
+}
+
+// The values are compared by key as well. A token that Antifailure cleared, or the row of a
+// removed session that the app wrote again under its old key, is no change of the values.
+func TestCompareStarts_ValuesThatAntifailureRemovedItself(t *testing.T) {
+	was := []*Records{held(9, 9), held(9, 9), held(9, 9)}
+	note := TakenFrom{"public.orders", "note"}
+	for name, c := range map[string]struct {
+		filled int64
+		found  valueChange
+		at     TakenFrom
+		ours   int64
+		kind   string
+	}{
+		"cleared, and as many filled elsewhere": {9, valueChange{nulled: 4}, note, 4, ""},
+		"one more than was cleared":             {9, valueChange{nulled: 5}, note, 4, RecordLoss},
+		"written again after it was removed":    {9, valueChange{other: 4}, note, 4, ""},
+		"one more than was removed":             {9, valueChange{other: 5}, note, 4, RecordRewrite},
+		"another column was cleared":            {9, valueChange{other: 1}, TakenFrom{"public.orders", "id"}, 4, RecordRewrite},
+		"only its rows were removed":            {9, valueChange{other: 1}, TakenFrom{Table: "public.orders"}, 4, RecordRewrite},
+		"cleared, and others changed":           {5, valueChange{nulled: 4, other: 1}, note, 4, RecordRewrite},
+		"nothing was removed":                   {9, valueChange{other: 1}, note, 0, RecordRewrite},
+	} {
+		t.Run(name, func(t *testing.T) {
+			after := held(9, c.filled)
+			after.Emptied = Emptied{Old: map[TakenFrom]Taken{c.at: {c.ours, "it is ours"}}}
+			values := NewValues(nil)
+			values.was, values.gaps = was[2].snap, map[string]string{}
+			values.found = valueChanges{{"public.orders", 2}: c.found}
+			r := CompareStarts(was, after, values, nil)
+			const says = "Not checked: column note of public.orders, because it is ours."
+			if c.kind != "" {
+				require.Len(t, r.Records, 1)
+				require.Equal(t, c.kind, r.Records[0].Kind)
+			} else {
+				require.Empty(t, r.Records)
+			}
+			if c.kind == "" || c.filled < 9 {
+				require.Contains(t, r.RecordNotes, says)
+			} else {
+				require.NotContains(t, r.RecordNotes, says)
+			}
+		})
+	}
 }

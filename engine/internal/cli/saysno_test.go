@@ -569,7 +569,8 @@ func proveBlockingLockIsNamed(t *testing.T) bool {
 	// sampled from a second connection while the statement runs.
 	r := rehearseForGate(t, map[string]string{
 		"001_slow_alter.sql": "ALTER TABLE orders ADD COLUMN refunded_at timestamp;\n" +
-			"SELECT pg_sleep(3);\n",
+			// Half a second over, because what is measured is a lower bound.
+			"SELECT pg_sleep(3.5);\n",
 	}, 2000, "saysnolock")
 	require.False(t, r.Failed, r.Error)
 

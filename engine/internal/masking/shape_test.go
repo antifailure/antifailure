@@ -102,7 +102,7 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 
 	rs, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	assignments := rs.Assign(tables)
+	assignments := rs.Probing(variedSample()).Assign(tables)
 
 	byCol := map[string]masking.Assignment{}
 	for _, a := range assignments {
@@ -125,7 +125,7 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 
 	// handle is unmatched (no default rule for "handle"), nullable text unique.
 	// Unmatched text a unique index covers -> string_remap, one to one at any length.
-	require.Equal(t, "string_remap", byCol["handle"].Transform)
+	require.Equal(t, "string_remap:shape", byCol["handle"].Transform)
 	require.Empty(t, byCol["handle"].Problem)
 
 	// address is matched by default "address" rule, unique text.
@@ -217,7 +217,7 @@ func TestAssign_DefaultNullifyOnANotNullColumn(t *testing.T) {
 
 	rs, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	assignments := rs.Assign(tables)
+	assignments := rs.Probing(variedSample()).Assign(tables)
 
 	byCol := map[string]masking.Assignment{}
 	for _, a := range assignments {
@@ -230,12 +230,12 @@ func TestAssign_DefaultNullifyOnANotNullColumn(t *testing.T) {
 	require.Equal(t, "", byCol["session_token"].Problem)
 
 	// An unmatched NOT NULL column is replaced, and still listed as a question.
-	require.Equal(t, "free_text", byCol["unmatched_notnull"].Transform)
+	require.Equal(t, "string_remap:shape", byCol["unmatched_notnull"].Transform)
 	require.True(t, byCol["unmatched_notnull"].Unmatched)
 	require.Equal(t, "", byCol["unmatched_notnull"].Problem)
 
-	// unmatched_nullable is nullable and unmatched -> nullify
-	require.Equal(t, "nullify", byCol["unmatched_nullable"].Transform)
+	// Nullable text uses the same mapping.
+	require.Equal(t, "string_remap:shape", byCol["unmatched_nullable"].Transform)
 	require.Equal(t, "", byCol["unmatched_nullable"].Problem)
 
 	plan := masking.BuildPlan(tables, assignments, "test")

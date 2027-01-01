@@ -56,8 +56,9 @@ what it deliberately does not cover.
 | `args` | list | Keep the image's entrypoint and replace its default arguments. For example, `args: [start-single-node]`. Each item is one word. There is no shell, so `$PORT` stays as written. Use either `args` or `command`. |
 | `port` | int | What it listens on. `PORT` is set for you. |
 | `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` or `args` it is the route the schedule calls. |
-| `optional` | boolean | Default `false`. With `true`, `af up` tries to start the service and keeps going if it fails. `af status` gives the reason. Checks list what did not start. The first web service and anything a required service names in `depends_on` must start. |
+| `optional` | boolean | Default `false`. With `true`, `af up` tries to start the service and keeps going if it fails. `af status` gives the reason. Checks list what did not start. The first web service must start. A required service also needs the services it names in `depends_on` or uses as hosts in its environment settings. |
 | `health_timeout` | duration | Default `180s`. |
+| `create_if_empty` | string | Creates tables before `migrate` on a database with no user tables. Requires `migrate` and a database. |
 | `migrate` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | `schedule` | cron | For `kind: cron`. |
 | `method` | string | For a `kind: cron` service that calls a path: `GET`, the default, or `POST`. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
@@ -74,6 +75,27 @@ the same URL and leaves `PORT` alone. To keep the change, edit `port` and
 remove the comment. If the service listens only on `localhost`, set it to
 listen on `0.0.0.0`. A port without that comment is yours. If the service
 listens somewhere else, `af up` stops and names the port it found.
+
+### Create tables on the first start
+
+Some projects need a starting schema before their first migration can alter a table.
+When the project gives one clear command, `af init` can write both steps.
+
+```yaml
+services:
+  - name: web
+    kind: web
+    port: 8000
+    create_if_empty: python manage.py database create_tables
+    migrate: python manage.py db upgrade
+```
+
+Before each migration, Antifailure checks the Postgres catalog on the app copy.
+One user table in any schema, even a table with no rows, skips creation.
+If the check fails or another copy of the setup command holds the lock,
+the service stops. Both commands run in the service image with the migration
+connection. A failed create step stops the migration. Keep the create command
+out of the normal startup script so it runs only through this check.
 
 ### What a service is given
 
@@ -239,6 +261,8 @@ report exactly what a correct one reports.
 
 ```yaml
     env:
+      - name: ROOT_URL
+        public_url: true
       - name: STRIPE_SECRET_KEY
         sandbox: true
       - name: LOG_LEVEL
@@ -249,7 +273,22 @@ report exactly what a correct one reports.
         scope: service
 ```
 
-A name, never a secret. `sandbox: true` marks a variable that must hold a
+Choose one of `value`, `from` or `public_url: true`. With none of these,
+the engine looks up a secret by the variable's own name. An explicit
+`value: ""` sets the variable to an empty string and skips the secret lookup.
+
+Use `public_url: true` for a web service that needs its own address at startup.
+After the runtime publishes the service, `ROOT_URL` in this example gets the
+address a person opens, such as `http://127.0.0.1:42103`, without a trailing
+slash. On Kubernetes this requires an ingress domain. Each service gets its
+own address. This setting cannot be scoped or used for a sandbox credential.
+
+`af init` recognizes local and example addresses in Compose and example
+environment files. It leaves real public hosts alone. When a published image
+matches the project and port, the build keeps its Compose dependencies and
+plain settings. Check the service and port if setup reports a mismatch.
+
+`sandbox: true` marks a variable that must hold a
 sandbox credential and never a live one, which is checked before anything
 starts. `from` is the name the value is stored under when that differs from the
 name the service reads: the value above is looked up as `PROD_DATABASE_URL` and
@@ -366,8 +405,12 @@ policy is read from the base branch, not from the pull request.
 ### `check_failed`
 
 The [`policy`](#policy) key that decides what a failing check does. It defaults
-to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out or could
-not start is `blocked` and never reaches this key.
+to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out is a
+failure. One that could not start or that ran no tests is `blocked`, and
+`unevaluated` decides what that does. If every check is blocked and there are no
+`workflows`, `workflows_unverified` decides too. A command that ends by
+saying it could not reach Docker is `blocked` only when `af` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## `desktop`
 
@@ -392,7 +435,7 @@ report carries instead of video.
 
 | Key | Notes |
 | --- | --- |
-| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, or `rds`. The last four require the enterprise cloud provider entitlement; a community build names them and refuses them. For `xata`, `project` is `<organization>/<project>`. |
+| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, `rds`, or `none`. `aurora`, `cloudsql`, `azurepg` and `rds` require the enterprise cloud provider entitlement; a community build names them and refuses them. `none` is for an app without a Postgres database, such as one that keeps its data in SQLite: no database is started, and the database checks don't run. For `xata`, `project` is `<organization>/<project>`. |
 | `version` | Postgres major, 14 through 18, default 17. Match it to production: a golden on a different major is an environment running a Postgres your application does not. |
 | `url_env` | The variable services receive the connection string in. |
 | `source_url_env` | Names the variable holding production's read only URL. |
@@ -459,8 +502,9 @@ replayed in filename order, each statement timed, and nothing is inferred.
 `table` names the ledger the script records applied files in, so the pending
 set against a branch is computed the way the script computes it. A file counts
 as applied when its name, its stem or its leading number appears in the
-table's `name`, `version`, `filename`, `migration` or `id` column. Left unset,
-`schema_migrations` and `migrations` are tried, and a branch with neither is
+table's `name`, `version`, `filename`, `migration`, `version_id` or `id` column.
+Left unset, `schema_migrations`, `migrations` and the tables of goose, sqlx,
+sql-migrate and node-pg-migrate are tried, and a branch with none of them is
 reported as one where every file is pending. `format` has one value, `sql`,
 and it is the default.
 
@@ -697,7 +741,7 @@ refused at the line rather than treated as the weakest one.
 | `migration_failed` | `fail` | The migrations did not apply to a branch of the golden. |
 | `migration_rewrite` | `warn` | Postgres rewrote a table. |
 | `rolling_compatibility` | `fail` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. `ignore` drops both. |
-| `migration_lint` | `warn` | Any of the seventeen migration lint rules. |
+| `migration_lint` | `warn` | Any of the eighteen migration lint rules. |
 | `plan_regression` | `warn` | A query plan got worse. |
 | `query_regression` | `warn` | A statement runs more often or slower than the baseline. |
 | `load_regression` | `warn` | A threshold from the `load` block was exceeded. |
@@ -706,11 +750,11 @@ refused at the line rather than treated as the weakest one.
 | `cleanup` | `fail` | Teardown left a resource behind. |
 | `workflows_unverified` | `fail` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
-| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | `unevaluated` | `fail` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | `must_happen` | `warn` | An invariant with `must_happen` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | `invariant_healed` | `warn` | An invariant was broken for a while during the workflows and held again after them. One with `always` fails instead, whatever this says. |
-| `review` | `warn` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
+| `review` | `warn` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | `chaos_failure` | `fail` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own `invariants` held before the fault and does not hold after the recovery. |
 | `chaos_unverified` | `warn` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, `amcheck` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | `ui` | `fail` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
@@ -967,8 +1011,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With `label`, `af ci` exits `9`
 until the label is there. With `never` it exits `0` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to `label` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to `label` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies `label` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its

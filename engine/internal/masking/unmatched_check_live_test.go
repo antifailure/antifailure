@@ -17,6 +17,7 @@ CREATE TABLE fb (
 	message text NOT NULL CONSTRAINT fb_message_check CHECK (length(message) BETWEEN 1 AND 2000)
 );
 INSERT INTO fb (id, message) VALUES (1, 'some feedback');
+INSERT INTO fb SELECT i, 'feedback '||i FROM generate_series(2,9) i;
 
 -- Table fb2: unmatched nullable text with check allowing NULL or non-empty
 CREATE TABLE fb2 (
@@ -24,6 +25,7 @@ CREATE TABLE fb2 (
 	message text CONSTRAINT fb2_message_check CHECK (message IS NULL OR length(message) > 0)
 );
 INSERT INTO fb2 (id, message) VALUES (1, 'hello'), (2, NULL);
+INSERT INTO fb2 SELECT i, 'feedback '||i FROM generate_series(3,10) i;
 
 -- Table slots: unmatched NOT NULL with regex check no candidate passes. The
 -- second conjunct fixes the first seven characters. A generated value keeps
@@ -53,6 +55,7 @@ CREATE TABLE keys (
 	)
 );
 INSERT INTO keys (id, kind, hash) VALUES (1, 'key', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'), (2, 'oauth', NULL);
+INSERT INTO keys SELECT i, 'key', repeat('a',62)||lpad(i::text,2,'0') FROM generate_series(3,40) i;
 
 -- Table sess: unmatched text[] with cardinality check
 CREATE TABLE sess (
@@ -83,20 +86,20 @@ func TestUnmatchedCheckLive(t *testing.T) {
 		byTableCol[key] = &assignments[i]
 	}
 
-	// fb.message: unmatched NOT NULL free text with length check -> free_text with satisfies_checks
+	// fb.message: unmatched NOT NULL prose with a length check uses synthetic text
 	fbMsg := byTableCol["public.fb.message"]
 	require.NotNil(t, fbMsg, "fb.message assignment not found")
-	require.Equal(t, "free_text", fbMsg.Transform, "fb.message should get free_text")
+	require.Equal(t, "free_text", fbMsg.Transform, "fb.message must hide word shapes")
 	require.True(t, fbMsg.ChecksProven, "fb.message checks should be proven")
 	require.True(t, fbMsg.ChecksSatisfied, "fb.message checks should be satisfied")
 	require.Empty(t, fbMsg.Problem, "fb.message should have no Problem")
 	require.False(t, fbMsg.Unmatched, "fb.message should not be unmatched")
 
-	// fb2.message: unmatched nullable text with check allowing NULL or non-empty -> nullify (unchanged)
+	// fb2.message: unmatched nullable prose with a check allowing NULL is emptied
 	fb2Msg := byTableCol["public.fb2.message"]
 	require.NotNil(t, fb2Msg, "fb2.message assignment not found")
-	require.Equal(t, "nullify", fb2Msg.Transform, "fb2.message should get nullify")
-	require.True(t, fb2Msg.ChecksSatisfied, "fb2.message checks should be satisfied (NULL passes)")
+	require.Equal(t, "nullify", fb2Msg.Transform, "fb2.message must be emptied")
+	require.True(t, fb2Msg.ChecksSatisfied, "fb2.message checks should be satisfied")
 	require.Empty(t, fb2Msg.Problem, "fb2.message should have no Problem")
 
 	// slots.slot_val: unmatched NOT NULL with regex check no candidate passes -> Problem
@@ -123,7 +126,7 @@ func TestUnmatchedCheckLive(t *testing.T) {
 	// keys.hash: unmatched nullable text with compound check -> proven candidate with satisfies_checks
 	keysHash := byTableCol["public.keys.hash"]
 	require.NotNil(t, keysHash, "keys.hash assignment not found")
-	require.Contains(t, []string{"free_text", "hash_hex"}, keysHash.Transform, "keys.hash gets a candidate the row wise check passes")
+	require.Equal(t, "free_text", keysHash.Transform, "keys.hash gets a candidate the row wise check passes")
 	require.True(t, keysHash.ChecksProven, "keys.hash checks should be proven")
 	require.True(t, keysHash.ChecksSatisfied, "keys.hash checks should be satisfied")
 	require.Empty(t, keysHash.Problem, "keys.hash should have no Problem")
@@ -169,7 +172,7 @@ func TestUnmatchedCheckLive(t *testing.T) {
 	for _, r := range draftedRules {
 		draftedByTableCol[r.Table+"."+r.Column] = r
 	}
-	// fb.message should have free_text with satisfies_checks
+	// fb.message keeps its proven replacement
 	require.Equal(t, "free_text", draftedByTableCol["public.fb.message"].Transform)
 	require.True(t, draftedByTableCol["public.fb.message"].SatisfiesChecks)
 	// slots.slot_val should NOT be in drafted rules

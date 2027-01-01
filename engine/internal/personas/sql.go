@@ -264,7 +264,10 @@ func (a *SQLAdapter) find(ctx context.Context, email string) (string, bool, erro
 
 // insert writes a new account.
 func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) (string, error) {
-	t := a.scheme.Users
+	t, err := a.usersFor(ctx, p)
+	if err != nil {
+		return "", err
+	}
 	cols := []string{}
 	vals := []string{}
 	args := []any{}
@@ -293,7 +296,7 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 		add(t.Phone, p.Phone)
 	}
 
-	mapped, unmapped := a.splitAttributes(p.Attributes)
+	mapped, unmapped := splitAttributes(t, p.Attributes)
 	for _, k := range SortedAttributes(mapped) {
 		add(t.Attributes[k], mapped[k])
 	}
@@ -335,20 +338,39 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 		vals = append(vals, "now()")
 	}
 
-	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s::text",
-		t.qualified(), strings.Join(cols, ", "), strings.Join(vals, ", "),
-		pgx.Identifier{t.ID}.Sanitize())
+	filled := map[string]bool{}
+	for {
+		q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s::text",
+			t.qualified(), strings.Join(cols, ", "), strings.Join(vals, ", "),
+			pgx.Identifier{t.ID}.Sanitize())
 
-	var out string
-	if err := a.conn.QueryRow(ctx, q, args...).Scan(&out); err != nil {
-		return "", fmt.Errorf("creating persona %q: %w", p.Name, err)
+		var out string
+		err := a.conn.QueryRow(ctx, q, args...).Scan(&out)
+		if err == nil {
+			return out, nil
+		}
+		// Only what the database itself says is missing is filled in, so a default or
+		// a trigger that brings a value is never overruled.
+		col, value, ok := a.missing(ctx, err, t, p)
+		if !ok || filled[col] {
+			return "", a.refused(p, err)
+		}
+		filled[col] = true
+		if value.arg != nil {
+			add(col, value.arg)
+		} else {
+			cols = append(cols, pgx.Identifier{col}.Sanitize())
+			vals = append(vals, value.sql)
+		}
 	}
-	return out, nil
 }
 
 // update reconciles the row already holding the address.
 func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, hash string) error {
-	t := a.scheme.Users
+	t, err := a.usersFor(ctx, p)
+	if err != nil {
+		return err
+	}
 	sets := []string{}
 	args := []any{}
 
@@ -366,7 +388,7 @@ func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, ha
 	if t.Phone != "" && p.Phone != "" {
 		set(t.Phone, p.Phone)
 	}
-	mapped, unmapped := a.splitAttributes(p.Attributes)
+	mapped, unmapped := splitAttributes(t, p.Attributes)
 	for _, k := range SortedAttributes(mapped) {
 		set(t.Attributes[k], mapped[k])
 	}
@@ -549,42 +571,6 @@ func (a *SQLAdapter) enrol(ctx context.Context, account *Account, secret string)
 	return nil
 }
 
-// TruncateSessions empties the scheme's session and token tables.
-//
-// This is the half of the objective that is not about personas: no real
-// session survives masking. Masking rewrites a user's name and address and
-// leaves untouched the session row that still authenticates as them, because
-// a session token is not personal data by any rule a scanner applies. A
-// branch published with those rows hands anybody who reaches it a working
-// login belonging to a real customer.
-//
-// Tables missing from the database are skipped rather than failing: a scheme
-// describes the tables a framework can have, and a given application may not
-// use all of them.
-func (a *SQLAdapter) TruncateSessions(ctx context.Context) ([]string, error) {
-	var emptied []string
-	for _, name := range a.scheme.Sessions {
-		table, err := parseTable(name)
-		if err != nil {
-			return nil, err
-		}
-		exists, err := a.tableExists(ctx, table)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			continue
-		}
-		// CASCADE because refresh tokens reference sessions, and a plain
-		// truncate of one of a pair fails on the foreign key.
-		if _, err := a.conn.Exec(ctx, "TRUNCATE TABLE "+table.qualified()+" CASCADE"); err != nil {
-			return nil, fmt.Errorf("emptying %s: %w", name, err)
-		}
-		emptied = append(emptied, name)
-	}
-	return emptied, nil
-}
-
 // presentFixed is the IfPresent columns the table actually has.
 func (a *SQLAdapter) presentFixed(ctx context.Context, t Table) (map[string]string, error) {
 	if len(t.IfPresent) == 0 {
@@ -614,30 +600,13 @@ func (a *SQLAdapter) presentFixed(ctx context.Context, t Table) (map[string]stri
 	return out, rows.Err()
 }
 
-// tableExists reports whether a table is in the database.
-func (a *SQLAdapter) tableExists(ctx context.Context, t Table) (bool, error) {
-	schemaName := t.Schema
-	if schemaName == "" {
-		schemaName = "public"
-	}
-	var exists bool
-	err := a.conn.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM information_schema.tables
-		 WHERE table_schema = $1 AND table_name = $2)`,
-		schemaName, t.Name).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("looking for the table %s: %w", t.Name, err)
-	}
-	return exists, nil
-}
-
 // splitAttributes divides a persona's attributes into those with a column and
 // those without.
-func (a *SQLAdapter) splitAttributes(attrs map[string]string) (mapped, unmapped map[string]string) {
+func splitAttributes(t Table, attrs map[string]string) (mapped, unmapped map[string]string) {
 	mapped = map[string]string{}
 	unmapped = map[string]string{}
 	for k, v := range attrs {
-		if _, ok := a.scheme.Users.Attributes[k]; ok {
+		if _, ok := t.Attributes[k]; ok {
 			mapped[k] = v
 			continue
 		}
@@ -715,4 +684,51 @@ func quoteJSON(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// BusiestUser is the address of the account that the most rows point at, or nothing.
+// Only declared foreign keys count. role is left out of it when it is empty or the
+// table has none, and the accounts in known are passed over.
+func (a *SQLAdapter) BusiestUser(ctx context.Context, role string, known []string) (string, error) {
+	u := a.scheme.Users
+	rows, err := a.conn.Query(ctx, `
+		SELECT c.conrelid::regclass::text, quote_ident(k.attname)
+		FROM pg_constraint c
+		JOIN pg_attribute k ON k.attrelid = c.conrelid AND k.attnum = c.conkey[1]
+		JOIN pg_attribute i ON i.attrelid = c.confrelid AND i.attnum = c.confkey[1]
+		WHERE c.contype = 'f' AND c.confrelid = to_regclass($1) AND c.conrelid <> c.confrelid
+		  AND cardinality(c.conkey) = 1 AND i.attname = $2
+		ORDER BY 1, 2 LIMIT 40`, u.qualified(), u.ID)
+	if err != nil {
+		return "", err
+	}
+	var counts []string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			rows.Close()
+			return "", err
+		}
+		// Both were quoted by the database. A large table is sampled.
+		counts = append(counts, fmt.Sprintf("(SELECT %[2]s::text AS id FROM %[1]s WHERE %[2]s IS NOT NULL LIMIT 20000)", table, column))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(counts) == 0 {
+		return "", err
+	}
+	id, email := pgx.Identifier{u.ID}.Sanitize(), pgx.Identifier{u.Email}.Sanitize()
+	where, args := "", []any{known}
+	if u.Role != "" && role != "" {
+		where, args = " AND u."+pgx.Identifier{u.Role}.Sanitize()+"::text = $2", append(args, role)
+	}
+	var out string
+	err = a.conn.QueryRow(ctx, fmt.Sprintf(`
+		SELECT u.%[2]s::text FROM %[1]s u
+		JOIN (SELECT id, count(*) AS n FROM (%[3]s) x GROUP BY id) o ON o.id = u.%[4]s::text
+		WHERE u.%[2]s IS NOT NULL AND lower(u.%[2]s::text) <> ALL($1::text[])%[5]s
+		ORDER BY o.n DESC, o.id LIMIT 1`, u.qualified(), email, strings.Join(counts, " UNION ALL "), id, where), args...).Scan(&out)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return out, err
 }

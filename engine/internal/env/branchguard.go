@@ -231,6 +231,9 @@ func (o *Orchestrator) decideForExisting(
 func (o *Orchestrator) guardedBranch(
 	ctx context.Context, s *session, version, branchEnvID string, mayKeep bool, before func(context.Context) error,
 ) (provider.Branch, bool, error) {
+	if err := o.notToReplace(ctx, s, branchEnvID); err != nil {
+		return provider.Branch{}, false, err
+	}
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
 		gone := false
@@ -342,6 +345,10 @@ func (o *Orchestrator) guardedBranch(
 		return provider.Branch{}, false, dec.Err
 	}
 
+	// From here on the branch is reset, and that is a removal of what is in it.
+	if err := o.notProduction(ctx, s, ex.Branch); err != nil {
+		return provider.Branch{}, false, err
+	}
 	line := dec.Line
 	if line == "" {
 		line = "A leftover database for this app copy was found and reset."
@@ -405,9 +412,13 @@ const (
 // caller is working from a stale record, and nothing is deleted. The reference
 // is checked before the owner, so a record that names some other branch never
 // reaches the owner comparison.
+//
+// One that may be production itself is not removed, whoever made it: see mayBeProduction.
+// That is asked last, right before the removal, on every way that leads to one.
 func (o *Orchestrator) guardedDestroy(
 	ctx context.Context, s *session, branchEnvID, ref string, destroy func(context.Context) error,
 ) error {
+	destroy = o.unlessProduction(s, branchEnvID, ref, destroy)
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
 		// This provider cannot say whose branch it is. One that checks the owner

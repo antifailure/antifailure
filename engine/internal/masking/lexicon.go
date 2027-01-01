@@ -13,6 +13,39 @@ package masking
 // defence if an application under test somehow reaches a real mail provider.
 const syntheticDomain = "example.test"
 
+const shortEmail = emailLocal + len("@") + len(syntheticDomain)
+
+var shortBuiltin = map[string]struct {
+	width int
+	mark  string
+}{
+	"email": {shortEmail, "+"},
+	"ip":    {len(fakeIPv4(255)), ":"},
+}
+
+var builtinWidth = map[string]int{
+	"string_remap": remapShort,
+	"email":        shortEmail + len("+") + emailTag,
+	"url":          len("postgresql://") + 13 + 1 + len(syntheticDomain),
+	"ip":           len(fakeIPv6(make([]byte, 12))),
+	"username":     longest(givenNames) + 1 + 8,
+	"first_name":   longest(givenNames),
+	"last_name":    longest(familyNames),
+	"name":         longest(givenNames) + len(" A. ") + longest(familyNames),
+	"address":      len("999  ") + longest(streetNames) + longest(streetTypes),
+	"city":         longest(cityNames),
+	"company":      longest(companyPrefixes) + 1 + longest(companySuffixes),
+	"empty_json":   2,
+}
+
+func longest(words []string) int {
+	n := 0
+	for _, word := range words {
+		n = max(n, len(word))
+	}
+	return n
+}
+
 // givenNames and familyNames produce recognisably fake but plausibly shaped
 // names, so that a user interface built for real names still looks right.
 var givenNames = []string{

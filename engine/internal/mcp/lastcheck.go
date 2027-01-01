@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strconv"
 
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -31,7 +32,7 @@ const (
 )
 
 // lastCheckResult is the answer of get_rehearsal_run without a run_id.
-func lastCheckResult(ctx context.Context, read readLastCheck) (*Result, *Fault) {
+func lastCheckResult(ctx context.Context, read readLastCheck, cursor string) (*Result, *Fault) {
 	if read == nil {
 		return nil, faultf(FaultUnsupported, "This server cannot look for the last check. Pass a run_id.")
 	}
@@ -64,11 +65,16 @@ func lastCheckResult(ctx context.Context, read readLastCheck) (*Result, *Fault) 
 		body.Summary = codeChanged + " It ended with: " + detail.Why
 	}
 	body.Detail = detail
+	// The last check can change between pages. Refuse a cursor from the previous one.
+	evidence, fault := boundEvidence(strconv.FormatInt(rec.Finished.UnixNano(), 10), body.Findings.more, cursor)
+	if fault != nil {
+		return nil, fault
+	}
 	return &Result{
 		Kind: "last_check", Tool: "check_change", Status: StatusFinished,
 		Verdict: verdictFor(native), NativeVerdict: native, Summary: body.Summary,
 		Findings: body.Findings, Metrics: body.Metrics, Detail: encodeDetail(detail),
-		Evidence: EvidencePage{Items: []Evidence{}},
+		Evidence: evidence,
 	}, nil
 }
 

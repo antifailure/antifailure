@@ -32,6 +32,8 @@ type Gap struct {
 	Binary string
 	// Image describes the image in plain words.
 	Image string
+	// Generated is that af writes the Dockerfile of this image itself.
+	Generated bool
 }
 
 // knownClientTools are database client programs that an image af generates
@@ -77,26 +79,30 @@ func Check(fsys fs.FS, svc schema.Service) []Gap {
 	}
 
 	var programs []string
+	commands := map[string]string{}
 	seen := map[string]bool{}
-	for _, part := range commandSplit.Split(svc.Migrate, -1) {
-		p := programOf(part)
-		if !knownClientTools[p] || seen[p] {
-			continue
+	for _, cmd := range []string{svc.CreateIfEmpty, svc.Migrate} {
+		for _, part := range commandSplit.Split(cmd, -1) {
+			p := programOf(part)
+			if !knownClientTools[p] || seen[p] {
+				continue
+			}
+			seen[p] = true
+			programs = append(programs, p)
+			commands[p] = cmd
 		}
-		seen[p] = true
-		programs = append(programs, p)
 	}
 	if len(programs) == 0 {
 		return nil
 	}
 
-	has, image := imageHolds(fsys, svc)
+	has, image, generated := imageHolds(fsys, svc)
 	var gaps []Gap
 	for _, p := range programs {
 		if has(p) {
 			continue
 		}
-		gaps = append(gaps, Gap{Service: svc.Name, Command: svc.Migrate, Binary: p, Image: image})
+		gaps = append(gaps, Gap{Service: svc.Name, Command: commands[p], Binary: p, Image: image, Generated: generated})
 	}
 	return gaps
 }
@@ -117,7 +123,7 @@ func programOf(simple string) string {
 
 // imageHolds returns a predicate that says whether the service's image holds a
 // program, and a plain description of that image.
-func imageHolds(fsys fs.FS, svc schema.Service) (func(string) bool, string) {
+func imageHolds(fsys fs.FS, svc schema.Service) (holds func(string) bool, image string, generated bool) {
 	dir := strings.Trim(path.Clean("/"+svc.Path), "/")
 	dockerfile := ""
 	switch {
@@ -132,7 +138,7 @@ func imageHolds(fsys fs.FS, svc schema.Service) (func(string) bool, string) {
 	if dockerfile != "" {
 		raw, err := fs.ReadFile(fsys, strings.TrimPrefix(dockerfile, "./"))
 		if err != nil {
-			return func(string) bool { return true }, "the image built from " + dockerfile
+			return func(string) bool { return true }, "the image built from " + dockerfile, false
 		}
 		text := strings.ToLower(string(raw))
 		return func(program string) bool {
@@ -147,13 +153,13 @@ func imageHolds(fsys fs.FS, svc schema.Service) (func(string) bool, string) {
 				}
 			}
 			return false
-		}, "the image built from " + dockerfile
+		}, "the image built from " + dockerfile, false
 	}
 
 	// A generated image: the only thing a project can add to it is an npm
 	// dependency, and only the Supabase CLI ships that way.
 	node := firstExisting(fsys, dir, "package.json")
-	image := "the image af generates"
+	image = "the image af generates"
 	switch {
 	case node != "":
 		image = "the Node image af generates from package.json"
@@ -165,7 +171,7 @@ func imageHolds(fsys fs.FS, svc schema.Service) (func(string) bool, string) {
 	}
 	return func(program string) bool {
 		return program == "supabase" && dependsOn(fsys, node, "supabase")
-	}, image
+	}, image, true
 }
 
 func mentions(text, word string) bool {

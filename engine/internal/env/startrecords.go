@@ -12,7 +12,9 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -30,7 +32,7 @@ const recordsSuffix = " (records)"
 // CountsRecords is whether this project wants to hear about lost records.
 func (o *Orchestrator) CountsRecords() bool {
 	cfg := insights.Configure(o.opts.Manifest.Insights)
-	return o.opts.Manifest.Database != nil && cfg.Enabled && cfg.MigrationRehearsal
+	return o.opts.Manifest.HasPostgres() && cfg.Enabled && cfg.MigrationRehearsal
 }
 
 // CountRecords counts what is in the database of this environment, or returns nil. Schema
@@ -57,6 +59,21 @@ func (o *Orchestrator) CountRecords(ctx context.Context, schema bool) *insights.
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	return insights.ReadRecords(ctx, conn, atLeast)
+}
+
+// values compares the filled values of this environment over a connection of its own. done
+// ends it.
+func (o *Orchestrator) values(ctx context.Context) (values *insights.Values, done func()) {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return insights.NewValues(nil), func() {}
+	}
+	defer s.close()
+	conn, err := connectSession(ctx, o, s)
+	if err != nil {
+		return insights.NewValues(nil), func() {}
+	}
+	return insights.NewValues(conn), func() { _ = conn.Close(context.WithoutCancel(ctx)) }
 }
 
 // slowStart is how long an app may take to migrate when it has a service without a
@@ -92,6 +109,9 @@ func ShortCause(err error) string {
 	var coded *aferrors.Error
 	if !errors.As(err, &coded) {
 		return rest
+	}
+	if coded.Code() == aferrors.AFRUN040 && coded.Fields["detail"] == hostshell.MissingShell {
+		return strings.TrimSuffix(hostshell.MissingShell, ".")
 	}
 	out := string(coded.Code())
 	if name := coded.Fields["service"]; name != "" {
@@ -148,7 +168,10 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 	if err := o.allStarted(up, err, "the version before this change", ""); err != nil {
 		return found, err
 	}
+	values, done := was.values(ctx)
+	defer done()
 	base := []*insights.Records{was.CountRecords(ctx, true)}
+	values.Keep(ctx, base[0])
 	for n := 1; n <= 2; n++ {
 		again, err := was.restarted(n)
 		if err != nil {
@@ -159,8 +182,10 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 			return found, err
 		}
 		base = append(base, was.CountRecords(ctx, true))
+		values.Again(ctx, base[n])
 	}
 
+	values.Triggers(ctx)
 	opts := was.opts
 	opts.BuildRoot, opts.Progress = "", func(line string) { o.progress("records: " + line) }
 	is, err := New(opts)
@@ -176,6 +201,8 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 	if base[2] == nil || after == nil {
 		return found, whyNot("the records in the database could not be counted")
 	}
+	values.Compare(ctx, after)
+	after.Emptied = emptiedAt(up)
 	added, err := o.askGit(ctx, "diff", "--relative", "--no-color", "--no-ext-diff", "-U0", rev, "--", ".", ":(exclude)*.md")
 	if err != nil {
 		return found, whyNot("git could not list the lines of this change")
@@ -186,12 +213,34 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 			lines = append(lines, text)
 		}
 	}
-	found.Rehearsal = insights.CompareStarts(base, after, lines)
+	found.Rehearsal = insights.CompareStarts(base, after, values, lines)
 	if silent := withoutPort(o.opts.Manifest); silent != "" {
 		found.Rehearsal.RecordNotes = append(found.Rehearsal.RecordNotes, fmt.Sprintf("The %s service has no port that says when it is "+
 			"ready, so the records were counted %d seconds after the start. What it does to them later was not seen.", silent, int(slowStart.Seconds())))
 	}
 	return found, nil
+}
+
+// emptiedAt is what this start removed itself, before the migrations and after them.
+func emptiedAt(up *Result) insights.Emptied {
+	if up.Sessions == nil {
+		return insights.Emptied{}
+	}
+	why := map[personas.How]string{
+		personas.WithSession:      "Antifailure removes real people's sessions and what belongs to them at every start",
+		personas.SessionReference: "Antifailure takes the reference to a session off at every start",
+		personas.FurtherReference: "Antifailure takes the reference to a record that goes with a session off at every start",
+		personas.ProviderToken:    "Antifailure clears the tokens of real people at every start",
+	}
+	of := func(all []personas.Taken) map[insights.TakenFrom]insights.Taken {
+		out := map[insights.TakenFrom]insights.Taken{}
+		for _, t := range all {
+			at := insights.TakenFrom{Table: t.Table, Column: t.Column}
+			out[at] = insights.Taken{Count: out[at].Count + t.Count, Why: why[t.How]}
+		}
+		return out
+	}
+	return insights.Emptied{Old: of(up.Sessions.Branch.Taken), New: of(up.Sessions.Migrated.Taken)}
 }
 
 // allStarted is why the records after this start say nothing, or nil. An optional service
@@ -233,7 +282,7 @@ func (o *Orchestrator) copyDependencies(ctx context.Context, seed, to string) er
 	if err != nil {
 		return whyNot("git could not list what the seed command needs")
 	}
-	words := strings.FieldsFunc(seed, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|<>()", r) })
+	words := wordsOf(seed)
 	for _, name := range strings.Split(out, "\x00") {
 		name = strings.TrimSuffix(name, "/")
 		target, ok := confined(to, name)
@@ -254,6 +303,11 @@ func (o *Orchestrator) copyDependencies(ctx context.Context, seed, to string) er
 		}
 	}
 	return nil
+}
+
+// wordsOf are the words of a command, without what a shell writes around them.
+func wordsOf(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|<>()", r) })
 }
 
 func (o *Orchestrator) destroyGolden(ctx context.Context, version string) error {

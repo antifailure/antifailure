@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, readError, trpcResponse } from "@/lib/wire";
 import { isCurrentResponse } from "@/lib/session-freshness";
-import { latestWins } from "@/lib/latest";
+import { decodeOrganizations, type Organization } from "@/lib/organizations";
+import { latestWins, sameDeps } from "@/lib/latest";
 
 export { ApiError } from "@/lib/wire";
 
@@ -37,6 +38,8 @@ export interface Session {
   signedIn: boolean;
   label?: string;
   orgId?: string | null;
+  orgSlug?: string | null;
+  organizations?: Organization[];
   role?: string | null;
   csrfToken?: string;
   /** The ways in this deployment offers, when signed out. Absent from an
@@ -221,6 +224,8 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [nonce, setNonce] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<ApiError | null>(null);
+  // The dependencies the state above belongs to.
+  const [subject, setSubject] = useState(deps);
   const alive = useRef(true);
   const run = useRef(fn);
   run.current = fn;
@@ -240,12 +245,13 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   useEffect(() => {
     alive.current = true;
     const before = seen.current;
-    const sameDeps =
-      before !== null &&
-      before.deps.length === deps.length &&
-      before.deps.every((v, i) => Object.is(v, deps[i]));
     seen.current = { nonce, deps };
-    const reloading = sameDeps && before.nonce !== nonce && held.current.status === "ready";
+    setSubject(deps);
+    const reloading =
+      before !== null &&
+      sameDeps(before.deps, deps) &&
+      before.nonce !== nonce &&
+      held.current.status === "ready";
 
     const mine = ++seq.current;
     if (reloading) {
@@ -279,12 +285,19 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   }, [...deps, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  if (!sameDeps(subject, deps)) {
+    const loading: State<T> = { status: "loading", data: null, error: null };
+    return { ...loading, refreshing: false, refreshError: null, reload };
+  }
   return { ...state, refreshing, refreshError, reload };
 }
 
 /** The signed-in session, or the absence of one. */
 export function useSession() {
-  return useApi<Session>(() => rest<Session>("/auth/session", { cache: "no-store" }), []);
+  return useApi<Session>(async () => {
+    const session = await rest<Session>("/auth/session", { cache: "no-store" });
+    return { ...session, organizations: decodeOrganizations(session.organizations) };
+  }, []);
 }
 
 /**
@@ -320,6 +333,8 @@ export function usePages<Row>(
   const [nonce, setNonce] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<ApiError | null>(null);
+  // The dependencies the state above belongs to.
+  const [subject, setSubject] = useState(deps);
   const alive = useRef(true);
   const run = useRef(fetchPage);
   run.current = fetchPage;
@@ -340,12 +355,10 @@ export function usePages<Row>(
   useEffect(() => {
     alive.current = true;
     const before = seen.current;
-    const sameDeps =
-      before !== null &&
-      before.deps.length === deps.length &&
-      before.deps.every((v, i) => Object.is(v, deps[i]));
     seen.current = { nonce, deps };
-    const reloading = sameDeps && before.nonce !== nonce && ready.current;
+    setSubject(deps);
+    const reloading =
+      before !== null && sameDeps(before.deps, deps) && before.nonce !== nonce && ready.current;
 
     const current = gate.begin();
     setRefreshError(null);
@@ -415,16 +428,17 @@ export function usePages<Row>(
   // `data` rather than `rows` so this drops into `Loaded` where a `useApi`
   // was, which is what keeps the loading and error branches in one place
   // instead of being written out again on every page that pages.
+  const stale = !sameDeps(subject, deps);
   return {
-    status,
-    data,
-    error,
-    hasMore: next !== null,
+    status: stale ? "loading" : status,
+    data: stale ? [] : data,
+    error: stale ? null : error,
+    hasMore: !stale && next !== null,
     more,
-    busy,
-    moreError,
-    refreshing,
-    refreshError,
+    busy: !stale && busy,
+    moreError: stale ? null : moreError,
+    refreshing: !stale && refreshing,
+    refreshError: stale ? null : refreshError,
     reload,
   };
 }

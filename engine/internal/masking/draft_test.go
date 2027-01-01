@@ -45,7 +45,7 @@ func draft(t *testing.T, tables []masking.Table) []masking.Rule {
 	t.Helper()
 	defaults, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	return masking.DraftRules(tables, defaults.Assign(tables))
+	return masking.DraftRules(tables, defaults.Probing(variedSample()).Assign(tables))
 }
 
 func TestDraftRules_LeaveThePlanWithNothingToAsk(t *testing.T) {
@@ -54,7 +54,7 @@ func TestDraftRules_LeaveThePlanWithNothingToAsk(t *testing.T) {
 
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err, "a rule the engine refuses to compile")
-	plan := masking.BuildPlan(tables, rs.Assign(tables), "")
+	plan := masking.BuildPlan(tables, rs.Probing(variedSample()).Assign(tables), "")
 	require.Empty(t, plan.Problems, "a drafted rule the plan cannot carry out:\n%s",
 		masking.DescribeProblems(plan.Problems))
 	require.Empty(t, plan.Unclassified, "a column the draft left for the plan to ask about")
@@ -81,13 +81,13 @@ func TestDraftRules_RestateTheDefaultsAndEmptyTheRest(t *testing.T) {
 	require.Contains(t, notes.Why, "Nothing recognised this column")
 	require.Contains(t, notes.Why, "until somebody says otherwise")
 	require.Equal(t, "empty_json", byColumn["public.users.preferences"].Transform)
-	require.Equal(t, "string_remap", byColumn["public.users.handle"].Transform,
+	require.Equal(t, "string_remap:shape", byColumn["public.users.handle"].Transform,
 		"nullify on a unique column makes every row collide")
-	require.Equal(t, "free_text", byColumn["public.users.tagline"].Transform,
+	require.Equal(t, "string_remap:shape", byColumn["public.users.tagline"].Transform,
 		"a column that cannot hold null cannot be nullified")
 	require.Equal(t, "each:free_text", byColumn["public.orders.tags"].Transform,
 		"a list of text is replaced element by element, not nulled and not kept")
-	require.Equal(t, "free_text", byColumn["public.orders.nickname"].Transform,
+	require.Equal(t, "string_remap:shape", byColumn["public.orders.nickname"].Transform,
 		"citext is text, and was once written down as a column to keep")
 
 	// Numbers, times and identifiers get no rule at all.

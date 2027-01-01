@@ -1,18 +1,18 @@
 A golden copy whose upload broke off halfway is saved as a complete one, so environments start with rows missing.
 
 diff --git a/engine/internal/golden/store_local.go b/engine/internal/golden/store_local.go
-index ac11ea85b..e878933cf 100644
+index 810b279cc..6b1da37da 100644
 --- a/engine/internal/golden/store_local.go
 +++ b/engine/internal/golden/store_local.go
-@@ -84,10 +84,7 @@ func (s *localStore) Put(ctx context.Context, name string, _ int64, body io.Read
+@@ -85,10 +85,7 @@ func (s *localStore) Put(ctx context.Context, name string, size int64, body io.R
  	}
  	defer func() { _ = os.Remove(tmp.Name()) }()
  
--	if _, err := io.Copy(tmp, body); err != nil {
+-	if _, err := io.Copy(tmp, exactly(body, size)); err != nil {
 -		_ = tmp.Close()
 -		return fmt.Errorf("golden: writing %s: %w", name, err)
 -	}
-+	_, err = io.Copy(tmp, body)
++	_, _ = io.Copy(tmp, exactly(body, size))
  	if err := tmp.Sync(); err != nil {
  		_ = tmp.Close()
  		return fmt.Errorf("golden: writing %s: %w", name, err)

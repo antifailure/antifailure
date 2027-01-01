@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/gate"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/userstate"
@@ -81,6 +83,11 @@ func place(dir func(string) (string, error), root string) (string, error) {
 	return at, nil
 }
 
+type savedRecord struct {
+	Record
+	Classified bool `json:"classified"`
+}
+
 // Save replaces the record of rec.Run.Environment. root is the directory that
 // holds antifailure.yaml. The caller has redacted rec.Run.
 func Save(root string, rec Record) error {
@@ -94,7 +101,7 @@ func Save(root string, rec Record) error {
 			rec.FromPage = append(rec.FromPage, i)
 		}
 	}
-	return write(root, file, rec)
+	return write(root, file, savedRecord{rec, true})
 }
 
 // write replaces one record. When it cannot, it removes the old one, which is no
@@ -113,7 +120,7 @@ func write(root, file string, what any) error {
 	file = filepath.Join(dir, file)
 	tmp := fmt.Sprintf("%s.%d", file, os.Getpid())
 	if err = privatefs.WriteFile(tmp, append(body, '\n')); err == nil {
-		err = os.Rename(tmp, file)
+		err = privatefs.Replace(tmp, file)
 	}
 	if err != nil {
 		_, _ = os.Remove(tmp), os.Remove(file)
@@ -138,10 +145,11 @@ func Load(root, environment string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	var rec Record
-	if err := json.Unmarshal(body, &rec); err != nil {
+	var saved savedRecord
+	if err := json.Unmarshal(body, &saved); err != nil {
 		return Record{}, fmt.Errorf("the record of the last run is damaged: %w", err)
 	}
+	rec := saved.Record
 	if rec.Format != format || rec.Run.Environment != environment {
 		return Record{}, fmt.Errorf("the record of the last run was written by another version, or for another branch")
 	}
@@ -151,7 +159,49 @@ func Load(root, environment string) (Record, error) {
 		}
 		rec.Run.Findings[i].FromPage = true
 	}
+	if !saved.Classified {
+		rec.restoreRehearsal()
+	}
 	return rec, nil
+}
+
+// Older reports could blame a partial copy both for stopping and for
+// differences in its records and plans. Keep the earlier measurements.
+func (rec *Record) restoreRehearsal() {
+	run := &rec.Run
+	changed := false
+	for i, f := range run.Findings {
+		if f.Rule != gate.RuleMigrationFailed || strings.HasPrefix(f.Title, "The migration hit the ") {
+			continue
+		}
+		if stop := insights.SavedInterruption(f.Detail); stop != "" {
+			run.Findings[i] = gate.InterruptedFinding(stop, f.Level)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if m := run.Migration; m != nil {
+		m.Interrupted = true
+		m.RecordNotes, m.RecordsCompared = nil, false
+	}
+	run.Findings = slices.DeleteFunc(run.Findings, func(f report.Finding) bool {
+		switch f.Rule {
+		case gate.RuleRecordLoss, gate.RuleRecordRemoval, gate.RuleRecordRewrite, gate.RuleRecordNotChecked, gate.RulePlanRegression:
+			return true
+		}
+		return false
+	})
+	rec.FromPage = nil
+	for i, f := range run.Findings {
+		if f.FromPage {
+			rec.FromPage = append(rec.FromPage, i)
+		}
+	}
+	if c := run.Conclusion; c != nil {
+		run.Conclusion = run.Conclude(report.Policy{CheckFailed: c.CheckFailed, Unevaluated: c.Unevaluated})
+	}
 }
 
 // Current reports whether the code is still what the record is about. A record

@@ -42,7 +42,7 @@ func newQueryCheck(
 	ctx context.Context, o changeReader, opts env.ChangeOptions, m *schema.Manifest, gate report.Policy, file string,
 ) queryCheck {
 	cfg := insights.Configure(m.Insights)
-	q := queryCheck{compares: file == "" && m.Database != nil && cfg.Enabled && cfg.QueryRegression &&
+	q := queryCheck{compares: file == "" && m.HasPostgres() && cfg.Enabled && cfg.QueryRegression &&
 		gate.QueryRegression != report.LevelIgnore}
 	profile, err := o.Change(ctx, opts)
 	switch {
@@ -93,6 +93,10 @@ func (q *queryCheck) findings(
 	load bool, clean func(string) string,
 ) []report.Finding {
 	if !q.compares {
+		return nil
+	}
+	// Query counts cover only the time spent running tasks.
+	if declaredWorkflows(m) == 0 && test != nil && len(test.Results) == 0 && held.twin != nil && len(held.twin.Workflows) == 0 {
 		return nil
 	}
 	if why := q.notComparable(run, m, held, test, load); why != "" {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeSetup, stillConnecting, type RepositorySetup } from "./setup.ts";
+import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "./setup.ts";
 
 function row(over: Partial<RepositorySetup>): RepositorySetup {
   return {
@@ -65,6 +65,24 @@ test("a state this console does not know is shown as it arrived, not hidden", ()
   const line = describeSetup(row({ state: "waiting_for_something" }));
   assert.equal(line.label, "waiting for something");
   assert.equal(line.tone, "neutral");
+});
+
+test("a setup pull request that was closed says how to go on", () => {
+  const line = describeSetup(row({ state: "closed", pull_request_number: 7, pull_request_url: "https://github.test/pull/7" }));
+  assert.equal(line.label, "Pull request #7 closed");
+  assert.equal(line.href, "https://github.test/pull/7");
+  assert.match(line.detail!, /Reopen and merge/);
+});
+
+test("the pull request to merge is an open one, in the repository that was asked about", () => {
+  const open = (repository: string, n: number | null) =>
+    row({ repository, state: "opened", pull_request_number: n, pull_request_url: n === null ? null : `https://github.test/${n}` });
+  assert.equal(toMerge([]), null);
+  assert.equal(toMerge([{ ...open("a/one", 1), state: "present" }, { ...open("a/one", 1), state: "closed" }, open("a/two", null)]), null);
+  const rows = [{ ...open("a/one", 1), state: "present" }, open("a/two", 2), open("a/three", 3)];
+  assert.deepEqual(toMerge(rows), { number: 2, url: "https://github.test/2" });
+  assert.deepEqual(toMerge(rows, "a/three"), { number: 3, url: "https://github.test/3" });
+  assert.equal(toMerge(rows, "a/one"), null);
 });
 
 test("the card shows while any repository is not yet checked", () => {

@@ -292,6 +292,30 @@ func TestAColumnAddedByAMigrationIsReported(t *testing.T) {
 	columns := findingsOfKind(res, oracle.KindColumns)
 	require.Len(t, columns, 1)
 	require.Equal(t, "the candidate adds currency", columns[0].Detail)
+	require.Equal(t, oracle.Minor, columns[0].Severity)
+}
+
+// Only a table that gained columns and lost nothing is minor. Something the old
+// version could read being gone stays major, also when a new column came with it.
+func TestALostOrRetypedColumnStaysMajor(t *testing.T) {
+	for name, change := range map[string]string{
+		"dropped": `ALTER TABLE orders DROP COLUMN total_cents`,
+		"retyped": `ALTER TABLE orders ALTER COLUMN total_cents TYPE text`,
+		"renamed": `ALTER TABLE orders RENAME COLUMN total_cents TO total`,
+		"both":    `ALTER TABLE orders ALTER COLUMN total_cents TYPE text, ADD COLUMN currency text`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, c := twoBranches(t, ordersSchema)
+			exec(t, c, change)
+			res := oracle.Compare(oracle.Input{
+				BaselineAfter:  capture(t, b, oracle.DatabaseOptions{}),
+				CandidateAfter: capture(t, c, oracle.DatabaseOptions{}),
+			})
+			columns := findingsOfKind(res, oracle.KindColumns)
+			require.Len(t, columns, 1)
+			require.Equal(t, oracle.Major, columns[0].Severity)
+		})
+	}
 }
 
 // The phase attribution is the reason two snapshots per side are taken. A row

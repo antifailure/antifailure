@@ -259,6 +259,19 @@ const (
 	// This app copy's database is in use by another checkout ({checkout}).
 	// Its lease expires at {expiry}.
 	AFDB051 Code = "AF-DB-051"
+	// Antifailure could not reach {target} ({detail}).
+	AFDB052 Code = "AF-DB-052"
+	// The sessions of real people could not be removed from the copy of
+	// the database, so the copy is not used: {reason}
+	AFDB053 Code = "AF-DB-053"
+	// People would have to wait while this migration runs: {detail}
+	AFDB054 Code = "AF-DB-054"
+	// Nobody can say what people would notice while this migration runs:
+	// {detail}
+	AFDB055 Code = "AF-DB-055"
+	// The version of your app that runs today gives errors when this
+	// migration runs: {detail}
+	AFDB056 Code = "AF-DB-056"
 
 	// Detection
 	// No application could be found in {path}.
@@ -634,6 +647,8 @@ const (
 	AFWLD013 Code = "AF-WLD-013"
 	// The workload did not finish: {detail}
 	AFWLD014 Code = "AF-WLD-014"
+	// Antifailure could not write the result file at {path} ({detail}).
+	AFWLD015 Code = "AF-WLD-015"
 )
 
 // catalog is the generated lookup table.
@@ -1502,6 +1517,51 @@ var catalog = map[Code]Entry{
 		Retryable: false,
 		ExitCode:  ExitFailure,
 	},
+	AFDB052: {
+		Code:      AFDB052,
+		Area:      "DB",
+		Message:   "Antifailure could not reach {target} ({detail}).",
+		NextStep:  "Run the command again. If it fails again, check that the database is running and that this machine can reach it.",
+		Docs:      "providers/databases",
+		Retryable: false,
+		ExitCode:  ExitProvider,
+	},
+	AFDB053: {
+		Code:      AFDB053,
+		Area:      "DB",
+		Message:   "The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}",
+		NextStep:  "Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.",
+		Docs:      "guides/personas",
+		Retryable: false,
+		ExitCode:  ExitFailure,
+	},
+	AFDB054: {
+		Code:      AFDB054,
+		Area:      "DB",
+		Message:   "People would have to wait while this migration runs: {detail}",
+		NextStep:  "The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.",
+		Docs:      "concepts/insights",
+		Retryable: false,
+		ExitCode:  ExitTestFailure,
+	},
+	AFDB055: {
+		Code:      AFDB055,
+		Area:      "DB",
+		Message:   "Nobody can say what people would notice while this migration runs: {detail}",
+		NextStep:  "Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.",
+		Docs:      "concepts/insights",
+		Retryable: true,
+		ExitCode:  ExitVerification,
+	},
+	AFDB056: {
+		Code:      AFDB056,
+		Area:      "DB",
+		Message:   "The version of your app that runs today gives errors when this migration runs: {detail}",
+		NextStep:  "Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.",
+		Docs:      "concepts/insights",
+		Retryable: false,
+		ExitCode:  ExitTestFailure,
+	},
 	AFDET001: {
 		Code:      AFDET001,
 		Area:      "DET",
@@ -1722,7 +1782,7 @@ var catalog = map[Code]Entry{
 		Code:      AFGH003,
 		Area:      "GH",
 		Message:   "Nothing ran, because of the fork policy on the base branch. {detail}",
-		NextStep:  "Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.",
+		NextStep:  "On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.",
 		Docs:      "getting-started/pull-requests",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -2743,5 +2803,14 @@ var catalog = map[Code]Entry{
 		Docs:      "concepts/workloads",
 		Retryable: true,
 		ExitCode:  ExitInterruptedClean,
+	},
+	AFWLD015: {
+		Code:      AFWLD015,
+		Area:      "WLD",
+		Message:   "Antifailure could not write the result file at {path} ({detail}).",
+		NextStep:  "Choose an existing folder where you can create files.",
+		Docs:      "concepts/workloads",
+		Retryable: false,
+		ExitCode:  ExitFailure,
 	},
 }

@@ -136,7 +136,7 @@ func (s *Store) Save(c Credential) error {
 	if err := privatefs.WriteFile(tmp, append(body, '\n')); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := privatefs.Replace(tmp, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil

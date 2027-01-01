@@ -211,7 +211,7 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 func (e *Engine) assemble(tool string, body *ResultBody, copied *copyDoc) storedResult {
 	return storedResult{
 		Tool: tool, Summary: body.Summary, Findings: body.Findings,
-		Metrics: boundMetrics(body.Metrics), Evidence: body.Evidence,
+		Metrics: boundMetrics(body.Metrics), Evidence: append(body.Evidence, body.Findings.more...),
 		Detail: encodeDetail(body.Detail), Security: body.Security, Copy: copied,
 	}
 }

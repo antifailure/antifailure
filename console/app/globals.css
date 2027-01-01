@@ -497,3 +497,29 @@ body {
   background-color: #14130f;
   color: rgb(214, 211, 201);
 }
+
+@media print {
+  body:has(.change-record) :is(aside, header[data-surface="inverted"], dialog, nav) {
+    display: none !important;
+  }
+
+  body:has(.change-record) div:has(> main) {
+    display: block;
+  }
+
+  .change-record section {
+    display: block;
+  }
+
+  .change-record :is(h1, h2, summary) {
+    break-after: avoid;
+  }
+
+  .change-record p {
+    break-inside: avoid;
+  }
+
+  .change-record details::details-content {
+    content-visibility: visible;
+  }
+}

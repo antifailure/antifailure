@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // What a run tells the control plane about each of its checks, so that the next
@@ -297,8 +299,10 @@ func (r Run) places(f Finding) []string {
 		} else if c != nil && len(c.Kinds) > 0 {
 			return distinct(c.Kinds)
 		}
-	case "egress_surprise", "egress_unsubstituted_credential", "migration_rewrite":
+	case "egress_surprise", "egress_unsubstituted_credential":
 		return strings.Split(f.Where, ", ")
+	case "migration_rewrite":
+		return coverage.SplitNames(f.Where)
 	case "load_regression":
 		if l := r.Load; l != nil && len(l.Regressed) > 0 {
 			return distinct(l.Regressed)
@@ -388,7 +392,7 @@ func (r Run) looked(opts HistoryOptions) []string {
 	on := func(l Level) bool { return l == LevelFail || l == LevelWarn }
 	p := opts.Policy
 	var out []string
-	if v := r.Verification; v != nil && v.Unavailable == "" && on(p.Masking) && len(v.Unread) <= maxUnread {
+	if v := r.Verification; v != nil && v.Columns > 0 && v.RowsSampled > 0 && v.Unavailable == "" && on(p.Masking) && len(v.Unread) <= maxUnread {
 		out = append(out, lookedMasking)
 	}
 	if r.Cleanup != nil && r.Cleanup.Error == "" && on(p.Cleanup) {
@@ -410,7 +414,7 @@ func (r Run) looked(opts HistoryOptions) []string {
 	if r.Egress != nil && on(p.EgressSurprise) {
 		out = append(out, lookedEgress)
 	}
-	if m := r.Migration; m != nil && m.Tool != "" {
+	if m := r.Migration; m != nil && m.Tool != "" && !m.Interrupted {
 		for rule, on := range map[string]bool{
 			"migration_failed":  on(p.MigrationFailed),
 			"migration_rewrite": on(p.MigrationRewrite),
@@ -493,7 +497,8 @@ func (c *Comparison) sentences(checks []HistoryCheck) string {
 	places := map[string][]string{}
 	for _, check := range checks {
 		said := c.sentence(check.Key)
-		if check.Of.NewHere {
+		// A past run may have missed a problem both copies showed today.
+		if check.Of.NewHere || check.Of.Older && c.Relations[check.Key] != "known" {
 			said = ""
 		} else if check.Of.Uncompared && c.Relations[check.Key] == "known" {
 			did := " This service already crashed "

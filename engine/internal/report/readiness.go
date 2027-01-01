@@ -62,16 +62,22 @@ func (r Run) blockers() int {
 func (r Run) because(answer readiness) string {
 	switch answer {
 	case ready:
+		if slices.Contains(r.Notes, VisitorLimit) {
+			return r.Headline() + " The page checks covered visitors only."
+		}
 		return r.Headline()
 	case notReady:
 		var parts []string
 		if n := len(r.workflowsWith(VerdictFail)); n > 0 {
 			parts = append(parts, plural(n, "task", "tasks")+" failed")
 		}
+		if n := r.blockingChecks(); n > 0 {
+			parts = append(parts, plural(n, "check", "checks")+" failed")
+		}
 		if n := r.InvariantsViolated(); n > 0 {
 			parts = append(parts, plural(n, "data rule", "data rules")+" did not hold")
 		}
-		if n := len(r.findingsAt(LevelFail, false)); n > 0 {
+		if n := r.otherProblems(); n > 0 {
 			noun := []string{"problem", "problems"}
 			if len(parts) > 0 {
 				noun = []string{"other problem", "other problems"}
@@ -90,8 +96,62 @@ func (r Run) because(answer readiness) string {
 	}
 	// A warning or a flaky workflow outranks a gap in Verdict, so its headline
 	// says nothing about the gap.
+	if n := r.allowedChecks(); n > 0 {
+		return checksAllowed(n) + ", and some checks have no answer." + notAPass
+	}
 	return "Nothing failed, but some checks have no answer." + notAPass
 }
+
+// blockingChecks counts the failed checks that stop the merge. One finding stands
+// for all of them, so counting findings made one problem out of six failed checks.
+func (r Run) blockingChecks() int {
+	if !slices.ContainsFunc(r.findingsAt(LevelFail, false), isCheckFailed) {
+		return 0
+	}
+	return r.checksWith(VerdictFail)
+}
+
+// allowedChecks counts the failed checks that the policy lets through.
+func (r Run) allowedChecks() int { return r.checksWith(VerdictFail) - r.blockingChecks() }
+
+// checksAllowed says that checks failed in a run that does not fail for them.
+func checksAllowed(n int) string {
+	return plural(n, "check", "checks") + " failed, which policy.check_failed allows"
+}
+
+// otherProblems counts the findings that stop the merge, without the one that
+// stands for checks which are counted by themselves.
+func (r Run) otherProblems() int {
+	n := len(r.findingsAt(LevelFail, false))
+	if r.blockingChecks() > 0 {
+		n--
+	}
+	return n
+}
+
+// otherWarnings is the warnings without the one that stands for failed checks,
+// which are counted by themselves.
+func (r Run) otherWarnings() []Finding {
+	if r.allowedChecks() == 0 {
+		return r.warnings()
+	}
+	return slices.DeleteFunc(r.warnings(), isCheckFailed)
+}
+
+// withWarnings ends a sentence with the warnings. A question is no warning and is
+// asked above the fold, so a run can have the verdict warn and none to count.
+func (r Run) withWarnings() string {
+	n := len(r.otherWarnings())
+	switch {
+	case n == 0:
+		return "."
+	case n < len(r.warnings()):
+		return ", with " + plural(n, "other warning", "other warnings") + "."
+	}
+	return ", with " + plural(n, "warning", "warnings") + "."
+}
+
+func isCheckFailed(f Finding) bool { return f.Rule == ruleCheckFailed }
 
 func (r Run) workflowsWith(verdict string) []Workflow {
 	var out []Workflow
@@ -115,6 +175,18 @@ func (r Run) findingsAt(level Level, unlooked bool) []Finding {
 	return out
 }
 
+// notCompared counts the problems on the pages that would stop the merge and that
+// nobody looked for on the target branch.
+func (r Run) notCompared() int {
+	n := 0
+	for _, f := range r.findingsAt(LevelFail, true) {
+		if f.NotChecked && strings.HasPrefix(f.Rule, "ui.") {
+			n++
+		}
+	}
+	return n
+}
+
 // tally is the one line of counts: what was checked and how it came out, what was
 // meant to run and did not, and what a healthy run leaves out as well. The last
 // two are kept apart. A run where every check finished used to say that five
@@ -136,9 +208,10 @@ func (r Run) tally() string {
 	count(&did, r.checksWith(VerdictFail), "check failed", "checks failed")
 	count(&did, r.invariantsHeld(), "data rule held", "data rules held")
 	count(&did, r.InvariantsViolated(), "data rule did not hold", "data rules did not hold")
-	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
+	count(&did, r.otherProblems(), "problem found", "problems found")
 	count(&did, len(r.asked()), "question to answer", "questions to answer")
-	count(&did, len(r.warnings()), "warning", "warnings")
+	count(&did, len(r.otherWarnings()), "warning", "warnings")
+	count(&did, len(r.olderProblems()), "older problem", "older problems")
 
 	// One phrase for each sort of gap, in the order the gaps come.
 	total := map[string]int{}
@@ -178,6 +251,8 @@ func (r Run) tally() string {
 	line := "**Checked:** nothing."
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."
+	} else if r.Migration != nil && r.Migration.TotalMS > 0 {
+		line = "**Checked:** the migration ran on the copy."
 	}
 	if len(not) > 0 {
 		line += " **Not checked:** " + strings.Join(not, "; ") + "."

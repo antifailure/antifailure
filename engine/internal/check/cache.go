@@ -12,14 +12,17 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
@@ -541,7 +544,7 @@ func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), entryPath(dir, e.Name))
+	return privatefs.Replace(tmp.Name(), entryPath(dir, e.Name))
 }
 
 // forgetEntry removes a check's entry after a failure. A failure is a result the
@@ -699,6 +702,14 @@ func (r *Runner) envRefusal(s Spec) string {
 		return r.EnvBlocked
 	}
 	for _, name := range s.Env {
+		for _, secret := range slices.Sorted(maps.Keys(r.RefusedBy)) {
+			if isRefusedName(name, []string{secret}) {
+				return fmt.Sprintf(
+					"the check names %s in env, which %s on the base branch uses as a secret or without a value, so it was not run; "+
+						"give the check a variable with a name of its own, or give this one a value in that file if it is no secret",
+					name, r.RefusedBy[secret])
+			}
+		}
 		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
 			return fmt.Sprintf(
 				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)

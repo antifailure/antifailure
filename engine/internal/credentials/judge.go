@@ -195,7 +195,7 @@ const emulatorKey = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6" +
 // inTest moves a private key nobody can name, in a test file, to its own key.
 // A Google service account key says whose it is, so it stays where it was.
 func inTest(key report.PolicyKey, f livekey.Finding, path string) report.PolicyKey {
-	if f.Provider == "Private key" && change.SurfaceOf(path, nil) == change.SurfaceTest {
+	if f.Provider == privateKey && change.SurfaceOf(path, nil) == change.SurfaceTest {
 		return KeyTestPrivateKey
 	}
 	return key

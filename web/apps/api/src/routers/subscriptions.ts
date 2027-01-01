@@ -32,6 +32,7 @@ import { sql } from 'drizzle-orm'
 import { router, orgProcedure, audit, type OrgContext } from '../trpc.ts'
 import { killSwitch, killedMessage } from '../flags.ts'
 import { attachCustomer, readBillingState, reconcile } from '../billing/store.ts'
+import { planPrices } from '../billing/prices.ts'
 import { ENTITLING_STATUSES, LIVE_STATUSES, PAID_PLANS, type PaidPlan } from '../billing/plans.ts'
 import { StripeError, type StripeSubscription } from '../billing/stripe.ts'
 import { checkoutOnce, closeOpenCheckouts } from '../billing/checkout.ts'
@@ -230,21 +231,17 @@ export const subscriptionsRouter = router({
     const state = await c.pool.withTenant(c.tenant, async (db) =>
       readBillingState(db, c.actor.orgId),
     )
+    // A missing quote leaves checkout available for every plan sold here.
+    const plans = PAID_PLANS.filter(
+      (plan) => c.stripe?.config.prices[plan] && (!c.hostedRequiredPlan || plan === c.hostedRequiredPlan),
+    )
     return {
       ...state,
       /** Whether this control plane can take money at all, so a screen can say
        *  so rather than showing a button that always fails. */
       configured: c.stripe !== null,
-      // Only the plans this installation can actually SELL, which is the same
-      // rule the comment above states and was not applying. It listed every
-      // paid plan whether or not a price existed for it, so a control plane
-      // with no Enterprise price rendered a "Subscribe to enterprise" button
-      // that reached checkout and was refused every single time.
-      plans: PAID_PLANS.filter(
-        (plan) =>
-          Boolean(c.stripe?.config.prices[plan]) &&
-          (c.hostedRequiredPlan ? plan === c.hostedRequiredPlan : true),
-      ),
+      plans,
+      prices: await planPrices(c.stripe, plans, c.clock),
       /**
        * Paid plans this control plane knows but does not sell here, because it
        * takes money and no price is configured for them. Named separately so a

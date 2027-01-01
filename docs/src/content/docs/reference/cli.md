@@ -1085,6 +1085,10 @@ af insights --save baseline.json
 af insights --baseline baseline.json
 ```
 
+Subcommands:
+
+- [`af insights live`](#af-insights-live) See what your users would notice while a migration runs.
+
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--against` | - | Commit of the previous release, overriding antifailure.yaml. |
@@ -1094,6 +1098,42 @@ af insights --baseline baseline.json
 | `--no-rehearsal` | `false` | Skip running the migrations. No temporary database is made. |
 | `--runner` | - | Path to the runner's entry point. |
 | `--save` | - | Save this report to compare with later. |
+
+### `af insights live`
+
+See what your users would notice while a migration runs.
+
+Starts the release that runs today on a copy of your safe database copy, opens
+its pages all the time, and runs your new migrations meanwhile. Then it says
+which pages stood still or failed, for how long, and which tables were closed.
+
+It opens the start pages of your workflows and the GET routes of your load block,
+as a visitor who is not signed in. Name other pages with --route. Your app copy
+has to be up: run af up first.
+
+A page or a table that stops for longer than policy.migration_lock.fail_ms in
+antifailure.yaml fails, which is 2 seconds unless you change it.
+
+This is one run on one computer, and the times differ from run to run. On a copy
+with fewer rows than production a migration is quicker than it will be there.
+
+Exits 8 when people would wait too long or get errors, 5 when the migration
+fails, and 7 when nobody can tell.
+
+```
+af insights live [flags]
+```
+
+```
+# Open the pages of today's release while your migrations run.
+af insights live
+af insights live --route /orders --route /products
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--against` | - | Commit of the release that runs today, overriding antifailure.yaml. |
+| `--route` | - | Page to open, such as /orders. Give it more than once for more pages. |
 
 ### `af invariants`
 
@@ -1499,16 +1539,17 @@ Subcommands:
 
 Mask the data in this app copy's database.
 
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 
 ```
 af mask apply [flags]
 ```
 
 ```
-# Overwrite this app copy's data. This cannot be undone.
+# Mask an unmasked branch. This cannot be undone.
 af mask apply
 ```
 
@@ -1582,9 +1623,11 @@ Reads your database schema and writes masking.yaml, with one rule per column. It
 uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.
 
@@ -2333,6 +2376,11 @@ runs your tests.
 You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
+
+Without access to production, answer no and give a command that creates your
+tables and fills them with test data. It is saved as database.seed. Without a
+terminal, pass it with --answer. If production is named but has no value here,
+setup uses a masked copy that is already on this machine.
 
 --yes accepts the default for every question that has one. If a question has no
 default, or a column needs a decision about personal details, it stops and prints

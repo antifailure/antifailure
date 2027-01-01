@@ -11,6 +11,7 @@
 // way past it. A proxy is asked every time, by the browser's network code.
 
 import { writeSync } from 'node:fs';
+import { connect } from 'node:net';
 import type { BrowserContext, Page, Request, Response } from 'playwright';
 
 /** What the engine sends. */
@@ -18,6 +19,8 @@ export interface GateDoc {
   readonly proxy: string;
   /** The engine opens a separate pipe for same-origin page visits. */
   readonly pages?: string;
+  /** The same pipe also takes the addresses with an id that a person was shown. */
+  readonly seen?: boolean;
   /** username and password are new for each run. Whoever cannot say them is not this
    *  browser, and is refused. */
   readonly username?: string;
@@ -83,6 +86,31 @@ export async function introduce(page: Page): Promise<void> {
   await page.evaluate((at) => fetch(at, { mode: 'no-cors' }).then(() => undefined, () => undefined), GATE_ITSELF).catch(() => undefined);
 }
 
+/** askSidecar is what the sidecar answers to one request that names no host. Its server
+ *  refuses that before any rule is asked, so nothing is written into the log of what the
+ *  application tried to reach. */
+function askSidecar(gate: GateDoc): Promise<string> {
+  const { hostname, port } = new URL(gate.proxy);
+  const said = Buffer.from(`${gate.username ?? ''}:${gate.password ?? ''}`).toString('base64');
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = connect({ host: hostname, port: Number(port), timeout: 5_000 });
+    socket.on('data', (d) => { answer += String(d); }).on('timeout', () => socket.destroy())
+      .on('error', () => undefined).on('close', () => resolve(answer));
+    socket.write(`GET http://sidecar.antifailure.invalid/ HTTP/1.1\r\nProxy-Authorization: Basic ${said}\r\nConnection: close\r\n\r\n`);
+  });
+}
+
+/** environmentGone is whether the containers beside the application are gone as well:
+ *  Docker stopped, or the environment was taken down. The engine's gate reaches the
+ *  sidecar in its container, and says "unavailable" when it cannot. Asked twice,
+ *  because a busy machine can lose one. Without a gate nobody can tell. */
+export async function environmentGone(): Promise<boolean> {
+  if (!current) return false;
+  const gone = (answer: string) => /^HTTP\/1\.1 502 /.test(answer) && /^X-Antifailure-Decision: unavailable\r$/im.test(answer);
+  return gone(await askSidecar(current)) && gone(await askSidecar(current));
+}
+
 /** ownAddress is whether an address is the application's own, host and port. With no
  *  gate there is nothing to tell it by, and every address is. */
 export function ownAddress(url: string): boolean {
@@ -91,6 +119,14 @@ export function ownAddress(url: string): boolean {
   try { u = new URL(url); } catch { return true; /* about:blank is nobody else's. */ }
   if (!/^(?:https?|wss?):$/.test(u.protocol)) return true;
   return current.own.includes(`${u.hostname.toLowerCase()}:${u.port || (/^(?:https|wss):$/.test(u.protocol) ? '443' : '80')}`);
+}
+
+/** insideApp is whether an address belongs to the application at origin: the same
+ *  origin, or one the engine names as its own. Without a gate only the first counts. */
+export function insideApp(origin: string, url: string): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  return /^https?:$/.test(u.protocol) && (u.origin === origin || (current !== undefined && ownAddress(url)));
 }
 
 /** refusedByGate is whether an answer is the gate's own refusal. An application can
@@ -135,6 +171,12 @@ export function names(error: string, script: string): boolean {
   if (!m) return false;
   const name = m[1] === '$' ? 'jquery' : m[1]!.toLowerCase();
   return name.length > 1 && script.toLowerCase().includes(name);
+}
+
+/** tellEngine writes to the private pipe, and not to stdout, which a caller may keep. */
+export function tellEngine(lines: readonly object[]): void {
+  if (!current?.seen) return;
+  try { for (const line of lines) writeSync(3, JSON.stringify(line) + '\n'); } catch { /* The engine closed the pipe. */ }
 }
 
 // Only the workflow job receives a private pipe. Read cookies after

@@ -410,13 +410,13 @@ func TestEveryDeclaredSetResolves(t *testing.T) {
 // The lint rules are the reason this exists, so their real size is asserted
 // here rather than only read. A test that reads the same file the tool reads
 // proves they agree and nothing else.
-func TestLintRulesAreSeventeen(t *testing.T) {
+func TestLintRulesAreEighteen(t *testing.T) {
 	got, err := goSet(filepath.Join("..", "..", "engine", "internal", "insights", "lint.go"), constType, "Rule")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 17 {
-		t.Fatalf("%d lint rules, want 17. If a rule was added, the documentation "+
+	if len(got) != 18 {
+		t.Fatalf("%d lint rules, want 18. If a rule was added, the documentation "+
 			"and this number both need it", len(got))
 	}
 }
@@ -555,27 +555,27 @@ func TestDeclaredReachabilityResolves(t *testing.T) {
 // A markdown table row carries the same number of cells as its header, and a
 // row that does not is two rows welded onto one line.
 //
-// This is not hypothetical and it is not cosmetic. Merging w-monolabel joined
-// the "8.9 Design system" and "8.10 Deployment" rows of STATUS.md into a single
-// line. The table then read 8.8, 8.9, 8.11 and the Deployment row did not exist
-// as a row at all. Nothing noticed, because the file still parsed as a table
-// and the defect is invisible in a diff of two lines that are each several
-// thousand characters long.
+// This is not hypothetical and it is not cosmetic. A merge once joined two rows
+// of a table in this repository into a single line, and one of them stopped
+// existing as a row at all. Nothing noticed, because the file still parsed as a
+// table and the defect is invisible in a diff of two long lines.
 //
 // What makes it worth a gate rather than a rule people follow during a merge:
-// the arithmetic that identified it was 1885 + 4799 = 6684 against a single
-// line of 6685, which proves the file lost exactly one newline and no content.
-// A resolution that drops a clause is at least legible in review. A resolution
+// a resolution that drops a clause is at least legible in review. A resolution
 // that drops a line break is not, and no amount of care during a merge finds
 // it. Counting cells does, every time, in a few lines.
-func TestEveryPlanTableRowHasItsHeadersCellCount(t *testing.T) {
-	root := filepath.Join("..", "..")
-	docs, err := filepath.Glob(filepath.Join(root, "docs", "plan", "*.md"))
+func TestEveryDocumentTableRowHasItsHeadersCellCount(t *testing.T) {
+	root := filepath.Join("..", "..", "docs", "src", "content", "docs")
+	var docs []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(path) == ".md" {
+			docs = append(docs, path)
+		}
+		return err
+	})
 	if err != nil || len(docs) == 0 {
-		t.Fatalf("no plan documents found to check: %v", err)
+		t.Fatalf("no documentation pages found to check: %v", err)
 	}
-	more, _ := filepath.Glob(filepath.Join(root, "docs", "plan", "notes", "*.md"))
-	docs = append(docs, more...)
 
 	checked := 0
 	for _, path := range docs {
@@ -606,14 +606,19 @@ type weldedRow struct {
 
 // weldedRows returns every row whose cell count differs from the header of the
 // table it is in. A table is a run of consecutive lines starting with "|"; the
-// header is its first line and the delimiter row beneath it is skipped.
+// header is its first line and the delimiter row beneath it is skipped. Fenced
+// code is not a table: a shell pipeline in one can start a line with "|".
 func weldedRows(md string) []weldedRow {
 	var out []weldedRow
 	lines := strings.Split(md, "\n")
 	want, row := 0, 0
+	fenced := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "|") {
+		if strings.HasPrefix(trimmed, "```") {
+			fenced = !fenced
+		}
+		if fenced || !strings.HasPrefix(trimmed, "|") {
 			want, row = 0, 0
 			continue
 		}
@@ -639,7 +644,7 @@ func weldedRows(md string) []weldedRow {
 
 // countCellBoundaries counts the pipes that divide cells, which is not the same
 // as counting pipes. GFM treats a pipe preceded by an odd number of backslashes
-// as literal content, and STATUS.md carries one in a code span:
+// as literal content, and a code span can carry one:
 // `af model set\|show\|test\|rm`. Counting raw pipes called that row welded,
 // and a gate whose findings are not all real gets ignored along with its true
 // ones.
@@ -667,6 +672,14 @@ func TestAWeldedRowIsCaught(t *testing.T) {
 	if bad := weldedRows(good); len(bad) != 0 {
 		t.Fatalf("a well formed table was reported: %+v", bad)
 	}
+	pipeline := "```sh\ncat plan.json\n| jq .a\n| \"x | y\"\n```\n"
+	if bad := weldedRows(pipeline); len(bad) != 0 {
+		t.Fatalf("a shell pipeline in a code fence was read as a table: %+v", bad)
+	}
+	// And the fence closes, or everything after the first one goes unread.
+	if bad := weldedRows(pipeline + "| a | b |\n| --- | --- |\n| 1 | 2 | 3 |\n"); len(bad) != 1 {
+		t.Fatalf("a welded row after a code fence was missed: %+v", bad)
+	}
 
 	welded := "| a | b |\n| --- | --- |\n| 8.9 Design | built || 8.10 Deploy | written |\n"
 	bad := weldedRows(welded)
@@ -680,7 +693,7 @@ func TestAWeldedRowIsCaught(t *testing.T) {
 
 // The escape has to hold in both directions, because the fix for a false
 // finding is the usual way a gate quietly stops catching the real thing.
-// STATUS.md documents `af model set\|show\|test\|rm`, whose three escaped pipes
+// A cell holding `af model set\|show\|test\|rm` has three escaped pipes that
 // GFM renders as text; a row carrying them is not welded. A pipe behind an
 // escaped backslash still divides a cell, so parity is what decides it rather
 // than the presence of a backslash.

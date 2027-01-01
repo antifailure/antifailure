@@ -5,6 +5,7 @@ import { limitCalls } from '../src/ui/limit.ts';
 import { habits } from '../src/ui/habits.ts';
 import { sense } from '../src/ui/sense.ts';
 import { Watch } from '../src/ui/watch.ts';
+import { emptyWindow, tabOf } from './fixtures/window.ts';
 
 // Small pages of my own for the rules the hard fixture has no page for. Each has
 // a neighbour that does the same thing properly.
@@ -16,8 +17,8 @@ const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 async function on(...of: Parameters<typeof run>): Promise<string[]> { return (await run(...of)).kinds; }
 async function run(check: typeof habits | typeof sense, body: string, api: (path: string, method: string, data: string) => string = () => '{}'): Promise<{ kinds: string[]; missing: string }> {
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
-    const v = o.viewport; const c = await browser.newContext(v ? { viewport: { width: v.width, height: v.height }, isMobile: true, hasTouch: true } : {}); c.setDefaultTimeout(4_000);
-    const pw = await c.newPage(); limitCalls(pw); const said: string[] = [];
+    const v = o.viewport; const c = await emptyWindow(browser, v ? { viewport: { width: v.width, height: v.height }, isMobile: true, hasTouch: true } : {}); c.setDefaultTimeout(4_000);
+    const pw = await tabOf(c); limitCalls(pw); const said: string[] = [];
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return u.pathname.startsWith('/api') ? r.fulfill({ contentType: 'application/json', body: api(u.pathname + u.search, r.request().method(), said.join() + (r.request().postData() ?? '')) }).then(() => { said.push(r.request().postData() ?? ''); }) : r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title><meta name="viewport" content="width=device-width"></head><body><main tabindex="-1">${body}</main></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
@@ -41,6 +42,13 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     placeholder_text: [sense, ...['120/n', 'n?120/n:0'].map((v) => `<h1>Report</h1><label>Place <select id="p" name="p"><option value="4">North</option><option value="0">Harbor</option></select></label><p id="o">Average: $30</p><script>p.onchange=()=>{const n=Number(p.value);o.textContent='Average: '+(n||${v === '120/n' ? 'true' : 'false'}?(n?120/n:NaN):'none yet')}</script>`) as [string, string]],
   };
   for (const [kind, [check, bad, fine]] of Object.entries(cases)) test(kind, { timeout: 60_000 }, async () => { const [a, b] = await Promise.all([on(check, bad), on(check, fine)]); assert.deepEqual([a, b], [bad ? [kind] : [], []]); });
+
+  // The field for a code writes in capitals and keeps eight letters. A "/" that takes the focus leaves the beginning as it was typed.
+  test('a field that writes in its own way has swallowed nothing, and a shortcut in the middle has', { timeout: 60_000 }, async () => {
+    const own = '<h1>Go</h1><label>Code <input id="t"></label><script>t.oninput=()=>{const v=t.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,8);t.value=v.length>4?v.slice(0,4)+"-"+v.slice(4):v}</script>';
+    const taken = '<h1>Go</h1><label>Title <input id="t"></label><label>Find <input id="q"></label><script>t.onkeydown=e=>{if(e.key==="/"){e.preventDefault();q.focus()}}</script>';
+    assert.deepEqual([await on(habits, own), await on(habits, taken)], [[], ['typing_swallowed']]);
+  });
 
   // The same tab goes to the page four times, and n says which visit it is.
   const MOVES = '<style>@keyframes in{to{opacity:1}}.in{opacity:0}@media (prefers-reduced-motion:no-preference){.in{animation:in .1s forwards}}</style>';

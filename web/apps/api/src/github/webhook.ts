@@ -25,7 +25,9 @@ import type { Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
 import type { Analytics } from '../analytics/record.ts'
 import type { GitHubClient } from '../auth/github.ts'
+import { connectSignupOrganization } from '../auth/provision.ts'
 import { grantMembership } from '../auth/signin.ts'
+import { decideSignIn } from '../extensions.ts'
 import { verifySignature } from './app.ts'
 import { slugFor } from '../slug.ts'
 import { requestSetups, retryRefusedSetups } from './setup.ts'
@@ -265,6 +267,11 @@ async function handleCoverage(
       throw new Error(`installation ${id} is not on ${login} at GitHub, so nothing was recorded for it`)
     }
     const suspended = state === 'suspended'
+    if (event === 'installation' && action === 'created' && deps.github) {
+      await connectSignupOrganization(pool, clock, deps.github, {
+        installationId: id, account, sender: payload.sender as Sender | undefined,
+      })
+    }
     orgId = await rememberInstallation(pool, clock, account, id, deps.analytics, { suspended, version })
     if ((await isSuspended(pool, login, id)) !== suspended) orgId = null
   }
@@ -941,13 +948,35 @@ async function adoptInstaller(
   // organization they are looking at because a colleague installed the App
   // somewhere else. own_sessions is the policy that permits this: it is their
   // own session, and the tenant is one they now belong to.
+  //
+  // The organization may ask for company sign-in, so each way of signing in is put
+  // to its policy, as it is when somebody opens an organization themselves. A
+  // session whose way is unknown, refused or could not be checked stays outside.
+  const allowed: string[] = []
+  for (const method of ['github', 'email_link'] as const) {
+    try {
+      const decision = await decideSignIn({ orgId: input.orgId, userId: user.id, method }, 'switch')
+      if (decision.orgId === input.orgId) allowed.push(method)
+    } catch {
+      // The person can still open the organization, which asks again.
+    }
+  }
+  if (allowed.length === 0) return senderLogin
+
   await pool.withTenant({ orgId: input.orgId, userId: user.id }, async (db) => {
+    // The lock an admin's sign-out takes first, so it is seen here or it sees this.
+    await db.execute(sql`
+      SELECT 1 FROM members WHERE org_id = ${input.orgId}::uuid AND user_id = ${user.id}::uuid FOR UPDATE`)
     await db.execute(sql`
       UPDATE sessions SET org_id = ${input.orgId}::uuid
       WHERE user_id = ${user.id}::uuid
         AND org_id IS NULL
+        AND sign_in_method IN ${allowed}
         AND revoked_at IS NULL
-        AND expires_at > ${clock.now().toISOString()}`)
+        AND expires_at > ${clock.now().toISOString()}
+        AND NOT EXISTS (SELECT 1 FROM members m
+          WHERE m.org_id = ${input.orgId}::uuid AND m.user_id = sessions.user_id
+            AND m.sessions_revoked_at >= sessions.created_at)`)
   })
 
   return senderLogin

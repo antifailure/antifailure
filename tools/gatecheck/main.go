@@ -1291,6 +1291,9 @@ var pullRequestTrigger = regexp.MustCompile(`(?m)^\s{2,}pull_request:`)
 var readWithoutPullRequestTrigger = map[string]string{
 	"nightly.yml": "the slow lane, read so the justfile comparison sees its gates",
 	"dogfood.yml": "called by ci.yml on every pull request, so its gates run on one",
+
+	"dogfood-suites.yml": "called by ci.yml on every pull request, as dogfood.yml is",
+	"dogfood-engine.yml": "called by ci.yml on every pull request that changes more than the website",
 }
 
 func pullRequestWorkflows(dir string) (workflowSet, error) {

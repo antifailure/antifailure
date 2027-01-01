@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -8,6 +10,22 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/workload"
 )
+
+func TestWorkloadWriteFailureNamesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "result.json")
+	for _, err := range []error{
+		writeWorkloadResult(&Env{}, &workload.Result{}, path),
+		writeWorkloadFile(path, &workload.TeardownResult{}),
+	} {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		doc := ErrorDocument(err)
+		require.Equal(t, "AF-WLD-015", doc.Code)
+		require.Contains(t, doc.Message, "could not write")
+		require.Contains(t, doc.Message, path)
+		require.NotContains(t, doc.Message, "{")
+		require.NotEmpty(t, doc.NextStep)
+	}
+}
 
 // Internal, because the mapping is unexported and it is the whole of what a
 // hosted job learns from the process.

@@ -435,7 +435,9 @@ func (s *gcsStore) Put(ctx context.Context, name string, size int64, body io.Rea
 		if err != nil {
 			return fmt.Errorf("golden: %w", err)
 		}
-		req.ContentLength = size
+		if err := exactRequest(req, size); err != nil {
+			return fmt.Errorf("golden: reading %s to upload: %w", name, err)
+		}
 	} else {
 		buf, readErr := io.ReadAll(body)
 		if readErr != nil {

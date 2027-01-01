@@ -114,15 +114,21 @@ export interface PullRequestNow {
   draft: boolean
   state: 'open' | 'closed'
   merged: boolean
+  authorLogin?: string | null
+  mergedAt?: string | null
+  mergedBy?: string | null
   labels: string[]
   head: { sha: string; ref: string; repository: string | null }
-  base: { ref: string; repository: string | null }
+  /** The id says which repository answered. A name can belong to another one by now. */
+  base: { ref: string; repository: string | null; repositoryId?: number | null }
 }
 
 export interface InstallationNow {
   state: 'live' | 'suspended' | 'gone'
   /** The account it is on, in GitHub's own words. Null when it is gone. */
   login: string | null
+  /** When it was made, or null when GitHub does not say. */
+  createdAt?: Date | null
 }
 
 export interface InstalledRepository {
@@ -610,9 +616,10 @@ export class RealRepositoryApi implements RepositoryApi {
     if (res.status === 404) return null
     if (!res.ok) await RealRepositoryApi.refuse(res, `read pull request ${number}`)
     const json = (await res.json()) as {
+      user?: { login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
       title?: unknown; draft?: unknown; state?: unknown; merged?: unknown; labels?: unknown
       head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null }
-      base?: { ref?: unknown; repo?: { full_name?: unknown } | null }
+      base?: { ref?: unknown; repo?: { id?: unknown; full_name?: unknown } | null }
     }
     // Refused rather than guessed. The caller is about to write this over what
     // is stored, and a missing state read as open would reopen a closed one.
@@ -626,6 +633,9 @@ export class RealRepositoryApi implements RepositoryApi {
       draft: json.draft === true,
       state: json.state,
       merged: json.merged === true,
+      authorLogin: text(json.user?.login),
+      mergedAt: text(json.merged_at),
+      mergedBy: text(json.merged_by?.login),
       labels: (Array.isArray(json.labels) ? json.labels : [])
         .map((l: { name?: unknown } | null) => l?.name)
         .filter((n): n is string => typeof n === 'string'),
@@ -634,7 +644,11 @@ export class RealRepositoryApi implements RepositoryApi {
         ref: text(json.head.ref) ?? '',
         repository: text(json.head.repo?.full_name),
       },
-      base: { ref: text(json.base?.ref) ?? '', repository: text(json.base?.repo?.full_name) },
+      base: {
+        ref: text(json.base?.ref) ?? '',
+        repository: text(json.base?.repo?.full_name),
+        repositoryId: typeof json.base?.repo?.id === 'number' ? json.base.repo.id : null,
+      },
     }
   }
 

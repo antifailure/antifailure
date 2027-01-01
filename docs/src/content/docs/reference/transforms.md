@@ -34,7 +34,7 @@ before anything runs.
 | `ip` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |
 | `last_name` | no | Replaces a family name with a synthetic one. |
 | `name` | no | Replaces a person's name with a synthetic one of a similar shape, keeping the number of parts. |
-| `nullify` | no | Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe. |
+| `nullify` | no | Sets every row to NULL. Use this to empty a column that allows NULL. |
 | `numeric_noise` | no | Moves a number by up to ten percent, keeping its sign, scale, and decimal places, so totals stay the right order of magnitude. |
 | `phone` | no | Replaces the digits of each phone number in the value, keeping the length and the punctuation. A number with a country code becomes one that starts with 1000, any other one starts with 000, and nobody can have either. Fewer than five digits only become other digits. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous. |
 | `postcode` | no | Rewrites a postal code in place, keeping letters as letters and digits as digits so the country's format still validates. |
@@ -44,7 +44,7 @@ before anything runs.
 | `repository` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
 | `string_fpe` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches. |
 | `string_remap` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
-| `url` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
+| `url` | no | Uses a host under example.test with the original scheme if recognized, or https otherwise. |
 | `username` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |
 | `uuid_remap` | yes | Maps a UUID to a different valid UUID. Columns that share a link map identically, so foreign keys still join. |
 <!-- transforms:end -->
@@ -94,15 +94,18 @@ produces three paragraphs. A report that sums a column needs `numeric_noise`,
 which keeps totals the right order of magnitude, rather than `int_fpe`, which
 does not.
 
-A column that nothing reads can have `nullify`, and that is the default for
-unclassified free text on purpose: it makes the absence visible.
+For Postgres text that looks like codes, the plan can use
+`string_remap:shape`. It scrambles letters and digits. You can still see the
+length, the punctuation and which rows are equal. NULL and empty strings
+stay as they are. The [masking plan](/docs/concepts/masking#columns-with-no-rule)
+explains when a different replacement applies. A saved rule for this
+transform still needs a fresh sample. A column with only a few different
+values can reveal the answers through their frequency.
 
-`nullify` cannot empty a column that is `NOT NULL`, and the commonest shape of
-free-form column in any schema is `jsonb NOT NULL DEFAULT '{}'`. That is what
-`empty_json` is for: it writes an empty object or an empty array rather than
-removing the value, so the constraint still holds and a reader that indexes
-into an array still finds one. It is the default for an unclassified JSON
-column for the same reason `nullify` is the default for unclassified text.
+To empty a nullable column, set `transform: nullify` in its rule. For a
+`NOT NULL` text column, `empty_string` writes an empty string if the constraints
+allow it. For JSON without a rule, `empty_json` writes an empty object or
+array. A JSON null stays null.
 
 ## Uniqueness
 
@@ -144,6 +147,11 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+No transform gives an integer primary key a new number. Keep the key, and
+every column that points at it, with `preserve`. The number says nothing about
+the person on its own, but anyone who can read production can look it up there.
+For a key of type `uuid`, `uuid_remap` writes a new one.
+
 When a value is a JSON object or list, `phone`, `string_fpe` and `postcode` change the
 text and the numbers inside it, and it stays valid JSON. `null`, `true` and `false` stay.
 A text inside gets the replacement it has in a column of its own, with one exception: with
@@ -158,10 +166,12 @@ that happened and says how many keys it was. If they are names of fields, add
 `keep_keys: true` to the rule of that column. If it has no rule yet, the message holds one:
 add it as the first rule in your masking rules. The values are still masked.
 
-`string_remap` keeps a longer value's punctuation, spaces, length, capitals and
-script. A very typical name or address can then be recognized by its shape, so use
-`hash_hex` or a rule of its own for a column where that matters. Without the
-project's masking key nobody can turn a replacement back into the value.
+`string_remap` keeps the shape of many longer values. Their length, spaces
+and punctuation can make a typical name or address recognizable. Use a
+specific rule for personal data. Short values can become 16 letters.
+The transform can also change
+the format of a value that looks like an address or card number. Use
+`af mask plan` to see which replacement the copy will use.
 
 ## Array transforms
 

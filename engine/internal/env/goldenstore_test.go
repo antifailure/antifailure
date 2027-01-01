@@ -301,8 +301,8 @@ func TestPull_SaysThatAnOlderAfMadeTheCopy(t *testing.T) {
 	defer stop()
 	identities := o.OldGoldenIdentitiesForTest()
 	require.NotEmpty(t, identities)
-	for old, version := range identities {
-		name := fmt.Sprintf("gv_madebyversion%d", version)
+	for old, made := range identities {
+		name := fmt.Sprintf("gv_madebyversion%d%t", made.defaults, made.sessions)
 		attestation := fmt.Sprintf(`{"provenance":%q}`, old)
 		require.NoError(t, store.Put(t.Context(), golden.DumpName(name), 3, strings.NewReader("abc")))
 		require.NoError(t, store.Put(t.Context(), golden.AttestationName(name), int64(len(attestation)), strings.NewReader(attestation)))

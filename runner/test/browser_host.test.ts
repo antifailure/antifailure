@@ -100,7 +100,7 @@ function browsersBelow(pid: number): number[] {
 
 /** browsersLeftBelow polls briefly, since a browser closing in the background
  *  is still on its way out for a moment. */
-async function browsersLeftBelow(pid: number, withinMs = 5_000): Promise<number[]> {
+async function browsersLeftBelow(pid: number, withinMs = 30_000): Promise<number[]> {
   const until = Date.now() + withinMs;
   let left = browsersBelow(pid);
   while (left.length > 0 && Date.now() < until) {

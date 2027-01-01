@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
@@ -209,13 +210,8 @@ func composeDefault(s string) string {
 
 // applicationDockerfiles are the Dockerfiles that are not an example's.
 func applicationDockerfiles(r *Repo) []string {
-	var out []string
-	for _, p := range r.Files() {
-		if !isExamplePath(p) && !helperFolder.MatchString(p) && isDockerfile(path.Base(p)) {
-			out = append(out, p)
-		}
-	}
-	return out
+	files, _ := imageFiles(r)
+	return files
 }
 
 // holdsPackage reports whether the root holds a package that a build with no
@@ -572,6 +568,13 @@ func projectNames(r *Repo) []projectName {
 	if body, ok := r.ReadString("go.mod"); ok {
 		if name := goModuleName(goModulePath(body)); name != "" {
 			out = append(out, projectName{strings.ToLower(name), "the module in go.mod"})
+		}
+	}
+	if r.Exists("pyproject.toml") {
+		raw, _ := r.Read("pyproject.toml")
+		var doc struct{ Project struct{ Name string } }
+		if toml.Unmarshal(raw, &doc) == nil && doc.Project.Name != "" {
+			out = append(out, projectName{strings.ToLower(doc.Project.Name), "the project in pyproject.toml"})
 		}
 	}
 	return append(out, projectName{strings.ToLower(r.RootName()), "this directory"})

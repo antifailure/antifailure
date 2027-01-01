@@ -103,6 +103,11 @@ rules:
   # ---------------------------------------------------------------------------
 
   - table: sessions
+    column: sign_in_method
+    transform: preserve
+    why: "a fixed method name used to decide whether the session can change organizations"
+
+  - table: sessions
     column: token_hash
     transform: hash_hex
     why: "a live session must not survive into a copy, and this column cannot hold null"

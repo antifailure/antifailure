@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"strconv"
 	"testing"
@@ -131,7 +130,8 @@ func startDatabase(t *testing.T, cli *client.Client, envID, kind, service string
 	if service != "" {
 		labels[dockerutil.LabelService] = service
 	}
-	port := freePort(t)
+	port, err := dockerutil.NewPortAllocator(freePort(t), cli.ContainerList).Free(ctx)
+	require.NoError(t, err)
 	name := fmt.Sprintf("af-pgcrash-%s-%d", envID, port)
 
 	hostPort := network.MustParsePort("5432/tcp")
@@ -148,9 +148,7 @@ func startDatabase(t *testing.T, cli *client.Client, envID, kind, service string
 			ExposedPorts: network.PortSet{hostPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
-			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, hostPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "no"},
 			ShmSize:       256 << 20,
 		},

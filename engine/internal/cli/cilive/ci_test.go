@@ -18,7 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // Every test here is one run of the whole of af ci, and it looks at as much as one run
@@ -33,31 +33,38 @@ const (
 	answers = "while true; do printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok' | nc -l -p 8080 >/dev/null; done &\n"
 	newLine = "# a new line\n"
 	noSQL   = "SELECT 1;\n"
-	// The second table loses one record at every start.
+	// The second table loses one record and gets new times at every start.
 	tables = "CREATE TABLE IF NOT EXISTS orders(id int PRIMARY KEY, note text);\n" +
 		"INSERT INTO orders SELECT n, 'x' FROM generate_series(1, 5) n WHERE NOT EXISTS (SELECT FROM orders);\n" +
-		"CREATE TABLE IF NOT EXISTS visits(id int PRIMARY KEY);\n" +
+		"CREATE TABLE IF NOT EXISTS visits(id int PRIMARY KEY, seen timestamptz);\n" +
 		"INSERT INTO visits SELECT n FROM generate_series(1, 50) n WHERE NOT EXISTS (SELECT FROM visits);\n" +
+		"UPDATE visits SET seen = clock_timestamp();\n" +
 		"DELETE FROM visits WHERE id = (SELECT max(id) FROM visits);\n"
 	loses     = "DELETE FROM orders WHERE id > 3;\n"
 	lost      = "public.orders lost 2 records (5 before, 3 after)"
 	clean     = "No lost record was found in"
 	ownLosses = "public.visits, because the version before this change loses as many there by itself"
+	// Antifailure empties this table at every start, and the app signs people in after that.
+	// A version that signs fewer in has lost nobody's records.
+	signsIn = "psql -q \"$DATABASE_URL\" -c 'CREATE TABLE IF NOT EXISTS logins(token text)' -c \"INSERT INTO logins VALUES ('s')\"\n" +
+		"(while [ \"$(psql -tAc 'SELECT count(*) FROM logins' \"$DATABASE_URL\")\" != 0 ]; do sleep 0.2; done\n" +
+		"psql -q \"$DATABASE_URL\" -c \"INSERT INTO logins SELECT 's' || n FROM generate_series(1, 5) n\") &\n"
+	emptied = "lost records in public.logins, because Antifailure removes real people's sessions and what belongs to them at every start"
 )
 
 // One worker calls a host in both versions, so the call is older than the change. One
 // calls another host since the change. And one loses records in its start script, where
 // no file looks like a migration, so only the databases can tell.
 func TestCI_NewCallsAndALossInAStartScript(t *testing.T) {
-	worker, service := runsSQL+answers+stays, func(name string) string {
+	worker, service := runsSQL+signsIn+answers+stays, func(name string) string {
 		return strings.Replace(script(name), "kind: worker", "kind: web\n    port: 8080", 1)
 	}
 	r := onChange(t, files{
-		"antifailure.yaml": project("calls-live", service("worker"), service("steady"), service("moved")),
+		"antifailure.yaml": project("calls-live", service("worker"), service("steady"), service("moved")) + "auth:\n  sessions: [logins]\n",
 		"worker.sh":        worker, "1.sql": tables, "2.sql": noSQL,
 		"steady.sh": answers + calls("old.corp"), "moved.sh": answers + calls("old.corp"),
 	}, files{
-		"worker.sh": strings.Replace(worker, answers, "psql -q \"$DATABASE_URL\" -c 'DELETE FROM orders WHERE id > 3'\n"+answers, 1),
+		"worker.sh": strings.NewReplacer(answers, "psql -q \"$DATABASE_URL\" -c 'DELETE FROM orders WHERE id > 3'\n"+answers, "(1, 5) n\"", "(1, 2) n\"").Replace(worker),
 		"steady.sh": answers + calls("old.corp") + newLine, "moved.sh": answers + calls("new.corp"),
 	})
 	require.Equal(t, []string{"fail new.corp", "warn old.corp"}, r.found("egress_surprise"), r.out)
@@ -67,7 +74,9 @@ func TestCI_NewCallsAndALossInAStartScript(t *testing.T) {
 	require.Equal(t, []string{"migration_record_loss fail"}, r.records(), r.out)
 	require.Contains(t, r.detail("migration_record_loss", "public.orders"), lost)
 	require.Contains(t, r.out, ownLosses)
+	require.Contains(t, r.out, emptied)
 	require.NotContains(t, r.out, clean)
+	require.NotContains(t, r.out, "Did you mean to?")
 	r.copies(t, true, 1)
 }
 
@@ -148,8 +157,9 @@ func TestCI_ALoopAndALostIndexAreFoundWithoutASavedReport(t *testing.T) {
 // records and the version before the change has to fill a database of its own. The change
 // removes records that it says are old, and loses others. Only the app runs the last two,
 // because masking empties the columns that a seed filled: there the change adds a column
-// to one table and changes the type of a column in another. It does so late, and nothing
-// says when it is ready. The table that loses records by itself is not blamed on it.
+// to one table and changes the type of a column in another. It empties values in a third,
+// writes other ones in a fourth, and gives a list of words one more, the way Prisma does.
+// It does so late, and nothing says when it is ready. The table that loses records by itself is not blamed on it.
 func TestCI_RecordsOfAnAppAndASeedThatMigrate(t *testing.T) {
 	five := func(table string) string {
 		return "CREATE TABLE IF NOT EXISTS " + table + "(id int PRIMARY KEY, note text);\n" +
@@ -159,18 +169,28 @@ func TestCI_RecordsOfAnAppAndASeedThatMigrate(t *testing.T) {
 		column = "ALTER TABLE carts ADD COLUMN IF NOT EXISTS paid bool;\n"
 		swaps  = "ALTER TABLE bills ADD COLUMN safe varchar(9);\nUPDATE bills SET safe = note;\n" +
 			"ALTER TABLE bills DROP COLUMN note;\nALTER TABLE bills RENAME COLUMN safe TO note;\n"
-		says  = "-- antifailure: removes records from orders because they are old\n"
+		says   = "-- antifailure: removes records from orders because they are old\n"
+		values = "UPDATE notes SET note = '' WHERE id < 3;\nUPDATE marks SET note = 'y';\n"
+		words  = "CREATE TYPE \"State\" AS ENUM ('NEW');\nALTER TABLE jobs ADD state \"State\" NOT NULL DEFAULT 'NEW';\n"
+		word   = "BEGIN;\nCREATE TYPE \"State_new\" AS ENUM ('NEW', 'PAID');\nALTER TABLE jobs ALTER state DROP DEFAULT;\n" +
+			"ALTER TABLE jobs ALTER state TYPE \"State_new\" USING (state::text::\"State_new\");\nALTER TYPE \"State\" RENAME TO \"State_old\";\n" +
+			"ALTER TYPE \"State_new\" RENAME TO \"State\";\nDROP TYPE \"State_old\";\nCOMMIT;\n"
 		quiet = "DELETE FROM drafts WHERE id > 3;\n"
 	)
 	r := onChange(t, files{"antifailure.yaml": project("records-live", script("worker")) + "database:\n  seed: " +
 		"'cat 1.sql 2.sql | docker run --rm -i --network host postgres:17-alpine psql -q -v ON_ERROR_STOP=1 \"$DATABASE_URL\"'\n",
 		"worker.sh": "sleep 8\n" + runsSQL + stays, "1.sql": tables + five("drafts"), "2.sql": noSQL,
-		"3.sql": five("carts") + five("bills"), "4.sql": noSQL}, files{"2.sql": says + loses + quiet, "4.sql": column + swaps})
-	require.Equal(t, []string{"migration_record_loss fail", "migration_record_removal warn"}, r.records(), r.out)
+		"3.sql": five("carts") + five("bills") + five("notes") + five("marks") + five("jobs") +
+			"DO $$ BEGIN " + strings.ReplaceAll(words, "\n", " ") + "EXCEPTION WHEN duplicate_object THEN NULL; END $$;\n",
+		"4.sql": noSQL}, files{"2.sql": says + loses + quiet, "4.sql": column + swaps + values + word})
+	require.Equal(t, []string{"migration_record_loss fail", "migration_record_loss fail", "migration_record_removal warn", "migration_record_rewrite warn"}, r.records(), r.out)
+	require.Contains(t, r.detail("migration_record_loss", "public.notes"), "2 values in column note of public.notes were emptied.")
+	require.Contains(t, r.detail("migration_record_rewrite", "public.marks"), "5 values in column note of public.marks were changed to another value.")
+	require.Contains(t, r.out, "Did you mean to?")
 	require.Contains(t, r.detail("migration_record_removal", "public.orders"), lost)
 	require.Contains(t, r.detail("migration_record_loss", "public.drafts"), "public.drafts lost 2 records (5 before, 3 after)")
 	require.Contains(t, r.out, ownLosses)
-	for _, table := range []string{"orders", "carts", "bills", "drafts"} {
+	for _, table := range []string{"orders", "carts", "bills", "drafts", "notes", "marks", "jobs"} {
 		require.NotContains(t, r.out, "public."+table+", because")
 	}
 	require.Contains(t, r.out, "The worker service has no port")
@@ -264,9 +284,7 @@ func onChange(t *testing.T, base, edits files) result {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	// The run is on somebody's own computer, also when a CI job runs the test.
-	markers := map[string]bool{}
-	env.InCI(func(k string) string { markers[k] = true; return "" })
+	owncomputer.Use(t)
 	dir := t.TempDir()
 	put := func(all files) {
 		for name, body := range all {
@@ -281,13 +299,7 @@ func onChange(t *testing.T, base, edits files) result {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
 		var out cilive.Buffer
-		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir,
-			Getenv: func(name string) string {
-				if markers[name] {
-					return ""
-				}
-				return os.Getenv(name)
-			}})
+		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir})
 		return code, out.String()
 	}
 	t.Cleanup(func() {

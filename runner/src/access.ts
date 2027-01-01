@@ -105,48 +105,55 @@ export interface Prober {
 export function browserProber(job: AccessProbeJob): Prober {
   return {
     async open(persona: Persona | undefined): Promise<ProbeSession> {
-      const open = job.open ?? Session.open;
-      const session = await open({
-        artifacts: job.artifacts,
-        ...(job.headless === undefined ? {} : { headless: job.headless }),
-        viewport: { width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height },
-      });
-      if (persona) {
-        let login: Awaited<ReturnType<typeof signIn>>;
-        try {
-          login = await signIn(session.page(), persona, {
-            baseURL: job.baseURL,
-            ...(persona.signInPath ? { signInPath: persona.signInPath } : {}),
-            ...(job.inbox ? { inbox: job.inbox } : {}),
-          });
-        } catch (err) {
-          // A sign in that threw left its browser open, and a browser nobody
-          // closes keeps this process alive. The error is the browser's own and
-          // quotes what it was given, a password it could not type among them,
-          // so it leaves with the credentials that keep those out of the step.
-          await session.close(`access-${persona.name}`).catch(() => undefined);
-          throw new SignInIncomplete(
-            `Sign in for ${persona.name} did not complete: ${err instanceof Error ? err.message : String(err)}`,
-            credentialsOf(persona),
-          );
-        }
-        if (!login.ok) {
-          await session.close(`access-${persona.name}`).catch(() => undefined);
-          // The environment's problem, not the change's, and named. A persona
-          // whose sign in fails cannot make an authorization reading, so the
-          // pass throws rather than record a reach it never authenticated.
-          throw new SignInIncomplete(
-            `Sign in for ${persona.name} did not complete: ${login.detail}`,
-            [...credentialsOf(persona), ...(login.secrets ?? [])],
-          );
-        }
-      }
+      const session = await openAs<AccessSession>(job, persona, job.open ?? Session.open);
       return {
         reach: (url: string) => session.reach(url),
         close: () => session.close(`access-${persona?.name ?? 'anon'}`).then(() => undefined).catch(() => undefined),
       };
     },
   };
+}
+
+/** openAs is a new browser, signed in as a persona or as nobody. */
+export async function openAs<S extends AccessSession>(
+  job: Pick<AccessProbeJob, 'baseURL' | 'artifacts' | 'inbox' | 'headless'>, persona: Persona | undefined,
+  open: (options: Parameters<typeof Session.open>[0]) => Promise<S>,
+): Promise<S> {
+  const session = await open({
+    artifacts: job.artifacts,
+    ...(job.headless === undefined ? {} : { headless: job.headless }),
+    viewport: { width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height },
+  });
+  if (persona) {
+    let login: Awaited<ReturnType<typeof signIn>>;
+    try {
+      login = await signIn(session.page(), persona, {
+        baseURL: job.baseURL,
+        ...(job.inbox ? { inbox: job.inbox } : {}),
+      });
+    } catch (err) {
+      // A sign in that threw left its browser open, and a browser nobody
+      // closes keeps this process alive. The error is the browser's own and
+      // quotes what it was given, a password it could not type among them,
+      // so it leaves with the credentials that keep those out of the step.
+      await session.close(`access-${persona.name}`).catch(() => undefined);
+      throw new SignInIncomplete(
+        `Sign in for ${persona.name} did not complete: ${err instanceof Error ? err.message : String(err)}`,
+        credentialsOf(persona),
+      );
+    }
+    if (!login.ok) {
+      await session.close(`access-${persona.name}`).catch(() => undefined);
+      // The environment's problem, not the change's, and named. A persona
+      // whose sign in fails cannot make an authorization reading, so the
+      // pass throws rather than record a reach it never authenticated.
+      throw new SignInIncomplete(
+        `Sign in for ${persona.name} did not complete: ${login.detail}`,
+        [...credentialsOf(persona), ...(login.secrets ?? [])],
+      );
+    }
+  }
+  return session;
 }
 
 /** actor is one identity the pass reaches objects as: a declared persona, or the

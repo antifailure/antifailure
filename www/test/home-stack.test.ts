@@ -6,6 +6,8 @@ import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
 import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
 import { cmsStyles } from '../lib/cms/styles'
+import { TOOLS, comparisonOf } from '../lib/compare'
+import { HEADER_MENUS } from '../lib/nav'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -168,9 +170,29 @@ describe('the home page', () => {
     const filled = (path: string) =>
       [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
     const demo = 'LINKS.requestDemo Book a demo'
-    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, the paid plan and the end of the home page')
+    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, Team and the end of the home page')
     for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
       assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
+  })
+
+  it('keeps the quickstart on Free and sends both paid plans to the demo', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    const cost = sections.slice(sections.indexOf('export function Cost()'), sections.indexOf('export function NextStep()'))
+    const plans = [...cost.matchAll(/<h3>([^<]+)<\/h3>([\s\S]*?)<Go (?:line )?to=\{LINKS\.(\w+)\}>\s*([^<]+?)\s*<\/Go>/g)]
+    assert.deepEqual(plans.map(([, name, , link, label]) => [name, link, label]), [
+      ['Free', 'quickstart', 'Start free'],
+      ['Team', 'requestDemo', 'Book a demo'],
+      ['Enterprise', 'requestDemo', 'Book a demo'],
+    ])
+    const team = plans[1]![2]!
+    const enterprise = plans[2]![2]!
+    assert.match(team, /We host the dashboard/)
+    assert.match(team, /Up to 50 members/)
+    assert.doesNotMatch(team, /recordings/)
+    assert.doesNotMatch(team, /Proof for your auditors/)
+    assert.match(enterprise, /Proof for your auditors/)
+    assert.doesNotMatch(enterprise, /\$|We host the dashboard/)
+    assert.doesNotMatch(cost, /signup/)
   })
 
   it('calls the demo by one name', () => {
@@ -179,6 +201,50 @@ describe('the home page', () => {
     )
     assert.ok(files.length > 100)
     assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
+  })
+
+  it('leads from the header to a comparison that is written', () => {
+    // the docs are a build of their own, so a link into them is not checked by either build
+    const pages = 'content/compare'
+    const written = readdirSync(here(pages)).filter((f) => f.endsWith('.md')).map((f) => f.replace('.md', ''))
+    const sections = HEADER_MENUS.find(({ id }) => id === 'compare')?.sections ?? []
+    const items = sections.flatMap((section) => section.items)
+    assert.deepEqual(items.at(-1), { id: 'all', title: 'All comparisons', href: '/compare', description: '' })
+    const tools = items.slice(0, -1)
+    // every written comparison is in the menu, once
+    assert.deepEqual(tools.map(({ href }) => href).sort(), written.map((name) => `/compare/${name}`).sort())
+    for (const { id, title, icon, description } of tools) {
+      const name = title.match(/^Why not (.+)\?$/)?.[1] ?? title
+      const page = source(`${pages}/${id}.md`)
+      assert.match(page, new RegExp(`^title: Antifailure vs ${name}$`, 'm'))
+      assert.ok(existsSync(here(`public/home/tools/${icon}`)), `${name} has no logo at ${icon}`)
+      // who asks "why not" gets a reason at once, and a page that says why to choose Antifailure over that tool
+      if (name === title) continue
+      assert.match(description, /^[A-Z][^.]+\. (?:We|Many of our) [^.]+$/, title)
+      assert.match(page, new RegExp(`^## Choose Antifailure if$`, 'm'))
+    }
+    assert.equal(tools.filter(({ description }) => description).length, 8)
+    assert.deepEqual(TOOLS.map(({ slug }) => slug).sort(), written.sort())
+    for (const { slug, name, icon } of TOOLS) {
+      const page = comparisonOf(slug)
+      assert.equal(tools.find(({ id }) => id === slug)!.icon, icon)
+      // a page that only praises us helps nobody choose: the other tool comes first and gets as many reasons
+      const [them, us] = [`Choose ${name} if`, 'Choose Antifailure if'].map((title) => page.parts.findIndex((part) => part.title === title))
+      const reasons = [them!, us!].map((i) => (page.parts[i]!.blocks[0] as { list: string[] }).list.length)
+      assert.ok(them! < us!, slug)
+      assert.deepEqual(reasons, [3, 3], slug)
+      // what we say about it can be checked on its own pages
+      assert.ok([...JSON.stringify(page.parts.at(-1)).matchAll(/\]\(https:/g)].length >= 3, `${slug} names too few sources`)
+      const route = source('lib/routes.ts').split(`path: "/compare/${slug}",`)[1]?.split('path: ')[0] ?? ''
+      assert.ok(route.includes(`"${page.title}"`) && route.includes(`"${page.description}"`), `lib/routes.ts says something else about ${slug}`)
+    }
+    // the first addresses were under /docs, and people may have kept them
+    const moved = JSON.parse(source('public/staticwebapp.config.json')).routes.filter((r: { route: string }) => r.route.startsWith('/docs/compare'))
+    const pagesNow = ['/compare', ...written.map((name) => `/compare/${name}`)]
+    assert.deepEqual(moved.map((r: { route: string; redirect: string }) => `${r.route} ${r.redirect}`).sort(), pagesNow.flatMap((to) => [`/docs${to} ${to}`, `/docs${to}.md ${to}.md`]).sort())
+    // each has its two drawings, and they stand still so that the page is quick
+    for (const name of [...written, 'index'])
+      for (const side of ['them', 'us']) assert.doesNotMatch(source(`content/compare/drawings/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
   })
 
   it('shows files that exist', () => {

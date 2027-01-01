@@ -120,6 +120,9 @@ func (d *InMemoryDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 	defer d.mu.Unlock()
 
 	candidate := secrets.New("postgres://candidate/in-memory")
+	if err := spec.AskToWrite(ctx, candidate); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if spec.Mask != nil {
 		if err := spec.Mask(ctx, candidate); err != nil {
 			return provider.GoldenVersion{}, err

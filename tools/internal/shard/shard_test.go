@@ -1,6 +1,7 @@
 package shard
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,29 +11,24 @@ import (
 )
 
 func TestWeight(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		pkg      string
-		expected int
-	}{
-		{"known package", "github.com/antifailure/antifailure/engine/internal/masking", 514},
-		{"unknown package", "github.com/example/unknown", DefaultWeight},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := Weight(tc.pkg); got != tc.expected {
-				t.Fatalf("Weight(%q) = %d, want %d", tc.pkg, got, tc.expected)
-			}
-		})
+	data, err := os.ReadFile("weights.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestWeightsEmbeddedFileParses(t *testing.T) {
-	// Force the one-time parse of the embedded weights.json.
-	if got := Weight("github.com/example/does-not-matter"); got != DefaultWeight {
-		t.Fatalf("Weight(unknown) = %d, want %d", got, DefaultWeight)
+	var measured map[string]int
+	if err := json.Unmarshal(data, &measured); err != nil {
+		t.Fatal(err)
 	}
-	if len(weights) <= 90 {
-		t.Fatalf("embedded weights.json has %d entries, want more than 90", len(weights))
+	if len(measured) <= 90 {
+		t.Fatalf("weights.json has %d entries, want more than 90", len(measured))
+	}
+	for pkg, want := range measured {
+		if got := Weight(pkg); got != want || want < 1 {
+			t.Errorf("Weight(%q) = %d, and the file says %d", pkg, got, want)
+		}
+	}
+	if got := Weight("unknown/package"); got != DefaultWeight {
+		t.Errorf("Weight of a package without a time = %d, want %d", got, DefaultWeight)
 	}
 }
 

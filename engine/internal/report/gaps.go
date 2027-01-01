@@ -6,8 +6,20 @@ import (
 	"slices"
 	"strings"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
+
+var NoUsersTable = aferrors.Coded(aferrors.AFDB022).Error()
+
+var VisitorLimit = NoUsersTable + " Nothing behind sign-in was checked. " +
+	"Set auth.table to your users table or use 'login: none' for visitors."
+
+func (r *Run) VisitorsOnly() {
+	if !slices.Contains(r.Notes, VisitorLimit) {
+		r.Notes = append(r.Notes, VisitorLimit)
+	}
+}
 
 // Unfinished is one check that was meant to run and has no answer, from any part
 // of the run that has no field of its own for that. Every entry keeps the report
@@ -18,6 +30,11 @@ type Unfinished struct {
 	// Reason says why there is no answer, when that is known.
 	Reason string `json:"reason,omitempty"`
 }
+
+// ComparisonNotMade is the Check of the problems on the pages that nobody looked for on
+// the target branch. It has a kind of its own, because running the check again gives
+// the same answer.
+const ComparisonNotMade = "The problems were not looked for on the target branch"
 
 // gap is one thing this run did not check. The first line of the report, the
 // list of what could not be checked and the count of what was not are all read
@@ -45,6 +62,7 @@ const (
 	gapSkipped        gapKind = "skipped"
 	gapStopped        gapKind = "stopped"
 	gapUnfinished     gapKind = "unfinished"
+	gapNotCompared    gapKind = "not compared"
 	gapNeverRan       gapKind = "workflows never ran"
 	gapNoWorkflow     gapKind = "no workflow"
 	gapWorkflow       gapKind = "workflow"
@@ -79,6 +97,7 @@ var gapRules = map[gapKind]gapRule{
 	gapSkipped:     {why: "the whole run was refused, so nothing was checked"},
 	gapStopped:     {why: "nothing that needs a running application was checked"},
 	gapUnfinished:  {why: "the part that sent it says the check was meant to run"},
+	gapNotCompared: {why: "nobody knows whether the change made the problems it names"},
 	gapNeverRan:    {why: "the manifest asks for more workflows than came back"},
 	gapNoWorkflow:  {why: "nothing used the application"},
 	gapWorkflow:    {why: "the workflow started and never reached an answer"},
@@ -98,7 +117,7 @@ var gapRules = map[gapKind]gapRule{
 	gapExpectedChecks: {expected: true, why: "a setting of the project's own database, the same on every run: " +
 		"the recovery was checked, and a torn page is the one thing it could not have shown"},
 	gapRoutes: {expected: true, why: "no run opens every route, and policy.coverage is where a project sets the share it wants"},
-	gapAccess: {expected: true, why: "the check needs an object only the project can name, so a project that has not named one is not at fault"},
+	gapAccess: {expected: true, why: "a visitor run can finish without accounts or a private record to try"},
 }
 
 func (g gap) expected() bool { return gapRules[g.kind].expected }
@@ -111,35 +130,49 @@ var expectedNotes = []struct {
 	why    string
 }{
 	{regexp.MustCompile(`^Cloud setup files that could not be read: `), "no check reads these formats, and the note names the files"},
+	{regexp.MustCompile(`^\d+ kinds? of address (was|were) opened as another user`), "the access between users was tested, and this says how far"},
+	{regexp.MustCompile(`^access between users was not tested without setup: `), "the objects the project named were opened, and this is about the check that needs no setup"},
 	{regexp.MustCompile(`^no baseline, so query counts are not compared`), "the note says why there was nothing to compare with"},
 	{regexp.MustCompile(`^both versions ran with the settings of this change, so the query counts do not show `), "the counts were compared, and this says what they cannot show"},
 	{regexp.MustCompile(`^\d+ statements? this run shows could not be compared: `), "the saved baseline is too old or too short to hold them"},
 	{regexp.MustCompile(`^\d+ statements? reported as new may have run before`), "the comparison ran, and this says how sure it is"},
+	{regexp.MustCompile(`^The pages were not compared with the version before this change\. (This change and the base branch are the same commit|The version before this change would have run with other settings)`), "the two copies cannot show what the change did, and this says why"},
+	{regexp.MustCompile(`^Pages compared with the version before this change(, over the same data)?: \d`), "the pages were compared, and this says how many"},
 	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
 	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^the locks held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^\d+ old migrations? (was|were) left out: `), "the base branch ships them, and the ones the change adds were tested"},
 	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^pg_locks was not read for up to \S+ at a time, so a lock may `), "the gate keeps this note only for a time shorter than the project's limit for a lock, so no lock over it fits in there unseen"},
+	{regexp.MustCompile(`^production stops a statement after \S+, and only schema changes could be timed one by one\. `), "the schema changes were compared with the limit, and this says how long the rest took"},
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
+	{regexp.MustCompile(`^what undoes a migration was not run, because a deploy does not run it either$`), "the way to production was tested, and nobody undoes a migration on it"},
 	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},
+	{regexp.MustCompile(`^Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran\.$`), "the command ran, but there were no files to read first"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
 	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},
+	{regexp.MustCompile(`^the previous release was not run on the migrated database: this change adds nothing that could break the previous release$`), "the command made no new narrowing change"},
 	{regexp.MustCompile(`^the previous release works on the migrated database, and these workflows gave no answer there: `), "at least one workflow proved it, and this names the others"},
+	{regexp.MustCompile(`^The previous release passed the rolling deploy check\.`), "the note names the statement that led to the check"},
+	{regexp.MustCompile(`^Only pages without sign-in were checked on the previous release\.`), "the note says which pages were checked"},
 	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
 	{regexp.MustCompile(`^the database checks did not run, because insights\.enabled is false`), "the project turned the checks off"},
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
+	{regexp.MustCompile(`^No migrations were found and this change touches none, `), "there is no migration to test, and a changed one is a finding of its own"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^read by the code review with the \d+ lines around each added line, because the file is large: `), "the model was shown every added line, and the line names the file"},
 	{regexp.MustCompile(`^not read by the code review, because the name says test: `), "a test is not what a customer runs, and the line names it"},
 	{regexp.MustCompile(`^not read by the code review, because the change is large and source in a folder of tests or documents comes last: `), "the application's own code was read, and the line names the rest"},
-	{regexp.MustCompile(`^not read, because change\.rules on the base branch accepts the submodule: `), "the project takes it as it comes"},
+	{regexp.MustCompile(`^not read by the code review; the project accepts that for this file: `), "change.rules on the base branch names the file by its exact path"},
+	{regexp.MustCompile(`^the code review asked the model in \d+ parts, each a call of its own, because the change is large$`), "it says what the review cost, and a part without an answer has its own line"},
+	{regexp.MustCompile(`^not read, because change\.rules on the base branch accepts it as it comes: `), "the project takes it as it comes"},
 	{regexp.MustCompile(`^links to files that the checks read when they change: `), "what each leads to is read by itself, and the line names both"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
 	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
 	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface(?: of \S+)?: still loading after \d+ seconds, so not measured: `), "the page was opened, and this says which of its looks were not read"},
 	// Only of the first service. Another one is opened because its code has pages, so
 	// an answer that is no page means that nobody saw them.
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},
@@ -159,6 +192,12 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^there is no more room for recordings of workflows that passed, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the storage for recordings is full, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^\d+ values? that looks? like (?:a secret|secrets) (?:was|were) hidden from the code reviewer's model, at `), "the review ran, and this says which lines it saw only in part"},
+	{regexp.MustCompile(`^\d+ lines? of .* (?:was|were) hidden as a key and (?:was|were) not reviewed$`), "only lines of a key were hidden, and there is no code in them to review"},
+	{regexp.MustCompile(`^the value of \S+ could not be looked up, so it was not known when secrets were hidden from the code reviewer's model$`), "the review ran, and whoever needs the value says that it is missing"},
+	{regexp.MustCompile(`^the value of \S+ is too short to be looked for, so it may not have been hidden from the code reviewer's model$`), "the review ran, and this says which value it may have seen"},
+	{regexp.MustCompile(`^of a very large changed file at most the new lines were searched for secrets, `), "this names the file, and the lines of it that were given to the model were searched"},
+	{regexp.MustCompile(`^files made to hold secrets are not shown to the code reviewer's model, `), "such a file has nothing to review, and the search for leaked keys reads it"},
 	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},
 	{regexp.MustCompile(`^Not looked at, which policy\.unevaluated accepts\. `), "the project has said that it accepts this"},
 	{regexp.MustCompile(`^Nothing watched the services for crashes after the security checks`), "what comes next stops services on purpose"},
@@ -171,19 +210,33 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
 	{regexp.MustCompile(`^the (database|MySQL server|ClickHouse server) \S+ was started by an older af, (with a password that is public|without a limit on the kinds of table)\. `), "every check ran, and this says how to close the database"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
+	{regexp.MustCompile(`^emptied: `), "the sessions are gone, and this is how many there were"},
+	{regexp.MustCompile(`^removed with those sessions: `), "the project's own foreign key says so"},
+	{regexp.MustCompile(`^kept without the reference to a session: `), "the rows are there, and the sessions are gone"},
+	{regexp.MustCompile(`^tokens cleared: `), "the tokens are gone, and this is how many there were"},
+	{regexp.MustCompile(`^emptied only after your services had started: `), "the sessions are gone, and this says when"},
+	{regexp.MustCompile(`^not emptied: .*, because auth\.keep_sessions keeps it$`), "the project keeps the table"},
+	{regexp.MustCompile(`^not emptied: .* may hold real people's sessions`), "the tables were read, and only the project knows what is in these"},
+	{regexp.MustCompile(`^not recorded: what was emptied when the masked copy was made`), "the database of the app copy was emptied all the same"},
+	{regexp.MustCompile(`^not cleared: `), "the columns were read, and only the project knows what is in these"},
+	{regexp.MustCompile(`^no such table in this copy: .*, named in auth\.sessions`), "the database was asked, and only the project knows what the name was for"},
+	{regexp.MustCompile(`^a migration renamed or removed .*, which auth\.sessions names`), "the table was emptied before the migration ran"},
 }
 
 // namesFiles opens the lines that name files no check has read. They are printed
 // whole, because one that holds nothing back must show every name. change.NamesNote
 // says how many there can be.
 var namesFiles = regexp.MustCompile(`^(\d+ files are more than this report can name, so this is not a clean bill: )?` +
-	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read )`)
+	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read |of a very large changed file at most |the code reviewer was not (shown every line that the change takes away|told of every file))`)
 
 // HoldsBack reports that a run with this note is not called ready to merge.
 func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
+	if note == VisitorLimit {
+		return gapAccess
+	}
 	if strings.HasPrefix(note, runnerpath.OldNote) {
 		return gapOldRunner
 	}
@@ -296,7 +349,21 @@ func (r Run) gaps() []gap {
 		if u.Reason != "" {
 			line += ": " + prose(u.Reason)
 		}
+		if u.Check == ComparisonNotMade {
+			add(gapNotCompared, 1, "the comparison with the target branch", "", line, subject{reason: u.Reason})
+			continue
+		}
 		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line, subject{u.Check, u.Reason})
+	}
+
+	for _, c := range r.PageChanges {
+		// The line of these stands above, with the questions.
+		switch c.Kind {
+		case PageAlmostEmpty:
+			add(gapUnfinished, 1, "page that is almost empty now", "pages that are almost empty now", "", subject{name: "A page that is almost empty with this change"})
+		case PageListEmpty:
+			add(gapUnfinished, 1, "list that is empty now", "lists that are empty now", "", subject{name: "A list that is empty with this change"})
+		}
 	}
 
 	missing := r.Declared - len(r.Workflows)
@@ -384,7 +451,10 @@ func (r Run) gaps() []gap {
 	if c := r.Coverage; c != nil && c.Total > c.Exercised {
 		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
 	}
-	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" {
+	blockedUser := slices.ContainsFunc(r.Workflows, func(w Workflow) bool {
+		return w.Verdict == VerdictBlocked && w.Detail == NoUsersTable
+	})
+	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" && !blockedUser && !slices.Contains(r.Notes, VisitorLimit) {
 		out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: a.line(r.Drafted)})
 	}
 	for _, note := range r.allNotes() {
@@ -393,6 +463,10 @@ func (r Run) gaps() []gap {
 			line = AsText(plainNote(note))
 		}
 		switch kind {
+		case gapAccess:
+			if !blockedUser {
+				out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: line})
+			}
 		case gapNote:
 			add(kind, 1, "other check that did not run", "other checks that did not run", line, subject{reason: note})
 		case gapOldRunner:
@@ -441,7 +515,11 @@ func (r Run) unfinishedWorkflows() []gap {
 		default:
 			continue
 		}
-		k := reason{said, w.Detail}
+		detail := w.Detail
+		if detail == NoUsersTable && w.Verdict == VerdictBlocked {
+			detail = VisitorLimit
+		}
+		k := reason{said, detail}
 		if _, seen := names[k]; !seen {
 			order = append(order, k)
 		}

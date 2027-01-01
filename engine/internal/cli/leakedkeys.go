@@ -8,6 +8,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/credentials"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
@@ -30,6 +31,7 @@ func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *rep
 		Note:        func(note string) { run.Notes = append(run.Notes, note) },
 		Touched:     func(ctx context.Context) (credentials.Touched, error) { return touchedFiles(ctx, e, "HEAD") },
 		SinceTarget: func(ctx context.Context) (credentials.Touched, error) { return touchedSinceTarget(ctx, e) },
+		SinceHere:   func(ctx context.Context) (credentials.Touched, error) { return touchedHere(ctx, e) },
 	})
 	reg := security.NewRegistry()
 	reg.Register(fam)
@@ -177,9 +179,40 @@ func touchedSinceTarget(ctx context.Context, e *Env) (credentials.Touched, error
 	if err != nil || strings.TrimSpace(own) == "0" {
 		return nil, errors.New("the pull request has no commit of its own here")
 	}
+	return touchedSince(ctx, e, pr.BaseSHA)
+}
+
+// touchedHere is what differs from the target branch in a checkout that no CI system
+// made. In CI only the commit GitHub names is good enough.
+func touchedHere(ctx context.Context, e *Env) (credentials.Touched, error) {
+	if pr, err := ghevent.Read(e.Getenv); err != nil || pr != nil || env.InCI(e.Getenv) {
+		return nil, errors.New("this is a run in CI")
+	}
+	base, err := change.ResolveBase(ctx, gitRoot(e.WorkDir), e.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	// On the local branch itself with no copy of the server's here, a key committed a
+	// minute ago would look old.
+	if strings.HasPrefix(base, "refs/heads/") {
+		own, err := projectgit.Output(ctx, gitRoot(e.WorkDir), "rev-list", "--count", base+"..HEAD", "--")
+		if err != nil || strings.TrimSpace(string(own)) == "0" {
+			return nil, errors.New("nothing here says what the change is")
+		}
+	}
+	return touchedSince(ctx, e, base)
+}
+
+// touchedSince compares the files on disk with the one commit that base and HEAD
+// both come from.
+func touchedSince(ctx context.Context, e *Env, base string) (credentials.Touched, error) {
+	git := func(args ...string) (string, error) {
+		out, err := projectgit.Output(ctx, gitRoot(e.WorkDir), args...)
+		return string(out), err
+	}
 	// More than one means that the branches were merged into each other, and by one of
 	// them a file that the default branch has deleted since is not a change.
-	from, err := git("merge-base", "--all", pr.BaseSHA, "HEAD")
+	from, err := git("merge-base", "--all", base, "HEAD")
 	if err != nil || !fullHash.MatchString(strings.TrimSpace(from)) {
 		return nil, errors.New("git found no single commit that both branches come from")
 	}

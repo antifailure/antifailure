@@ -108,7 +108,7 @@ func requiredSecretCandidates(m *schema.Manifest) []MissingSecret {
 		for _, v := range svc.Env {
 			// A literal is in the repository and is not looked up. An
 			// optional variable is not a reason to stop.
-			if v.Name == "" || v.Value != "" || !v.IsRequired() {
+			if v.Name == "" || v.StoredName(svc.Name) == "" || !v.IsRequired() {
 				continue
 			}
 			// StoredName is where the chain is asked, which is the rename when

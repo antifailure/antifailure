@@ -46,6 +46,9 @@ type MaskPlanJSON struct {
 	// Definitions names the parts of the schema, such as a default or a function,
 	// that hold what looks like real data. Masking leaves them as they are.
 	Definitions []string `json:"definitions,omitempty"`
+	// NotLooked names columns that a foreign key fills with the masked value in a
+	// table the login may not read, so nobody could look for rows the key leaves out.
+	NotLooked []string `json:"not_looked,omitempty"`
 }
 
 // AssignmentJSON is one column's decision.
@@ -158,6 +161,17 @@ func verifyFailure(report verify.Report) error {
 		return aferrors.Coded(aferrors.AFMSK011, "table", table, "column", column, "detail", detail)
 	}
 	return nil
+}
+
+// printScan is shared by both verify commands, refresh and pull.
+func printScan(env *Env, rep verify.Report, label string) {
+	if why := rep.NothingToScan(); why != "" {
+		env.Out.Println("  " + why)
+	} else {
+		env.Out.Status(SymbolOK, label, fmt.Sprintf("%d columns across %d tables, %d rows sampled",
+			rep.Columns, rep.Tables, rep.RowsSampled))
+	}
+	printVerifyCoverage(env, rep)
 }
 
 // printVerifyCoverage says what the scan did not read and what masking left
@@ -308,9 +322,11 @@ Reads your database schema and writes masking.yaml, with one rule per column. It
 uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.
 `),
@@ -498,8 +514,9 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, defin
 			Reviewed: len(plan.Reviewed()), TablesNotWritten: len(plan.Unwritten),
 			CopiedUnchanged: len(plan.CopiedUnchanged()),
 			Definitions:     definitions,
+			NotLooked:       plan.NotLooked,
 		}
-		for _, t := range plan.Tables {
+		for _, t := range append(slices.Clone(plan.Tables), plan.Unreached...) {
 			for _, a := range t.Columns {
 				doc.Assignments = append(doc.Assignments, assignmentJSON(a))
 			}
@@ -594,9 +611,10 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 		Use:   "apply",
 		Short: "Mask the data in this app copy's database",
 		Long: strings.TrimSpace(`
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -615,12 +633,16 @@ your rules. Use 'af mask preview' to see the result without writing.
 					"resumed":          res.Resumed,
 					"copied_unchanged": len(res.CopiedUnchanged),
 					"unruled":          res.CopiedUnchanged,
+					"not_looked":       res.NotLooked,
 				})
 			}
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), "masked",
 				fmt.Sprintf("%d rows across %d tables in %s",
 					res.Rows, res.Tables, res.Duration.Round(time.Second)))
 			env.Out.Printf("  %d columns copied unchanged with no rule.\n", len(res.CopiedUnchanged))
+			if note := masking.DescribeNotLooked(res.NotLooked); note != "" {
+				env.Out.Printf("  %s\n", note)
+			}
 			env.Out.Hint("Check it with", "af mask verify")
 			return nil
 		},
@@ -663,10 +685,7 @@ copied unchanged because no rule covered them.`),
 			}
 
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 

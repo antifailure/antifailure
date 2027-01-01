@@ -403,6 +403,25 @@ func sqlWorkloadVerdict(out sqlWorkloadOutcome, breaches []sqlload.Breach, inert
 // two rules would send somebody to the wrong block.
 const ruleSQLWorkload = "sql_workload_regression"
 
+// slowerThan is how sqlload.Result.Breaches names a transaction that got slower than
+// load.sql.thresholds.mean_increase allows. The name of the transaction follows.
+const slowerThan = "mean_increase on "
+
+// transactionName is the name of a transaction in the detail. antifailure.yaml gives it,
+// or the first words of a statement that the application ran. It is written the same way
+// in every list, so that one transaction has one name in all of them.
+func transactionName(name string) string {
+	return neutralize(name, 128)
+}
+
+// crossedLimit is what crossed a limit, with the name of its transaction.
+func crossedLimit(what string) string {
+	if name, on := strings.CutPrefix(what, slowerThan); on {
+		return slowerThan + transactionName(name)
+	}
+	return neutralize(what, 128)
+}
+
 // sqlWorkloadFindings writes the sentence for what the run crossed.
 //
 // Nothing here invents a threshold or a level. Which thresholds were breached
@@ -417,10 +436,9 @@ func sqlWorkloadFindings(
 		detail := make([]string, 0, len(breaches))
 		for _, b := range breaches {
 			place := b.What
-			// The rest is the name of a transaction, which antifailure.yaml gives.
-			if name, on := strings.CutPrefix(b.What, "mean_increase on "); on {
+			if name, on := strings.CutPrefix(b.What, slowerThan); on {
 				checked, _ := safeIdentifier(name)
-				place = "mean_increase on " + checked
+				place = slowerThan + checked
 			}
 			where = append(where, place)
 			detail = append(detail, b.Detail)
@@ -814,7 +832,7 @@ func describeSQLWorkload(
 	}
 	for _, tx := range transactions {
 		doc.ByTransaction = append(doc.ByTransaction, sqlTransactionDoc{
-			Name: neutralize(tx.Name, 128), Executed: tx.Executed, Failed: tx.Failed,
+			Name: transactionName(tx.Name), Executed: tx.Executed, Failed: tx.Failed,
 			Retries: tx.Retries, Weight: tx.Weight, Latency: latency(tx.Latency),
 			BaselineMeanMs: tx.Baselines.MeanMs, MeanIncrease: tx.Baselines.MeanIncrease,
 			HasBaseline: tx.Baselines.Has,
@@ -830,7 +848,7 @@ func describeSQLWorkload(
 	}
 	for _, st := range statements {
 		doc.ByStatement = append(doc.ByStatement, sqlStatementDoc{
-			Transaction: neutralize(st.Transaction, 128), Label: neutralize(st.Label, 128),
+			Transaction: transactionName(st.Transaction), Label: neutralize(st.Label, 128),
 			Executed: st.Executed, Errors: st.Errors, Rows: st.Rows,
 			Latency: latency(st.Latency),
 		})
@@ -875,7 +893,7 @@ func describeSQLWorkload(
 
 	for _, b := range breaches {
 		doc.Breaches = append(doc.Breaches, sqlBreachDoc{
-			What: b.What, Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
+			What: crossedLimit(b.What), Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
 		})
 	}
 	if res.Unverified() {
@@ -1053,9 +1071,9 @@ func describeSQLContention(res *sqlload.Result) sqlContentionDoc {
 	}
 	for _, w := range pairs {
 		out.Pairs = append(out.Pairs, sqlLockPairDoc{
-			BlockedTransaction:  neutralize(w.BlockedTransaction, 128),
+			BlockedTransaction:  transactionName(w.BlockedTransaction),
 			BlockedStatement:    neutralize(w.BlockedStatement, 128),
-			BlockingTransaction: neutralize(w.BlockingTransaction, 128),
+			BlockingTransaction: transactionName(w.BlockingTransaction),
 			BlockingStatement:   neutralize(w.BlockingStatement, 128),
 			BlockingState:       neutralize(w.BlockingState, 64),
 			BlockingNamed:       w.BlockingNamed,

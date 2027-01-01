@@ -42,6 +42,9 @@ export interface FakePull {
   number: number
   title: string
   state: 'open' | 'closed'
+  user?: { login: string }
+  merged_by?: { login: string }
+  merged_at?: string
   merged: boolean
   draft: boolean
   sha: string
@@ -91,7 +94,8 @@ export class FakeHooks {
   readonly requests: string[] = []
   readonly pulls = new Map<string, FakePull>()
   readonly runs = new Map<number, FakeRun>()
-  readonly installations = new Map<number, { login: string; suspended: boolean; repos: FakeRepo[] }>()
+  /** One without `createdAt` was made just now. */
+  readonly installations = new Map<number, { login: string; suspended: boolean; repos: FakeRepo[]; createdAt?: Date }>()
   /** Repositories no installation covers. */
   readonly elsewhere: FakeRepo[] = []
   readonly checks: { id: number; head_sha: string; status: string; conclusion: string | null; external_id: string | null }[] = []
@@ -259,6 +263,7 @@ export class FakeHooks {
         return json(200, {
           id: Number(one[1]),
           account: { login: held.login, type: 'Organization' },
+          created_at: (held.createdAt ?? this.now()).toISOString(),
           suspended_at: held.suspended ? this.now().toISOString() : null,
         })
       }
@@ -394,17 +399,22 @@ export class FakeHooks {
     json(200, body, after ? { link: `<${this.base}/app/hook/deliveries?per_page=${size}&cursor=v1_${after.id}>; rel="next"` } : {})
   }
 
+  private repoNamed(name: string): FakeRepo | undefined {
+    return [...[...this.installations.values()].flatMap((i) => i.repos), ...this.elsewhere].find((r) => r.full_name === name)
+  }
+
   private pullBody(repository: string, pr: FakePull): Record<string, unknown> {
     return {
       number: pr.number,
       title: pr.title,
       state: pr.state,
+      user: pr.user, merged_by: pr.merged_by, merged_at: pr.merged_at,
       merged: pr.merged,
       draft: pr.draft,
       updated_at: this.now().toISOString(),
       labels: pr.labels.map((name) => ({ name })),
       head: { sha: pr.sha, ref: pr.ref, repo: pr.headRepository ? { full_name: pr.headRepository } : null },
-      base: { ref: 'main', repo: { full_name: repository } },
+      base: { ref: 'main', repo: { id: this.repoNamed(repository)?.id, full_name: repository } },
     }
   }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/authz"
 	"github.com/antifailure/antifailure/engine/internal/security/injection"
@@ -97,7 +98,8 @@ type checked struct {
 	// not.
 	TestErr, ChecksErr error
 	// UpErr is why the copy did not come up.
-	UpErr error
+	UpErr           error
+	failedMigration bool
 	// Started says this run started the copy, and Up that it is still up.
 	Started, Up bool
 	// Replaced are the services of a copy that was up which this run restarted.
@@ -157,6 +159,8 @@ type copyTarget interface {
 	OlderThanCode(context.Context) ([]string, error)
 	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
+	ReadPages(context.Context, env.PageReading) (*samepage.Side, error)
+	OpenAsOthers(context.Context, string, []env.WorkflowResult, *env.OthersReport) *env.OthersReport
 	CountQueries(context.Context, func()) (insights.Work, error)
 	IdleQueries(context.Context) (insights.Work, error)
 	CountsRecords() bool
@@ -167,8 +171,11 @@ type copyTarget interface {
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
 	BrowserUnwatched() []string
+	Unchanged(context.Context) bool
 	MaskedByDefaultNote(context.Context) string
+	StartMigrationBase(context.Context, env.BaselineTwinOptions, env.MigrationExit) env.MigrationBase
 	OldRunnerNote(override string) string
+	NoRunner(override string) bool
 	Thresholds() (float64, float64)
 	CheckPages(context.Context, env.PageCheck) (env.PageSample, error)
 	ReportPhases(context.Context, string, []phasetime.Timing)
@@ -196,6 +203,10 @@ func (l liveTarget) CodeFiles(ctx context.Context, opts env.ChangeOptions) ([]ch
 	return l.Orchestrator.CodeFiles(ctx, l.options(opts))
 }
 
+func (l liveTarget) ChangedFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	return l.Orchestrator.ChangedFiles(ctx, l.options(opts))
+}
+
 func (l liveTarget) DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
 	return l.Orchestrator.DependencyFiles(ctx, l.options(opts))
 }
@@ -211,14 +222,21 @@ func (l liveTarget) FileContent(ctx context.Context, head, path string) (string,
 	return l.Orchestrator.FileContent(ctx, head, path)
 }
 
-// BaselineTwin compares a change that is on disk and in no commit with the commit
-// it stands on.
-func (l liveTarget) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+// A change on disk can be compared with the commit it stands on.
+func (l liveTarget) baseOptions(ctx context.Context, opts env.BaselineTwinOptions) env.BaselineTwinOptions {
 	if l.workingTree {
 		p, err := l.Change(ctx, env.ChangeOptions{Getenv: l.getenv})
 		opts.Uncommitted = err == nil && p.Files > 0
 	}
-	return l.Orchestrator.BaselineTwin(ctx, opts)
+	return opts
+}
+
+func (l liveTarget) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+	return l.Orchestrator.BaselineTwin(ctx, l.baseOptions(ctx, opts))
+}
+
+func (l liveTarget) StartMigrationBase(ctx context.Context, opts env.BaselineTwinOptions, f env.MigrationExit) env.MigrationBase {
+	return l.Orchestrator.StartMigrationBase(ctx, l.baseOptions(ctx, opts), f)
 }
 
 func (l liveTarget) InspectInterface(
@@ -438,6 +456,7 @@ func runPhases(
 	}
 
 	var migration []report.Finding
+	var migrationLeft []env.Leftover
 	// The fault injection findings. The faults run last of all, after everything
 	// else has measured an environment nothing broke on purpose, and are appended
 	// in finish in one line like the rest.
@@ -523,6 +542,8 @@ func runPhases(
 	// before the security phase reads it.
 	var visits env.PageVisits
 	defer visits.Release()
+	var pages pageCheck
+	defer func() { pages.both.Release() }()
 	var early *earlyBaseline
 	defer func() { early.stop() }()
 	// The inspection of the interface, once started, on the same terms.
@@ -530,6 +551,7 @@ func runPhases(
 	var inspected interfaceResult
 	records := &recordCheck{}
 	defer func() { earlyUI.stop() }()
+	noRunner := false
 	finish := func() {
 		if finished {
 			return
@@ -549,7 +571,9 @@ func runPhases(
 		tearDown()
 		addLeftover(e, run, inspected.leftover)
 		addLeftoverOf(e, run, "records environment", records.leftover)
+		addLeftoverOf(e, run, "migration base", migrationLeft)
 		addLeftover(e, run, visits.Release())
+		addLeftoverOf(e, run, "base environment", append(pages.leftover, pages.both.Release()...))
 		switch {
 		case opts.throwaway:
 			attachCoverage(e, m, run, started, gate)
@@ -572,6 +596,15 @@ func runPhases(
 		var unverified *report.Finding
 		if opts.throwaway || (plan.App && !m.ChecksOnly()) {
 			unverified = workflowsUnverifiedFinding(*run, gate)
+			if out.failedMigration && unverified != nil {
+				unverified.Title = "The migration stopped the app before any task ran."
+				unverified.Detail = "Checks that need a running app have no result."
+				unverified.Fix = "Rerun the check after fixing the migration."
+			} else if noRunner && unverified != nil && len(run.Workflows) == 0 {
+				unverified.Title = noRunnerTitle
+				unverified.Detail = noRunnerDetail
+				unverified.Fix = noRunnerFix
+			}
 		}
 		add := func(findings ...*report.Finding) {
 			for _, f := range findings {
@@ -665,6 +698,12 @@ func runPhases(
 		return out
 	}
 
+	// Said before the copy is made. The rest of the run still finds what a migration
+	// does wrong, so it goes on, but a person who waits for the pages waits for nothing.
+	if noRunner = plan.App && len(m.Workflows) > 0 && o.NoRunner(opts.runner); noRunner {
+		e.Out.Printf("  %s %s %s\n", e.Out.S(StyleWarn, SymbolWarn), noRunnerDetail, noRunnerFix)
+	}
+
 	wasUp := false
 	var was env.RunningCopy
 	var wasErr error
@@ -722,23 +761,30 @@ func runPhases(
 			// says so itself, and a note would count as a check that did not run.
 			out.Degraded = up.OpenDatabases
 			run.Notes = append(run.Notes, up.OpenDatabases...)
+			if up.Sessions != nil {
+				run.Notes = append(run.Notes, up.Sessions.Lines()...)
+			}
 		}
 		if upErr != nil {
-			// The environment did not come up, which is not evidence about the change.
-			// The report says so and the exit code agrees. It says what stopped it too,
-			// scrubbed, because it is posted where anybody who can read the pull request
-			// can read it.
-			run.Workflows = nil
-			run.Stopped = redact.Log(clean(upErr.Error()))
 			if up == nil || !up.Made {
 				// Refused, or stopped before it made anything. What is there under this
 				// name was there before, and stays.
 				tornDown = true
-				out.Up = wasUp
 			}
+			upErr = env.SafeMigrationStart(upErr)
 			out.UpErr = upErr
-			if note := o.MaskedByDefaultNote(ctx); note != "" {
-				run.Notes = append(run.Notes, note)
+			out.Up = wasUp
+			run.Stopped = redact.Log(clean(upErr.Error()))
+			if whole {
+				base := env.BaselineTwinOptions{Golden: run.Golden, BaseRef: baseBranch(e), TTL: ttl}
+				migration, migrationLeft = out.checkFailedStart(ctx, o, m, up, base, gate, rec)
+			}
+			// Masking is not the reason when the version before the change
+			// started on the same masked copy.
+			if ctx.Err() == nil && !out.failedMigration {
+				if note := o.MaskedByDefaultNote(ctx); note != "" {
+					run.Notes = append(run.Notes, note)
+				}
 			}
 			finish()
 			return out
@@ -811,6 +857,7 @@ func runPhases(
 		queries = newQueryCheck(ctx, o, changed, m, gate, opts.baseline)
 		records = newRecordCheck(ctx, o, changed, queries.wantsBase, m, gate)
 	}
+	pages, baseCtx = newPageCheck(baseCtx, queries.wantsBase)
 	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
 		record := func(fn func() error) error { return rec.Run("base-twin", fn) }
 		if queries.wantsBase {
@@ -842,12 +889,23 @@ func runPhases(
 
 	records.counted()
 
+	// Before anything writes, while both copies still hold the same data.
+	if pages.both != nil {
+		_ = rec.Run("pages", func() error { pages.read(ctx, o, opts.runner); return pages.both.Err })
+		if pages.both.Change != nil && pages.both.Change.VisitorOnly {
+			run.VisitorsOnly()
+		}
+	}
+
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
 	if run.Exploration != nil {
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
+			if run.Exploration.VisitorOnly {
+				run.VisitorsOnly()
+			}
 			return nil
 		})
 	}
@@ -870,7 +928,8 @@ func runPhases(
 		services.Look(ctx, servicehealth.Repeated)
 	}
 
-	if plan.App {
+	driveTasks := plan.App && (!opts.throwaway || run.Declared > 0 || len(m.Invariants) > 0)
+	if driveTasks {
 		e.Out.Section("Running tasks")
 	}
 	// The concurrent load starts before the agents and is joined after them. Its
@@ -892,7 +951,7 @@ func runPhases(
 			return out
 		})
 	}
-	if plan.App {
+	if driveTasks {
 		_ = rec.Run("agents", func() error {
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
@@ -907,6 +966,8 @@ func runPhases(
 			}
 			return out.TestErr
 		})
+	} else if plan.App {
+		out.Test = &env.TestReport{}
 	}
 	if plan.App && out.Test == nil {
 		// Test gives the note with its results. Without them an exploration and the
@@ -934,9 +995,16 @@ func runPhases(
 		// response nobody's window claimed is the case this exists for, and dropping
 		// it here would put the run back where it started: the fact reaching the
 		// engine and stopping there.
-		run.Notes = append(run.Notes, out.Test.Notes...)
+		for _, note := range out.Test.Notes {
+			if note == report.VisitorLimit {
+				run.VisitorsOnly()
+			} else {
+				run.Notes = append(run.Notes, note)
+			}
+		}
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
 		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
+		run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
 		if !opts.quietRows {
 			showData(e, out.Test, clean)
 		}
@@ -952,7 +1020,8 @@ func runPhases(
 	pending.join(e, run)
 
 	// Everything from here on is timed against a threshold, so the other
-	// environments are finished and gone before any of it is measured.
+	// environments are finished and gone before any of it is measured. A base whose pages
+	// differ stays for one more look, and nobody uses it meanwhile.
 	if earlyUI != nil {
 		_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
 	}
@@ -1026,16 +1095,27 @@ func runPhases(
 		// Here and not with the rest of the database checks, because on a small
 		// machine the base twin only came up in the phase above. What this side asked
 		// was counted while the workflows ran, so it does not matter how long ago.
-		if held.twin != nil {
-			outside = &egress.Beside{Base: held.twin.Decisions,
+		if held.twin != nil && !env.PagesOnOneSide(baseCtx) {
+			outside = &egress.Beside{Base: held.twin.Tried(),
 				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
 		}
 		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
-		if records.wanted {
+		if records.wanted && (run.Migration == nil || !run.Migration.Interrupted) {
 			_ = rec.Run("records", func() error {
 				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
 				return nil
 			})
+		}
+		_ = rec.Run("between-users", func() error {
+			securityResults = append(securityResults,
+				betweenUsers(ctx, o, m, run, held, out.Test, opts.runner, resolveSecurityPolicy(gate, reg))...)
+			return nil
+		})
+
+		// Both copies were read, and nothing was broken on purpose yet.
+		if pages.both != nil {
+			_ = rec.Run("pages-again", func() error { pages.compare(ctx, e, o, opts.runner, held); return nil })
+			pages.leftover = pages.both.Release()
 		}
 
 		// The interface, unless it was inspected in an environment of its own. Here it
@@ -1050,6 +1130,11 @@ func runPhases(
 			}
 			return inspected.err
 		})
+		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
+		if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
+			out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
+			run.Workflows = reportWorkflows(out.Test.Results)
+		}
 	}
 
 	// Run faults only after the checks that need an undisturbed copy.
@@ -1099,6 +1184,9 @@ func runPhases(
 		} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
 			run.Egress = summariseEgress(ds)
 			run.Egress.BrowserUnwatched = unwatched
+			// The base twin is finished by now: its end was waited for above.
+			run.Egress.Unchanged = o.Unchanged(ctx)
+			egress.SeenBefore(run.Egress, append(early.refused(), inspected.report.AskedBefore()...))
 		}
 	}
 	// Without counts, as in a quick run or beside a log nobody could read, the notes
@@ -1111,6 +1199,54 @@ func runPhases(
 
 	finish()
 	return out
+}
+
+// checkFailedStart leaves the start error in place unless all three checks agree.
+func (out *checked) checkFailedStart(ctx context.Context, o copyTarget, m *schema.Manifest, up *env.Result,
+	base env.BaselineTwinOptions, policy report.Policy, rec *phasetime.Recorder,
+) ([]report.Finding, []env.Leftover) {
+	run := &out.Run
+	var tried env.MigrationBase
+	unknown := func(reason string) ([]report.Finding, []env.Leftover) {
+		run.Notes = append(run.Notes, reason)
+		return nil, tried.Leftover
+	}
+	// A start that was stopped, or that failed elsewhere, says nothing about a migration.
+	if ctx.Err() != nil || !env.StoppedInMigration(out.UpErr) {
+		return nil, nil
+	}
+	failure, why := env.ReadMigrationExit(m, out.UpErr)
+	if why != "" {
+		return unknown(why)
+	}
+	if up == nil || !up.Made || !up.NewDatabase || base.Golden == "" || o.NotNew() != "" {
+		return unknown("Could not compare both versions on fresh branches of the same masked copy. Run 'af ci' on a fresh copy.")
+	}
+	defer o.Using("migration comparison")()
+	const unavailable = "Could not start the version before this change on the same masked copy."
+	err := rec.Run("migration-base", func() error {
+		tried = o.StartMigrationBase(ctx, base, failure)
+		if ctx.Err() != nil || tried.Reason != "" || tried.Golden != base.Golden {
+			return errors.New(cmp.Or(tried.Reason, unavailable))
+		}
+		return nil
+	})
+	if err != nil {
+		return unknown(err.Error())
+	}
+	if why := tried.MaskingReason(failure); why != "" {
+		return unknown(why)
+	}
+	out.UpErr, run.Stopped = nil, ""
+	out.failedMigration = true
+	out.Up, out.Started = false, false
+	run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The migration failed before the app could start"})
+	return []report.Finding{{
+		Rule: ruleMigrationFailed, Level: policy.MigrationFailed,
+		Title: "The migration failed on the same masked copy where the previous version started.",
+		Where: cmp.Or(tried.Where, failure.Where, failure.Service), Detail: failure.Detail(tried.Columns),
+		Fix: failure.Fix,
+	}}, tried.Leftover
 }
 
 // redacted is the outcome with secrets taken out of what the load generator said.

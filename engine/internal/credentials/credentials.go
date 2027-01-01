@@ -61,6 +61,10 @@ const (
 	// did not touch the file. Tests of code that looks for keys are full of made up
 	// ones, and stopping every change for them stops people who cannot know.
 	KeyInOldTest report.PolicyKey = "security.secret_exposure.in_untouched_test"
+	// KeyOldPrivate is a private key that was there before the change, which did not
+	// touch the file. Nothing in it says whose it is or whether anything trusts it, so
+	// nobody can call it live. A key that names its service stays where it was.
+	KeyOldPrivate report.PolicyKey = "security.secret_exposure.private_key_untouched"
 	// KeyPublic is a live value its provider documents as safe to publish.
 	KeyPublic report.PolicyKey = "security.secret_exposure.public_identifier"
 	// KeyExcused is a key marked as made up for a test, in a file the change
@@ -78,6 +82,9 @@ const maxFile = 100 << 20
 // serviceAccount is what the detector calls a Google service account key.
 const serviceAccount = "GCP service account key"
 
+// privateKey is what it calls a private key that does not say whose it is.
+const privateKey = "Private key"
+
 // largeFile is the size above which files are read one at a time, so that
 // several of them together do not decide how much memory the run needs.
 const largeFile = 8 << 20
@@ -94,6 +101,9 @@ type Options struct {
 	// it goes into. It fails when this is no such pull request, and then no key counts
 	// as an old one: "not touched" could be a branch compared with itself.
 	SinceTarget func(context.Context) (Touched, error)
+	// SinceHere is the same for a run on somebody's own machine, which holds back no
+	// merge. Only a private key that nobody can name goes by it.
+	SinceHere func(context.Context) (Touched, error)
 	// Note takes a sentence for the report about something that is not a finding.
 	Note func(string)
 }
@@ -146,6 +156,7 @@ func (family) Keys() []security.KeySpec {
 		spec(KeyInRepository, report.LevelFail),
 		spec(KeyTestPrivateKey, report.LevelWarn),
 		spec(KeyInOldTest, report.LevelWarn),
+		spec(KeyOldPrivate, report.LevelWarn),
 		spec(KeyPublic, report.LevelIgnore),
 		spec(KeyExcused, report.LevelWarn),
 		spec(KeyNotChecked, report.LevelWarn),
@@ -156,6 +167,7 @@ var titles = map[report.PolicyKey]string{
 	KeyInRepository:   "A live key is written in a file in the repository.",
 	KeyTestPrivateKey: "A private key is written in a test file.",
 	KeyInOldTest:      "A key is written in a test file that this change does not touch.",
+	KeyOldPrivate:     "A private key is written in a file that this change does not touch.",
 	KeyPublic:         "A live public identifier is written in a file in the repository.",
 	KeyExcused:        "A file this change touches holds a key marked as made up for a test.",
 	KeyNotChecked:     "Some files were not checked for leaked keys.",
@@ -170,7 +182,7 @@ func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding,
 	res := scan(ctx, f.dir, f.maxFile)
 	// A project that ignores live keys has nothing to be told about old ones.
 	if in.Policy.Level(KeyInRepository) != report.LevelIgnore {
-		f.oldTests(ctx, res.hits)
+		f.old(ctx, res.hits)
 	}
 	var out []report.Finding
 	var live, excused []hit
@@ -477,6 +489,9 @@ func (g grouped) finding(level report.Level) report.Finding {
 	case KeyInOldTest:
 		f.Detail = fmt.Sprintf("%s, %s: %s. It was there before this change. The value is not shown.", path, on, g.provider)
 		f.Fix = "If it was ever real, revoke it: anyone who can read the repository can use it." + testKey
+	case KeyOldPrivate:
+		f.Detail = fmt.Sprintf("%s, %s: %s. It was there before this change. Whether anything uses it is not known. The value is not shown.", path, on, g.provider)
+		f.Fix = "If anything real trusts this key, replace it and take it out of the repository." + testKey
 	case KeyTestPrivateKey:
 		f.Detail = fmt.Sprintf("%s, %s: %s. The value is not shown.", path, on, g.provider)
 		f.Fix = "If anything real trusts this key, replace it and take it out of the repository." + testKey
@@ -499,30 +514,48 @@ const (
 // test, for an environment of that name, can hold a key that is used.
 var programText = regexp.MustCompile(`(?i)\.(?:[cm]?[jt]sx?|vue|svelte|go|py|rb|php|java|kts?|scala|cs|fs|vb|rs|swift|m|mm|c|cc|cpp|h|hpp|ex|exs|erl|clj|dart|lua|pl|r|jl|hs|ml)$`)
 
-// oldTests moves the keys in the code of tests that the pull request does not touch
-// to their own policy key. A Google service account key says whose it is, so nobody
-// made it up and it stays where it was. When this is no pull request, or nobody can
-// say what it touches, all stay.
-func (f family) oldTests(ctx context.Context, hits []hit) {
-	var isTouched Touched
+// old moves two kinds of key that the change does not touch to policy keys of their
+// own: one in the code of a test, and a private key that nobody can name, in any file.
+// A Google service account key says whose it is, so nobody made it up and it stays
+// where it was. When nobody can say what the change touches, all stay.
+func (f family) old(ctx context.Context, hits []hit) {
+	// Each is read once, and only when there is a key to ask about.
+	target, here := once(ctx, f.opts.SinceTarget), once(ctx, f.opts.SinceHere)
 	for i, h := range hits {
-		if h.excused || h.key != KeyInRepository || h.provider == serviceAccount ||
-			!programText.MatchString(h.path) || change.SurfaceOf(h.path, nil) != change.SurfaceTest {
+		if h.excused || h.key != KeyInRepository || h.provider == serviceAccount {
 			continue
 		}
-		if isTouched == nil {
-			if f.opts.SinceTarget == nil {
-				return
-			}
-			var err error
-			if isTouched, err = f.opts.SinceTarget(ctx); err != nil {
-				return
-			}
+		inTest := programText.MatchString(h.path) && change.SurfaceOf(h.path, nil) == change.SurfaceTest
+		if !inTest && h.provider != privateKey {
+			continue
 		}
-		if !isTouched(h.path) {
+		touched := target()
+		if touched == nil && h.provider == privateKey {
+			touched = here()
+		}
+		switch {
+		case touched == nil || touched(h.path):
+		case inTest:
 			hits[i].key = KeyInOldTest
+		default:
+			hits[i].key = KeyOldPrivate
 		}
 	}
+}
+
+// once asks at the first call and keeps the answer, which is nothing when it could
+// not be had.
+func once(ctx context.Context, ask func(context.Context) (Touched, error)) func() Touched {
+	return sync.OnceValue(func() Touched {
+		if ask == nil {
+			return nil
+		}
+		touched, err := ask(ctx)
+		if err != nil {
+			return nil
+		}
+		return touched
+	})
 }
 
 // touched puts every marked key in a note, and returns the ones in files the

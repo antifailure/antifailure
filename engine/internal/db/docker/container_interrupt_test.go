@@ -25,6 +25,9 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	// Fake daemon: container create succeeds, start fails (500), and all
 	// other paths (including the inspect that remove does first) hang.
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"GET /containers/json": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		},
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
@@ -66,7 +69,7 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -107,6 +110,9 @@ waitResult:
 // may let everybody in. It must never start, and it must not stay behind.
 func TestAContainerWithoutItsAccessRulesNeverStarts(t *testing.T) {
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"GET /containers/json": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		},
 		"POST /containers/create*": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
@@ -135,7 +141,7 @@ func TestAContainerWithoutItsAccessRulesNeverStarts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = p.Close() })
 
-	_, err = p.startWithRetry(context.Background(), "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+	_, err = p.startWithRetry(context.Background(), "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 	require.ErrorContains(t, err, "the copy failed")
 	asked := strings.Join(fd.Requests(), "\n")
 	require.NotContains(t, asked, "/start")

@@ -636,6 +636,7 @@ func (p *proxy) serveRequest(w net.Conn, reader *bufio.Reader, req *http.Request
 		return false
 	}
 	if !d.Allowed() {
+		rec.Peer = peerIP(w.RemoteAddr().String())
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)

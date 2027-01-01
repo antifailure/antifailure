@@ -7,12 +7,54 @@ export function saysFailure(text: string): boolean {
   return FAILURE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
 }
 
+/** saysItBroke is the part of saysFailure that nobody writes on purpose: something did not
+ *  load, or there was an error. "We couldn't find any" is an answer, and "You can't see
+ *  invoices" is a rule. */
+const BROKE = /\b(?:failed to (?:load|fetch|get|retrieve)|(?:load|fetch)(?:ing)? failed|(?:could ?n[o']t|could not|can(?:no|')t|unable to|did(?: not|n't)) (?:be )?(?:load|fetch|retrieve)(?:ed|d)?|problem (?:loading|fetching)|went wrong|error)\b/i;
+export const saysItBroke = (text: string): boolean => BROKE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
+
 /** saysRefused is a page turning down what somebody entered, which is not the
  *  application failing: the person is asked to change something. */
 const REFUSED = /\b(?:invalid|not (?:valid|allowed|right|correct|recogni[sz]ed)|incorrect|must (?:be|begin|start|contain|have|only|not)|only (?:letters|numbers|digits)|is required|please (?:enter|provide|check|use)|does ?n[o']t match|do not match|don't match|unsupported characters?)\b/i;
 export function saysRefused(text: string): boolean {
   const t = text.replace(/\u2019/g, "'");
   return REFUSED.test(t) || saysFailure(t);
+}
+
+/** Words that are a no beside one thing and part of a yes beside another: "This code has
+ *  expired", and "Your old link has expired, so here is a new one". They prove nothing
+ *  alone, so whoever asks brings what else there is: the thing that was asked for, or an
+ *  answer of the server. */
+const REFUSED_IT = [
+  /\b(?:wrong|unknown) (?:e-?mail|user ?name|name|user|password|pass ?(?:code|phrase)|code|pin|number|answer|address|account|card|coupon|voucher|date|credentials|login|details|key|token)\b/i,
+  /\b(?:not an? valid|no such|enter an? (?:valid|real|correct)|(?:access|permission) denied|(?:was|were|has been|have been) (?:declined|refused|rejected|turned down))\b/i,
+  /\b(?:is not|isn't|are not|aren't|was not|wasn't|'s not) the (?:(?:right|correct|same) )?(?:code|one|password|address|e-?mail|name|number|pin|answer|key)\b/i,
+  /\b(?:passwords?|codes?|e-?mails?|address(?:es)?|numbers?|entries|values|two)\b[^.\n]{0,20}(?:are not|aren't|is not|isn't) the same\b/i,
+  /\bwe (?:do not|don't|did not|didn't) (?:know|recogni[sz]e)\b/i,
+  /\b(?:code|link|card|invitation|invite|coupon|voucher|token|offer|password)\b[^.\n]{0,20}\b(?:(?:has|have) (?:already )?(?:expired|been used)|(?:is|was) (?:expired|already used))\b/i,
+  /\b(?:name|address|handle|slug|e-?mail|domain|slot|time|seat|number|that|this|it) (?:is|has|was)(?: already)?(?: been)? (?:taken|in use)\b(?! (?:from|by|at|as|every|on|over|for|to|with|in)\b)/i,
+  /\b(?:is|was|has|been) already (?:taken|in use|registered|a member|invited|signed up|used|an account|on the (?:list|team))\b|\balready exists?\b/i,
+  /\b(?:code|coupon|voucher|account|user|person|invitation|order|e-?mail|address|customer|member)\b[^.\n]{0,12}\bnot found\b|\bno (?:account|user|person|invitation|coupon|voucher|order|customer|member) (?:has|uses|goes by|matches|with) (?:this|that|the|your|these|those)\b/i,
+  /\b(?:is|are|was|'s) too (?:short|long|weak|big|large|small|common|easy)\b/i,
+];
+const sentences = (text: string): string[] => text.replace(/\u2019/g, "'").split(/[.!?]\s|\n/).filter((s) => REFUSED_IT.some((r) => r.test(s)));
+/** soundsRefused is for a page whose server refused what it was sent. */
+export const soundsRefused = (text: string): boolean => sentences(text).length > 0;
+/** refusesOne is a page that turns down the very thing a field asks for, by its name:
+ *  "We do not know this code" under a field for a code. */
+const SMALL = /^(?:the|your|you|our|and|for|from|new|this|that|with|enter|type|here|digits?)$/;
+export function refusesOne(text: string, names: string): boolean {
+  const words = (t: string): string[] => t.toLowerCase().match(/[a-z]{3,}/g) ?? []; const own = words(names).filter((x) => !SMALL.test(x));
+  return sentences(text).some((s) => words(s).some((x) => own.includes(x)));
+}
+
+/** LENGTH is a refusal in the words of a single field. */
+const LENGTH = /\b(?:(?:enter|provide|use|choose|type|give|specify|select) (?:a |an |your |the )?(?:valid|real|correct)|too (?:short|long|small|large|low|high|many characters)|at (?:least|most) \d+|(?:can(?:no|')t|can not|must not|may not|should not) be (?:empty|blank|negative|left)|(?:is|are) (?:missing|not a (?:valid|real)))\b/i;
+/** saysInvalid is a page turning down what was entered and nothing else. A page that says
+ *  that something went wrong has not looked at the answer, so that is not enough here. */
+export function saysInvalid(text: string): boolean {
+  const t = text.replace(/\u2019/g, "'");
+  return REFUSED.test(t) || LENGTH.test(t);
 }
 
 const SUCCESS = /(?<!\b(?:not|never|un|be|been|isn't|wasn't|yet) ?)\b(?:saved|sent|submitted|created|updated|placed|added|completed|confirmed|success(?:ful(?:ly)?)?|thank you|thanks|all set|done|you're in)\b/i;
@@ -65,3 +107,10 @@ export const saysASettingIsMissing = (text: string): boolean => MISSING.test(tex
 /** saysWhatIsMissing is a page telling somebody what to do before they go on. */
 export const saysWhatIsMissing = (text: string): boolean =>
   /\b(?:tick|check|choose|select|pick|enter|add|fill(?: in)?|accept|agree)\b[^.\n]{0,60}\b(?:to (?:continue|go on|proceed|carry on|save|send|finish)|first|before you)\b|\b(?:to continue|to go on)\b[^.\n]{0,40}\b(?:tick|choose|select|pick|enter|add|fill)\b/i.test(text);
+
+/** asksToConfirm is a field that wants a name typed before something is ended, "Type acme
+ *  to confirm". It is asked of what the field says of itself. */
+export const asksToConfirm = (says: string): boolean => /\b(?:re-?)?(?:type|enter|write)\b[^.\n]{1,90}\bto (?:confirm|delete|close|proceed|continue)\b/i.test(says);
+/** saysWhatItTakes is a rule for what is typed, "small letters, digits and hyphens". That
+ *  it is the reason a button waits shows only when something that keeps it was typed. */
+export const saysWhatItTakes = (text: string): boolean => /\b(?:letters|digits|numbers|hyphens|characters)\b[^.\n]{0,30}\b(?:and|or)\b[^.\n]{0,15}\b(?:letters|digits|numbers|hyphens|dashes|underscores)\b/i.test(text);

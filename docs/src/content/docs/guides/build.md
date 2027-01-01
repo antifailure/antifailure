@@ -174,7 +174,16 @@ Set values the service needs in its `env`. See [secrets](/docs/guides/secrets). 
 reads `.env` on your machine for that. It also reads the names in it, so a public Supabase variable
 such as `NEXT_PUBLIC_SUPABASE_URL` gets the environment's own value in the build.
 
-If you write your own Dockerfile, only your `.dockerignore` decides what is left out.
+Your own Dockerfile uses your `.dockerignore`. One exception is a Dockerfile
+that copies and starts a missing Go program. If the root module has one
+command and its name matches the missing file, Antifailure can build it
+from source. If the program embeds web assets, Antifailure builds them
+before compiling the program with the Go version in `go.mod`.
+
+Some releases start `.dockerignore` with `*` and list only exceptions,
+including the program itself. For that layout, the generated build adds
+the Go sources it imports, the module files and the web build inputs.
+A separate rule excluding a source file prevents this step.
 
 Every build leaves out git worktrees inside your repository, and says so:
 

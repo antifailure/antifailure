@@ -72,7 +72,8 @@ you turned off are listed by name.
 				return err
 			}
 
-			applyRecordPolicy(&full, report.Configure(manifest.Policy))
+			policy := report.Configure(manifest.Policy)
+			applyRecordPolicy(&full, policy)
 			if save != "" {
 				body, mErr := json.MarshalIndent(
 					insights.BaselineOf(full), "", "  ")
@@ -85,7 +86,15 @@ you turned off are listed by name.
 				}
 			}
 
-			return showInsights(e, full, brief, opts.Baseline != nil)
+			result := showInsights(e, full, brief, opts.Baseline != nil, policy)
+			// The interruption and any measured failure were already printed.
+			if full.Rehearsal != nil && full.Rehearsal.Interrupted != "" {
+				switch aferrors.ExitCodeOf(result) {
+				case aferrors.ExitVerification, aferrors.ExitTestFailure:
+					return silent(result)
+				}
+			}
+			return result
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 20, "How many queries to show")
@@ -97,12 +106,14 @@ you turned off are listed by name.
 	cmd.Flags().StringVar(&against, "against", "",
 		"Commit of the previous release, overriding antifailure.yaml")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
+	cmd.AddCommand(newInsightsLiveCommand(e))
 	return cmd
 }
 
 // showInsights prints the run. Everybody who can read a build log can read it
 // there, so a database error that can quote a row is replaced first.
-func showInsights(e *Env, full insights.Full, brief, compared bool) error {
+func showInsights(e *Env, full insights.Full, brief, compared bool, policy ...report.Policy) error {
+	full = full.Measured()
 	if sharedLog(e) && full.Rehearsal.Broke() {
 		r := *full.Rehearsal
 		r.Error = report.SharedMigrationError(r.Error)
@@ -123,7 +134,7 @@ func showInsights(e *Env, full insights.Full, brief, compared bool) error {
 				"--save and pass it here with --baseline: a query running 412 times "+
 				"means nothing without knowing it ran 4 times before.", 0))
 	}
-	return insightsResult(e, full)
+	return insightsResult(e, full, policy...)
 }
 
 // insightsResult renders the run in whichever format was asked for and
@@ -140,20 +151,33 @@ func showInsights(e *Env, full insights.Full, brief, compared bool) error {
 // Order matters and it is the reverse of what reads naturally. A proven break
 // is reported before a blocked check, because a run that both broke and could
 // not measure something is a break, and the break is the more urgent.
-func insightsResult(e *Env, full insights.Full) error {
+func insightsResult(e *Env, full insights.Full, policy ...report.Policy) error {
+	full = full.Measured()
 	if e.Out.Format == FormatJSON {
 		if err := e.Out.JSON(full); err != nil {
 			return err
 		}
-		if err := insightsBreaks(full); err != nil {
-			return err
+	}
+	if r := full.Rehearsal; r != nil && r.Interrupted != "" {
+		p := report.Configure(nil)
+		if len(policy) > 0 {
+			p = policy[0]
 		}
-		// No summary line in JSON: the document carries blocked itself. The
-		// exit still has to say so, which is what this returns.
-		_, err := insightsSummary(full)
-		return err
+		found, _ := gate.MigrationFindings(full, p)
+		for _, f := range found {
+			if f.Level == report.LevelFail && !f.NotChecked {
+				if e.Out.Format != FormatJSON {
+					e.Out.Println("Not ready to merge. " + f.Title)
+				}
+				return gateError(f)
+			}
+		}
 	}
 	if err := insightsBreaks(full); err != nil {
+		return err
+	}
+	if e.Out.Format == FormatJSON {
+		_, err := insightsSummary(full)
 		return err
 	}
 	return printInsightsSummary(e, full)
@@ -170,7 +194,7 @@ func insightsBreaks(full insights.Full) error {
 	if r := full.Rehearsal; r != nil {
 		for _, c := range r.Records {
 			if c.Kind == insights.RecordLoss {
-				return aferrors.Coded(aferrors.AFDB031, "rule", gate.RuleRecordLoss, "detail", coverage.Flatten(c.Detail))
+				return aferrors.Coded(aferrors.AFDB031, "rule", gate.RuleRecordLoss, "detail", c.Summary())
 			}
 		}
 	}
@@ -228,10 +252,11 @@ func printInsightsSummary(e *Env, full insights.Full) error {
 // something and has already printed it.
 func insightsSummary(full insights.Full) (string, error) {
 	if full.IsBlocked() {
+		full = full.Measured()
 		return "", aferrors.Coded(aferrors.AFDB033, "detail",
 			strings.Join(full.Blocked, "; "))
 	}
-	if full.Clean() {
+	if full.Clean() && (full.Rehearsal == nil || full.Rehearsal.Tool != insights.ToolCommand) {
 		return "nothing to report", nil
 	}
 	return "", nil

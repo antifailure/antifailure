@@ -348,6 +348,9 @@ func (m *Model) databaseLines(width int) []string {
 		return []string{"idle"}
 	}
 
+	if d.Verified && d.EmptyScan != "" {
+		return []string{"nothing to scan", d.EmptyScan, Truncate(d.Version, width)}
+	}
 	var out []string
 	// The version line already carries the word "verified", so repeating it as
 	// the phase says the same thing twice in a pane three lines tall.

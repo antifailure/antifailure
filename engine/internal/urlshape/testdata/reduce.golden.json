@@ -158,5 +158,35 @@
     "in": "/s?anna@example.com=1&q=2",
     "out": "/s?:token=&q=",
     "why": "an email address used as a parameter name"
+  },
+  {
+    "in": "/people/Anna%20Smith/orders",
+    "out": "/people/:token/orders",
+    "why": "a full name has a space, which is escaped"
+  },
+  {
+    "in": "/people/Smith,Anna",
+    "out": "/people/:token",
+    "why": "a name in the order of a list has a comma"
+  },
+  {
+    "in": "/people/Anna Smith",
+    "out": "/people/:token",
+    "why": "a space that nobody escaped"
+  },
+  {
+    "in": "/s?Anna%20Smith=1&page=2&sort-by=x",
+    "out": "/s?:token=&page=&sort-by=",
+    "why": "a parameter that is no plain name can be a value"
+  },
+  {
+    "in": "/people/Smith%252CAnna",
+    "out": "/people/:token",
+    "why": "a comma that is escaped twice"
+  },
+  {
+    "in": "/caf%C3%A9",
+    "out": "/caf%C3%A9",
+    "why": "another escaped letter names a page, not somebody"
   }
 ]

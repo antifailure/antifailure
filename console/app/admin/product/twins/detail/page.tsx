@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { runKindWord, wordFor } from "@/lib/tone";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -101,6 +102,7 @@ function TwinDetailView() {
 }
 
 function TwinBody({ twin }: { twin: TwinDetail }) {
+  const scan = scanStatus(twin.golden?.verified ?? null);
   const facts: Fact[] = [
     {
       label: "Organization",
@@ -216,33 +218,24 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
         >
           {twin.goldenVersion === null ? (
             <Empty title="This app copy names no database copy">
-              An app copy shows this after its first scan is reported.
+              This app copy has no recorded database version.
             </Empty>
           ) : twin.golden === null ? (
             <Empty title="No record of that version">
-              The app copy names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> but no such database copy was reported here. Nothing has failed, and the copy may still have passed its scan.
+              The app copy names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> but no such database copy was reported here.
             </Empty>
           ) : (
             <Facts
               facts={[
                 { label: "Version", value: twin.golden.version, mono: true },
                 {
-                  label: "Scan for personal data",
-                  value: twin.golden.verified ? (
-                    <Badge tone="pass">passed</Badge>
-                  ) : (
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Badge tone="warn">not passed</Badge>
-                      <span className="text-[12.5px] text-muted">
-                        No passed scan was reported for this copy.
-                      </span>
-                    </span>
-                  ),
+                  label: "Use in app copies",
+                  value: <Badge tone={scan.tone}>{scan.label}</Badge>,
                 },
                 { label: "Source digest", value: twin.golden.sourceDigest, mono: true },
                 { label: "Masking rules digest", value: twin.golden.rulesDigest, mono: true },
                 { label: "Size", value: bytes(twin.golden.sizeBytes) },
-                { label: "Scanned", value: <When value={twin.golden.createdAt} /> },
+                { label: "Built", value: <When value={twin.golden.createdAt} /> },
               ]}
             />
           )}

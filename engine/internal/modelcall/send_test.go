@@ -29,7 +29,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	for _, code := range []int{301, 302, 307, 308} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, code) }))
 		for _, name := range []string{"anthropic", "openai"} {
-			_, err := Send(t.Context(), &http.Client{}, Provider{Name: name, Key: "topsecretkey", BaseURL: srv.URL}, Safe{"x"})
+			_, err := Send(t.Context(), &http.Client{}, Provider{Name: name, Key: "topsecretkey", BaseURL: srv.URL}, Safe{text: "x"})
 			require.ErrorContains(t, err, "redirect")
 			require.NotContains(t, err.Error(), "topsecretkey")
 			require.NotContains(t, err.Error(), srv.URL)
@@ -53,7 +53,7 @@ func TestBothProvidersAreAskedInTheirOwnWay(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, one.reply)
 		}))
-		got, err := Send(t.Context(), &http.Client{}, Provider{Name: name, Key: "k", Model: "m", BaseURL: srv.URL}, Safe{"say hello"})
+		got, err := Send(t.Context(), &http.Client{}, Provider{Name: name, Key: "k", Model: "m", BaseURL: srv.URL}, Safe{text: "say hello"})
 		srv.Close()
 		require.NoError(t, err, name)
 		require.Equal(t, "hello", got)

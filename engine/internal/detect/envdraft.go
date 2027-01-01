@@ -131,7 +131,7 @@ func newEnvDraft(m *schema.Manifest) *envDraft {
 		d.urlEnv = m.Database.URLEnv
 		d.sourceEnv = m.Database.SourceURLEnv
 	}
-	if d.urlEnv == "" {
+	if m.HasPostgres() && d.urlEnv == "" {
 		d.urlEnv = "DATABASE_URL"
 	}
 	if m.Egress != nil {

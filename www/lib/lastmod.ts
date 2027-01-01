@@ -66,6 +66,10 @@ function sourcesFor(routePath: string): string[] {
       "components/pages/solutions/vertical.jsx",
       "app/solutions/[slug]/page.tsx",
     );
+  } else if (routePath.startsWith("/compare/")) {
+    candidates.push(`content/compare/${routePath.slice(9)}.md`);
+  } else if (routePath === "/compare") {
+    candidates.push("app/compare/page.tsx", "components/pages/compare/compare-page.jsx", "lib/compare.ts");
   } else if (routePath === "/solutions") {
     candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
   } else if (routePath === "/case-studies/agentrail") {
@@ -119,16 +123,15 @@ function sourcesFor(routePath: string): string[] {
   } else if (routePath === "/contact") {
     candidates.push("app/contact/page.tsx", "components/pages/contact");
   } else if (routePath === "/request-demo") {
-    // /signup left the registry when it became a 301 to this page, so /signin
-    // is the only AuthScreen route the branch above used to share. The demo
-    // page is its own shell, the request form it holds, and the form's logic.
+    // The demo page is its own shell, the request form it holds, and the
+    // form's logic.
     candidates.push(
       "app/request-demo/page.tsx",
       "components/pages/request-demo",
       "lib/demo-request.ts",
     );
-  } else if (routePath === "/signin") {
-    candidates.push("app/signin/page.tsx", "components/AuthScreen.tsx", "components/pages/signin");
+  } else if (routePath === "/signin" || routePath === "/signup") {
+    candidates.push(`app${routePath}/page.tsx`, "components/AuthScreen.tsx", "components/pages/signin");
   } else {
     // The legal pages, all four of which are components/pages/legal/legal-pages.tsx.
     //

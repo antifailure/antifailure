@@ -50,7 +50,8 @@ func (p checkPlan) copyNeeded() bool {
 
 // everything is the plan of af ci.
 func everything(m *schema.Manifest, withLoad bool) checkPlan {
-	return checkPlan{App: true, Masking: true, Migration: true, Faults: true, NewDatabase: true,
+	db := m.HasPostgres()
+	return checkPlan{App: true, Masking: db, Migration: db, Faults: true, NewDatabase: db,
 		AutomaticLoad: !withLoad && m.AutomaticLoad(), Load: shouldRunLoad(m, withLoad)}
 }
 
@@ -108,7 +109,6 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 	all := unknown || touched[change.SurfaceManifest]
 	calls := func(c change.Check) bool { return all || profile.Selects(c) }
 
-	migrates := calls(change.CheckMigration) || mayMigrate(m, root, profile, touched)
 	p := checkPlan{App: true}
 	// skip records a part this project has and this change does not call for. A
 	// part the project never set up is not something this run left out.
@@ -118,24 +118,27 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 		}
 	}
 
-	cfg := insights.Configure(m.Insights)
-	rehearses := cfg.Enabled && (cfg.MigrationRehearsal || cfg.PlanDiff)
-	if p.Migration = migrates && cfg.Enabled; !p.Migration {
-		skip("what af insights reads (the slowest queries, queries in a loop and unused indexes)",
-			cfg.Enabled, "af test reads that only with a migration")
-	}
-	if migrates {
-		skip("the migration test", !rehearses, "insights turns it off in antifailure.yaml")
-	} else {
-		skip("the migration test", rehearses, "this change has no migration")
-	}
+	if m.HasPostgres() {
+		migrates := calls(change.CheckMigration) || mayMigrate(m, root, profile, touched)
+		cfg := insights.Configure(m.Insights)
+		rehearses := cfg.Enabled && (cfg.MigrationRehearsal || cfg.PlanDiff)
+		if p.Migration = migrates && cfg.Enabled; !p.Migration {
+			skip("what af insights reads (the slowest queries, queries in a loop and unused indexes)",
+				cfg.Enabled, "af test reads that only with a migration")
+		}
+		if migrates {
+			skip("the migration test", !rehearses, "insights turns it off in antifailure.yaml")
+		} else {
+			skip("the migration test", rehearses, "this change has no migration")
+		}
 
-	p.Masking = calls(change.CheckMasking)
-	if !p.Masking {
-		skip("the personal data scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
-			"this change does not touch the masking rules")
+		p.Masking = calls(change.CheckMasking)
+		if !p.Masking {
+			skip("the personal data scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
+				"this change does not touch the masking rules")
+		}
+		p.NewDatabase = all || touched[change.SurfaceMasking]
 	}
-	p.NewDatabase = all || touched[change.SurfaceMasking]
 
 	p.AutomaticLoad = m.AutomaticLoad()
 	p.Load = p.AutomaticLoad || (shouldRunLoad(m, false) && calls(change.CheckLoad))

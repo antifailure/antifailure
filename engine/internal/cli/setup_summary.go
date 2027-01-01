@@ -44,7 +44,7 @@ func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 	case !r.downed && r.alreadyUp != "":
 		s.Works = append(s.Works, "The app copy is up: "+r.alreadyUp)
 	}
-	if m != nil && len(m.Personas) > 0 {
+	if m != nil && len(m.Personas) > 0 && (m.HasPostgres() || !noPersonaSignsIn(m.Personas)) {
 		names := make([]string, 0, len(m.Personas))
 		for _, p := range m.Personas {
 			names = append(names, p.Name)
@@ -55,7 +55,9 @@ func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 	case r.goldenInfo != nil:
 		s.Works = append(s.Works, fmt.Sprintf("The database copy %s, made in this run: %d rows across %d tables",
 			r.goldenInfo.Version, r.goldenInfo.Rows, r.goldenInfo.Tables))
-	case r.stage("a golden").state == StageDone:
+	case r.copyHere != nil:
+		s.Works = append(s.Works, "The database copy: "+copyMade(r.copyHere))
+	case m.HasPostgres() && r.stage("a golden").state == StageDone:
 		s.Works = append(s.Works, "The database copy: "+r.stage("a golden").detail)
 	}
 	if r.report != nil {
@@ -77,8 +79,16 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 			}
 		}
 	}
-	if m != nil && m.Database != nil && m.Database.SourceURLEnv == "" {
-		s.Assumed = append(s.Assumed, "database.source = no: app copies start from the schema alone, with no copy of production")
+	if m.HasPostgres() && m.Database != nil {
+		switch {
+		case r.copyHere != nil:
+			s.Assumed = append(s.Assumed, m.Database.SourceURLEnv+" has no value here, so app copies use the masked copy that was already here. The next refresh needs it")
+		case m.Database.Seed != "":
+			s.Assumed = append(s.Assumed, "database.seed fills the database copy with test data, with no copy of production")
+		case m.Database.SourceURLEnv == "":
+			s.Assumed = append(s.Assumed, "database.source = no: app copies start from the schema alone, with no copy of production. "+
+				"For rows, set database.seed to a command that creates and fills the tables")
+		}
 	}
 	if r.maskWritten != nil && len(r.maskWritten.Automatic) > 0 {
 		s.Assumed = append(s.Assumed, fmt.Sprintf("%s chosen for you by the masking planner. af mask plan shows each one and af mask decide changes one",
@@ -213,7 +223,7 @@ func planRows(stages []stage) []setupPlanRow {
 		fromStage(stepNameMachine, "Docker", "stop here if Docker is not reachable. Setup never installs it"),
 		fromStage(stepNameRunner, "the agent runner", "install the runner when it is not there"),
 		fromStage(stepNameManifest, "a manifest", "draft antifailure.yaml from the repository when there is none"),
-		fromStage(stepNameDatabase, "the database source", "ask whether to copy production, and which variable holds its connection string"),
+		fromStage(stepNameDatabase, "the database source", "ask whether to copy production, and which variable holds its connection string, or which command makes test data"),
 		unobserved(stepNameValues, "make the values it can make, and ask once for the rest"),
 		fromStage(stepNameMasking, "masking rules", "write masking.yaml when absent, then ask about each undecided column"),
 		fromStage(stepNameGolden, "a golden", "make a new database copy unless a verified one exists"),

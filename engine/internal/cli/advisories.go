@@ -6,7 +6,9 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/advisories"
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 )
@@ -32,12 +34,24 @@ func vulnerablePackageFindings(ctx context.Context, e *Env, gate report.Policy, 
 
 // baseCommit is what the change is measured from. A local branch may have moved
 // since the pull request opened.
+//
+// The base that GitHub records in the event goes stale as soon as the target branch
+// moves, while the checkout is the change merged into the new tip. Measured from the
+// recorded one, everything others merged since looks like a part of this change. In a
+// checkout without the history nothing could be compared at all. So the target branch
+// itself comes first, where it is here and shares a commit with the change.
 func baseCommit(ctx context.Context, e *Env) (string, error) {
 	pr, err := ghevent.Read(e.Getenv)
 	if err != nil || (pr != nil && !fullHash.MatchString(pr.BaseSHA)) {
 		return "", errors.New("GitHub did not give a usable base commit")
 	}
 	if pr != nil {
+		if target := codehost.Read(e.Getenv).Base; target != "" {
+			ref := change.FullBranch("origin/" + target)
+			if _, err := projectgit.Output(ctx, e.WorkDir, "merge-base", ref, "HEAD"); err == nil {
+				return ref, nil
+			}
+		}
 		return pr.BaseSHA, nil
 	}
 	return change.ResolveBase(ctx, e.WorkDir, e.Getenv)

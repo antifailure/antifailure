@@ -490,6 +490,7 @@ export class FakeRepositoryApi implements RepositoryApi {
       }
     } else if (event === 'pull_request' && repo?.full_name) {
       const pr = payload.pull_request as {
+        user?: { login?: string } | null; merged_at?: string; merged_by?: { login?: string } | null
         number?: number; title?: string; draft?: boolean; state?: string; merged?: boolean
         labels?: { name: string }[]
         head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
@@ -503,6 +504,7 @@ export class FakeRepositoryApi implements RepositoryApi {
       if (label && action === 'labeled') labels.add(label)
       if (label && action === 'unlabeled') labels.delete(label)
       this.pullsNow.set(key, {
+        authorLogin: pr.user?.login, mergedAt: pr.merged_at, mergedBy: pr.merged_by?.login,
         number, title: pr.title ?? null, draft: pr.draft ?? false, merged: pr.merged ?? false,
         state: pr.state === 'closed' ? 'closed' : 'open', labels: [...labels],
         head: { sha: pr.head.sha, ref: pr.head.ref ?? '', repository: pr.head.repo?.full_name ?? null },

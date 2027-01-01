@@ -40,6 +40,7 @@ import { suspensionReason } from '../ingest.ts'
 import {
   GitHubApiError, GitHubPermissionError, type CommitRun, type RepositoryApi,
 } from './api.ts'
+import { factsOf } from './facts.ts'
 import { countPolicyAndLoad } from './findings.ts'
 import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_NAME, WORKFLOW_PATH } from './setup.ts'
 import {
@@ -52,6 +53,7 @@ import {
   shortSha,
   type TeardownState,
 } from './render.ts'
+import { DELIVERY_RETENTION_MS } from './redeliver.ts'
 import { storable } from '../storable.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
 import {
@@ -262,6 +264,8 @@ export async function handleLifecycleDelivery(
   event: string,
   payload: Record<string, unknown>,
   late: Date | null = null,
+  /** When it first reached this control plane. */
+  heard: Date = deps.clock.now(),
 ): Promise<DeliveryResult> {
   switch (event) {
     case 'pull_request': {
@@ -269,8 +273,8 @@ export async function handleLifecycleDelivery(
       // An approval lets a stranger's code run, so GitHub is asked for it every
       // time and not only when the event is known to be late.
       return since || approvesFork(payload)
-        ? bringUpToDate(deps, login, payload, since)
-        : handlePullRequest(deps, login, payload)
+        ? bringUpToDate(deps, login, payload, since, heard)
+        : handlePullRequest(deps, login, payload, heard)
     }
     case 'workflow_run':
       return handleWorkflowRun(deps, login, payload, lateSince(late, payload, deps.clock.now()))
@@ -298,6 +302,7 @@ interface PullRequestPayload {
     title?: string
     draft?: boolean
     state?: string
+    user?: { login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
     merged?: boolean
     updated_at?: string
     labels?: { name?: string }[]
@@ -310,6 +315,9 @@ interface PullRequestPayload {
 }
 
 interface PullRequestFacts {
+  authorLogin: string | null
+  mergedAt: string | null
+  mergedBy: string | null
   number: number
   title: string | null
   headSha: string
@@ -343,6 +351,8 @@ async function storePullRequest(
   /** 'keep' leaves an approval of this same commit as it is. */
   approval: 'keep' | 'none' | { by: string | null } = 'keep',
 ): Promise<string | null> {
+  const mergedAt = pr.mergedAt && Number.isFinite(Date.parse(pr.mergedAt))
+    ? new Date(pr.mergedAt).toISOString() : null
   const approved = typeof approval === 'object' ? pr.headSha : null
   const by = typeof approval === 'object' ? approval.by : null
   // The head repository is what says whether this is a fork. GitHub sends
@@ -357,15 +367,19 @@ async function storePullRequest(
     INSERT INTO pull_requests (
       org_id, repository_id, number, title, head_sha, head_ref, base_ref,
       head_repository, from_fork, draft, state, opened_at, closed_at, updated_at,
-      approved_sha, approved_by, approved_at)
+      author_login, merged_at, merged_by, approved_sha, approved_by, approved_at)
     VALUES (
       ${repo.org_id}::uuid, ${repo.id}::uuid, ${pr.number}, ${pr.title},
       ${pr.headSha}, ${pr.headRef}, ${pr.baseRef},
       ${pr.headRepository ?? `${repo.full_name} (fork deleted)`}, ${fromFork},
       ${pr.draft}, ${pr.state}, ${now}::timestamptz,
       ${pr.state === 'open' ? null : now}::timestamptz, ${now}::timestamptz,
+      ${pr.authorLogin}, ${mergedAt}::timestamptz, ${pr.mergedBy},
       ${approved}, ${by}, ${approved ? now : null}::timestamptz)
     ON CONFLICT (repository_id, number) DO UPDATE SET
+      author_login = coalesce(EXCLUDED.author_login, pull_requests.author_login),
+      merged_at = coalesce(EXCLUDED.merged_at, pull_requests.merged_at),
+      merged_by = coalesce(EXCLUDED.merged_by, pull_requests.merged_by),
       title = EXCLUDED.title,
       head_sha = EXCLUDED.head_sha,
       head_ref = EXCLUDED.head_ref,
@@ -405,6 +419,7 @@ async function handlePullRequest(
   deps: LifecycleDeps,
   login: string,
   raw: Record<string, unknown>,
+  heard: Date,
 ): Promise<DeliveryResult> {
   const payload = raw as unknown as PullRequestPayload
   const action = typeof payload.action === 'string' ? payload.action : ''
@@ -433,6 +448,9 @@ async function handlePullRequest(
     if (!repo) return null
     const row = await storePullRequest(deps, db, repo, {
       number,
+      authorLogin: text(pr?.user?.login),
+      mergedAt: text(pr?.merged_at),
+      mergedBy: text(pr?.merged_by?.login),
       title: pr?.title ?? null,
       headSha,
       headRef: pr?.head?.ref ?? '',
@@ -445,13 +463,9 @@ async function handlePullRequest(
     return { id: row!, orgId: repo.org_id }
   })
 
-  if (!stored) {
-    return {
-      handled: false,
-      detail: `${repository} is not a repository this control plane knows about`,
-      orgId: null,
-    }
-  }
+  // The event that says the App covers this repository, or that it has a new name,
+  // can be behind this one. Answered as done, this one would never come again.
+  if (!stored) return bringUpToDate(deps, login, raw, deps.clock.now(), heard)
 
   switch (action) {
     case 'opened':
@@ -525,6 +539,42 @@ function lateSince(late: Date | null, raw: Record<string, unknown>, now: Date): 
   return late ?? old
 }
 
+/** How long a pull request event waits for the news that explains it: that the App
+ *  was installed, or that a repository was added or renamed. GitHub sends them
+ *  within moments of each other, and one that failed is asked for again after a
+ *  minute and after six. The health page counts an event from this age on. */
+const NEWS_COMES_WITHIN_MS = 5 * 60 * 1000
+
+/** Whether an event that says what an installation covers failed and is still asked
+ *  for. GitHub's list does not always name the installation, and then the account
+ *  in our own ledger does. */
+async function newsFailed(deps: LifecycleDeps, login: string, installationId: number | null): Promise<boolean> {
+  const rows = await deps.pool.withSweeper((db) =>
+    db.execute(sql`
+      SELECT 1 FROM github_redeliveries r LEFT JOIN github_deliveries d ON d.delivery_id = r.delivery_id
+      WHERE r.state = 'waiting' AND d.handled_at IS NULL
+        AND r.event IN ('installation', 'installation_repositories', 'repository')
+        AND (r.installation_id = ${installationId}
+             OR (r.installation_id IS NULL AND d.account_login = ${login.toLowerCase()}))
+      LIMIT 1`))
+  return rows.length > 0
+}
+
+/**
+ * Whether news about an installation can still be on its way.
+ *
+ * Not for one that is unknown here and older than GitHub keeps its events. An
+ * account that has a new name looks like that, and nothing will ever explain it.
+ */
+async function newsIsMissing(deps: LifecycleDeps, login: string, installationId: number, since: Date): Promise<boolean> {
+  const there = await deps.api.installationNow(installationId)
+  if (there.state !== 'live') return false
+  const recorded = await deps.pool.withGitHubAccount(login, (db) =>
+    db.execute(sql`SELECT 1 FROM github_installations WHERE installation_id = ${installationId}`))
+  return recorded.length > 0 || !there.createdAt ||
+    since.getTime() - there.createdAt.getTime() < DELIVERY_RETENTION_MS
+}
+
 /** The one event that gives an approval. */
 function approvesFork(raw: Record<string, unknown>): boolean {
   const label = (raw.label as { name?: unknown } | undefined)?.name
@@ -560,6 +610,7 @@ async function bringUpToDate(
   login: string,
   raw: Record<string, unknown>,
   late: Date | null,
+  heard: Date,
 ): Promise<DeliveryResult> {
   const payload = raw as unknown as PullRequestPayload
   const action = typeof payload.action === 'string' ? payload.action : ''
@@ -571,6 +622,12 @@ async function bringUpToDate(
     return { handled: false, detail: 'no pull request in the payload', orgId: null }
   }
   const githubId = typeof payload.repository?.id === 'number' ? payload.repository.id : null
+  const claimed = (raw.installation as { id?: unknown } | undefined)?.id
+  const installation = typeof claimed === 'number' ? claimed : null
+  // Failing keeps this event in the queue. Past the time, and when no such news is
+  // known to have failed, it is answered with what is known. Otherwise one
+  // repository whose news was lost would fail every event it has.
+  const early = deps.clock.now().getTime() - heard.getTime() < NEWS_COMES_WITHIN_MS
 
   for (let tries = 0; tries < 3; tries += 1) {
     const before = await deps.pool.withGitHubAccount(login, async (db) => {
@@ -591,10 +648,10 @@ async function bringUpToDate(
       }
     })
     if (!before || before.installationId === null) {
-      const claimed = (raw.installation as { id?: unknown } | undefined)?.id
-      if (typeof claimed === 'number' && (await deps.api.installationNow(claimed)).state === 'live') {
-        // The event that would have told us about it is missing as well, and the
-        // two come back in any order. Failing keeps this one in the queue.
+      const failed = installation !== null && (await newsFailed(deps, login, installation))
+      // The event that would have told us about it is missing as well, and the
+      // two come back in any order.
+      if (installation !== null && (early || failed) && (await newsIsMissing(deps, login, installation, since))) {
         throw new Error(`${name} is covered by a live installation that is not recorded here yet`)
       }
       return {
@@ -614,6 +671,15 @@ async function bringUpToDate(
       await deps.clock.sleep(1000 * waited)
       now = await deps.api.pullRequestNow(installationId, repo.full_name, number)
     }
+    // Asked by the name that is recorded here. After a rename a new repository can
+    // have that name, and the answer is then about somebody else's pull request.
+    const answeredBy = now?.base.repositoryId ?? null
+    const another = githubId !== null && answeredBy !== null && answeredBy !== githubId
+    const recordedName: string = repo.full_name
+    if (another || (!now && recordedName !== name)) {
+      if (early || (await newsFailed(deps, login, installation))) throw new Error(`${recordedName} has a new name at GitHub that is not recorded here yet`)
+      return { handled: true, detail: `${recordedName} is another repository at GitHub now, so nothing was started`, orgId }
+    }
     if (!now) {
       return { handled: true, detail: `GitHub no longer has pull request ${number}`, orgId }
     }
@@ -628,6 +694,9 @@ async function bringUpToDate(
         deps, db, repo,
         {
           number,
+          authorLogin: text(now.authorLogin),
+          mergedAt: text(now.mergedAt),
+          mergedBy: text(now.mergedBy),
           title: now.title,
           headSha: now.head.sha,
           headRef: now.head.ref,
@@ -1834,6 +1903,7 @@ export async function recordReport(
           env_id = ${storable(decoded.environment)},
           verdict = ${JSON.stringify(storable({
             counts: decoded.counts,
+            facts: factsOf(incoming.report),
             environment: decoded.environment,
             url: decoded.url,
             duration: decoded.duration,
@@ -2116,7 +2186,7 @@ async function publishCheck(
       ? {
           detailsUrl: `${trimTrailingSlashes(deps.consoleBase)}/runs?pr=${state.pullRequest.number}&commit=${encodeURIComponent(
             state.generation.head_sha,
-          )}`,
+          )}&repository=${encodeURIComponent(state.repository)}`,
         }
       : {}),
     ...(shape.status === 'completed' ? { completedAt: deps.clock.now().toISOString() } : {}),

@@ -15,18 +15,50 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
-// buildxAvailable asks only after the daemon refused a sessionless BuildKit
+// buildxWaits is how long Docker may take to say that it has Buildx, for each time it is
+// asked. Without Buildx the build falls back to a builder that does not know newer
+// Dockerfile commands, so a busy machine must not be taken for one that has no Buildx.
+var buildxWaits = []time.Duration{10 * time.Second, time.Minute}
+
+var (
+	errNoBuildx     = errors.New("no Docker Buildx is installed that reaches the same Docker")
+	errBuildxSilent = errors.New("no answer from Docker in time about Buildx")
+)
+
+// buildxAvailable returns the docker program whose Buildx can do the build. It asks again,
+// with more time, when there was no answer. An answer is final.
+func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, error) {
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return "", errNoBuildx
+	}
+	waits := b.buildxWaits
+	if waits == nil {
+		waits = buildxWaits
+	}
+	for _, wait := range waits {
+		probe, cancel := context.WithTimeout(ctx, wait)
+		there := b.hasBuildx(probe, path)
+		silent := probe.Err() != nil
+		cancel()
+		switch {
+		case there:
+			return path, nil
+		case ctx.Err() != nil:
+			return "", ctx.Err()
+		case !silent:
+			return "", errNoBuildx
+		}
+	}
+	return "", errBuildxSilent
+}
+
+// hasBuildx asks only after the daemon refused a sessionless BuildKit
 // call. Before handing the CLI a source archive, prove that its explicit host
 // reaches the same daemon the engine will run images on. The CLI's selected
 // context and Buildx builder are not evidence of that: either may be remote.
-func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
-	path, err := exec.LookPath("docker")
-	if err != nil {
-		return "", false
-	}
-	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probe, path, "buildx", "version")
+func (b *DockerBuilder) hasBuildx(ctx context.Context, path string) bool {
+	cmd := exec.CommandContext(ctx, path, "buildx", "version")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.Env = dockerBuildEnv()
 	// WaitDelay bounds how long cmd.Wait waits for the copying goroutines
@@ -35,13 +67,13 @@ func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
 	// interrupt would wait until the grandchild exits.
 	cmd.WaitDelay = 2 * time.Second
 	if cmd.Run() != nil {
-		return "", false
+		return false
 	}
-	info, err := b.cli.Info(probe, client.InfoOptions{})
+	info, err := b.cli.Info(ctx, client.InfoOptions{})
 	if err != nil || info.Info.ID == "" {
-		return "", false
+		return false
 	}
-	cmd = exec.CommandContext(probe, path, "--host", b.cli.DaemonHost(), "info", "--format", "{{.ID}}")
+	cmd = exec.CommandContext(ctx, path, "--host", b.cli.DaemonHost(), "info", "--format", "{{.ID}}")
 	cmd.Env = dockerBuildEnv()
 	// WaitDelay bounds how long cmd.Wait waits for the copying goroutines
 	// after the process exits. A grandchild of the CLI can hold the pipes
@@ -49,10 +81,7 @@ func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
 	// grandchild exits.
 	cmd.WaitDelay = 2 * time.Second
 	cliID, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(cliID)) != info.Info.ID {
-		return "", false
-	}
-	return path, true
+	return err == nil && strings.TrimSpace(string(cliID)) == info.Info.ID
 }
 
 // An explicit --host chooses the engine's endpoint; stripping context and

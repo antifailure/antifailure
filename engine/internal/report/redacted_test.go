@@ -136,6 +136,8 @@ func TestReportWordsStayText(t *testing.T) {
 	base.Invariants[0].Error, base.Invariants[0].Held = "", false
 	base.Workflows[0].Verdict, base.Checks[0].Verdict = report.VerdictFail, report.VerdictFail
 	base.Findings[0].Level = report.LevelFail
+	// This takes the place of the lines to add. TestWordsInShortReports has it.
+	base.AccessNotTested.Reason = ""
 	base.Findings[0].FromPage, base.Findings[0].NotChecked = false, false
 	var paths []string
 	everyText("Run", reflect.ValueOf(base), func(path, _ string) { paths = append(paths, path) })
@@ -184,6 +186,7 @@ func TestWordsInShortReports(t *testing.T) {
 		"headline": r.Headline(),
 		"steps":    r.Comment(),
 		"nothing":  (report.Run{NothingToCheck: words}).Comment(),
+		"access":   (report.Run{AccessNotTested: &report.AccessNotTested{Reason: words}}).Comment(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(text, report.AsText(words)) || strings.Contains(text, words) {

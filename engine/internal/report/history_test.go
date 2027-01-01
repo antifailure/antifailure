@@ -85,6 +85,23 @@ func TestHistory_EachHostIsAProblemOfItsOwn(t *testing.T) {
 	require.Contains(t, byKey(h), "finding|egress_surprise|b.example")
 }
 
+// A table can have a comma in its name. It is one problem, and its place is the name
+// itself: the quotes around it are only for reading.
+func TestHistory_ATableWithACommaInItsNameIsOneProblem(t *testing.T) {
+	t.Parallel()
+	r := report.Run{Findings: []report.Finding{{
+		Rule: "migration_rewrite", Level: report.LevelWarn,
+		Where: coverage.Names([]string{"customers", "lines, old", `say "hi"`, "two words"}),
+	}}}
+	var places []string
+	for _, c := range r.History(report.HistoryOptions{Policy: allOn}).Checks {
+		if c.Name == "migration_rewrite" {
+			places = append(places, c.Place)
+		}
+	}
+	require.ElementsMatch(t, []string{"customers", "lines, old", `say "hi"`, "two words"}, places)
+}
+
 func TestHistory_AProblemWithSeveralHostsNamesTheOneItIsAbout(t *testing.T) {
 	const where = "a.example, b.example"
 	for _, c := range []struct {
@@ -134,11 +151,13 @@ func TestHistory_SaysItLookedOnlyWhereItDid(t *testing.T) {
 		looked   string
 		did, not report.Run
 	}{
-		{"masking", report.Run{Verification: &report.Verification{Clean: true}},
+		{"masking", report.Run{Verification: &report.Verification{Clean: true, Columns: 1, RowsSampled: 1}},
 			report.Run{Verification: &report.Verification{Unavailable: "no answer"}}},
 		{"cleanup", report.Run{Cleanup: &report.Cleanup{}}, report.Run{}},
-		{"masking", report.Run{Verification: &report.Verification{}},
-			report.Run{Verification: &report.Verification{Unread: make([]string, 101)}}},
+		{"masking", report.Run{Verification: &report.Verification{Columns: 102, RowsSampled: 1}},
+			report.Run{Verification: &report.Verification{Columns: 102, RowsSampled: 1, Unread: make([]string, 101)}}},
+		{"masking", report.Run{Verification: &report.Verification{Columns: 1, RowsSampled: 1}},
+			report.Run{Verification: &report.Verification{Clean: true, Columns: 1}}},
 		{"cleanup", report.Run{Cleanup: &report.Cleanup{}}, report.Run{Cleanup: &report.Cleanup{Error: "timed out"}}},
 		{"load:errors0.01", report.Run{Load: &report.Load{Sent: 5}}, report.Run{Load: &report.Load{Sent: 5, Unavailable: "no source"}}},
 		{"load:errors0.01", report.Run{Load: &report.Load{Sent: 5}}, report.Run{Load: &report.Load{}}},
@@ -161,7 +180,7 @@ func TestHistory_SaysItLookedOnlyWhereItDid(t *testing.T) {
 // A rule somebody turned off found nothing, and that repaired nothing.
 func TestHistory_ARuleThatIsOffLookedNowhere(t *testing.T) {
 	r := report.Run{
-		Verification: &report.Verification{Clean: true}, Cleanup: &report.Cleanup{}, Load: &report.Load{Sent: 5},
+		Verification: &report.Verification{Clean: true, Columns: 1, RowsSampled: 1}, Cleanup: &report.Cleanup{}, Load: &report.Load{Sent: 5},
 		Coverage: &coverage.Report{}, Egress: &report.Egress{}, Migration: &report.Migration{Tool: "sql"},
 		Chaos: &report.Chaos{Faults: []report.ChaosFault{{Name: "kill", Injected: true, Recovery: proved}}},
 	}
@@ -220,7 +239,7 @@ func TestHistory_AFaultThatProvedNothingLookedNowhere(t *testing.T) {
 func TestHistory_EachColumnIsAProblemOfItsOwn(t *testing.T) {
 	r := report.Run{
 		Verification: &report.Verification{
-			Findings: []string{"a", "b", "c"}, Open: []string{"public.users.email", "public.users.email", "public.orders.note"},
+			Columns: 4, RowsSampled: 3, Findings: []string{"a", "b", "c"}, Open: []string{"public.users.email", "public.users.email", "public.orders.note"},
 			Unread: []string{"public.users.photo", "public.orders.note"},
 		},
 		Findings: []report.Finding{{Rule: "masking", Level: report.LevelFail, Title: "3 columns."}},

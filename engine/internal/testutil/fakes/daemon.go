@@ -31,6 +31,7 @@ type Daemon struct {
 	held    []Held
 	changes []string
 	asked   []map[string]string
+	ports   []string
 	lists   int
 	cutAt   int
 	race    *Held
@@ -81,6 +82,13 @@ func (d *Daemon) Asked() []map[string]string {
 	return append([]map[string]string{}, d.asked...)
 }
 
+// HostPorts records the loopback bindings in create requests, before any start.
+func (d *Daemon) HostPorts() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string{}, d.ports...)
+}
+
 // Names is what the daemon still holds.
 func (d *Daemon) Names() []string {
 	d.mu.Lock()
@@ -125,9 +133,21 @@ func (d *Daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		d.lists++
 		d.list(kind, req.URL.Query().Get("filters"), answer)
 	case req.Method == http.MethodPost && id == "create":
-		var body struct{ Labels map[string]string }
+		var body struct {
+			Labels     map[string]string
+			HostConfig struct {
+				PortBindings map[string][]struct{ HostIP, HostPort string }
+			}
+		}
 		_ = json.NewDecoder(req.Body).Decode(&body)
 		d.asked = append(d.asked, body.Labels)
+		for _, bindings := range body.HostConfig.PortBindings {
+			for _, b := range bindings {
+				if b.HostIP == "127.0.0.1" {
+					d.ports = append(d.ports, b.HostPort)
+				}
+			}
+		}
 		if d.race != nil {
 			d.held, d.race = append(d.held, *d.race), nil
 			answer(http.StatusConflict, map[string]string{"message": "it already exists"})

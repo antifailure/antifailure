@@ -6,8 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ago, when } from "@/lib/format";
 import { mutate, query, useApi, usePages } from "@/lib/api";
 import { may } from "@/lib/roles";
-import { describeSetup, stillConnecting, type RepositorySetup } from "@/lib/setup";
+import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
 import { useSessionContext } from "@/components/session";
+import { PlanLimit } from "@/components/PlanLimit";
 import { More } from "@/components/pagination";
 import {
   Badge,
@@ -347,7 +348,22 @@ function Blocked({ repository }: { repository: string }) {
     () => query("environments.readiness", { repository }),
     [repository],
   );
-  if (state.status !== "ready" || state.data.status !== "blocked") return null;
+  const setups = useApi<RepositorySetup[]>(() => query("repositories.setup"), []);
+  if (state.status !== "ready" || state.data.status !== "blocked" || setups.status === "loading") return null;
+  // The pull request the App opened adds the missing file. Asking for the same
+  // file by hand beside it gives two instructions for one step.
+  const merge = state.data.cause === "workflow-missing" && setups.status === "ready"
+    ? toMerge(setups.data, repository) : null;
+  if (merge) {
+    return (
+      <p role="status" className="mt-2.5 text-[12px] leading-5 text-warn">
+        <a className="underline underline-offset-4" href={merge.url} rel="noreferrer noopener">
+          Merge pull request #{merge.number}
+        </a>{" "}
+        first. It adds the workflow that starts app copies.
+      </p>
+    );
+  }
   return (
     <p role="status" className="mt-2.5 text-[12px] leading-5 text-warn">
       {state.data.message}
@@ -458,9 +474,12 @@ function Create({ onRequested }: { onRequested: () => void }) {
                 </Button>
               </div>
               {error ? (
-                <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
-                  {error}
-                </p>
+                <>
+                  <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
+                    {error}
+                  </p>
+                  <PlanLimit message={error} />
+                </>
               ) : (
                 <>
                   <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">

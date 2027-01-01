@@ -90,7 +90,7 @@ func checkSetupAnswerKeys(answers map[string]string) error {
 			return fmt.Errorf("setup: %s looks like a secret. Values for secrets come from environment variables or a hidden prompt, and are never read from an answers file or a flag", k)
 		}
 		if !isKnownAnswerKey(k) {
-			return fmt.Errorf("setup: %s is not an answer setup takes. The keys are database.source, database.source_url_env, mask.<schema.table.column>, database.present, service.<name>.port, service.<name>.command, service.<name>.context, cron.<name>.target and migration.<question>", k)
+			return fmt.Errorf("setup: %s is not an answer setup takes. The keys are database.source, database.source_url_env, database.seed, mask.<schema.table.column>, database.present, service.<name>.port, service.<name>.command, service.<name>.context, cron.<name>.target and migration.<question>", k)
 		}
 	}
 	return nil
@@ -120,7 +120,7 @@ func isSecretAnswerKey(key string) bool {
 // isKnownAnswerKey reports a key setup or the draft will read.
 func isKnownAnswerKey(key string) bool {
 	switch key {
-	case "database.source", "database.source_url_env", "database.present":
+	case "database.source", "database.source_url_env", "database.seed", "database.present":
 		return true
 	}
 	if strings.HasPrefix(key, "mask.") {

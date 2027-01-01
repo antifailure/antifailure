@@ -493,3 +493,38 @@ func TestEveryGoldenToolBoundsEveryArgument(t *testing.T) {
 		requireBounded(t, tool.Name, tool.Input)
 	}
 }
+
+func TestMaskAndGoldenEmptyScans(t *testing.T) {
+	for _, c := range []struct {
+		columns int
+		why     string
+	}{
+		{0, "Nothing to scan. The database copy has no text columns."},
+		{2, "Nothing to scan. No rows were read from the text columns."},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			rep := verify.Report{Columns: c.columns, Tables: 1}
+			out, fault := callMask(t, verifyReaders(rep, nil), args("question", "verify"))
+			require.Nil(t, fault)
+			mask := out.(*maskingVerifyDoc)
+			require.Equal(t, VerdictPass, mask.Verdict)
+			require.True(t, mask.Clean)
+			require.Contains(t, mask.Summary, c.why)
+			require.NotContains(t, mask.Summary, "nothing still looks real")
+			rep.Scanner = "antifailure/verify/2"
+			docs, branch, _ := describeGoldens([]provider.GoldenVersion{{ID: "gv_20260906101523_c47a6bd6", Verified: true, Provenance: mineProvenance, Attestation: attestationJSON(t, rep)}}, mineProvenance)
+			require.NotEmpty(t, branch)
+			list := goldensSummary(goldensResult{Versions: docs, Branchable: branch}, 1)
+			require.Contains(t, list, c.why)
+			require.NotContains(t, list, "passed")
+			for _, action := range []string{"refresh", "verify", "pull"} {
+				body := goldenBody(goldenOutcome{Action: action, Report: rep, Verified: true})
+				require.Contains(t, body.Summary, c.why)
+				require.NotContains(t, body.Summary, "passed")
+				doc := body.Detail.(goldenDoc)
+				require.True(t, doc.Branchable)
+				require.True(t, doc.Verified)
+			}
+		})
+	}
+}

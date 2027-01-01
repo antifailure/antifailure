@@ -43,20 +43,6 @@ type postgresProber struct {
 }
 
 func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo, limit int) ([]*string, error) {
-	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, fmt.Errorf("masking: starting probe transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// Set a statement timeout so a pathological query cannot block
-	// the masking run. Use set_config so the timeout applies to the
-	// transaction and all queries within it.
-	ms := p.timeout.Milliseconds()
-	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", ms)); err != nil {
-		return nil, fmt.Errorf("masking: setting statement timeout: %w", err)
-	}
-
 	// Build the ORDER BY clause using primary key columns, or ctid when none.
 	var orderBy string
 	if len(t.PrimaryKey) > 0 {
@@ -74,7 +60,74 @@ func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo,
 		"SELECT %s::text FROM %s WHERE %s IS NOT NULL ORDER BY %s LIMIT 400",
 		colIdent, t.Qualified(), colIdent, orderBy)
 
-	rows, err := tx.Query(ctx, query)
+	return p.sampleValues(ctx, query, limit, true)
+}
+
+// Read a few slots on evenly spaced heap pages, including the first
+// and last. An indexed read from each end also covers sparse pages.
+// Do not sort a keyless table or count its rows to take a sample.
+func (p *postgresProber) sampleShape(ctx context.Context, t Table, c ColumnInfo) ([]*string, error) {
+	return p.sampleValues(ctx, shapeQuery(t, c), 320, false, t.Qualified())
+}
+
+// Read through the parent so the same row policies apply. Use leaf
+// sizes for the page offsets. A parent has no heap of its own.
+func shapeQuery(t Table, c ColumnInfo) string {
+	col := quoteIdent(c.Name)
+	from := alone(t) + t.Qualified()
+	query := fmt.Sprintf(`WITH heaps AS (
+   SELECT relid FROM pg_partition_tree($1::text::regclass) WHERE isleaf
+ ), pages AS (
+   SELECT relid, greatest(pg_relation_size(relid) /
+             current_setting('block_size')::bigint - 1, 0) AS last_page,
+          greatest(1,32/count(*) OVER ()) AS samples
+   FROM (SELECT relid FROM heaps UNION ALL
+         SELECT $1::text::regclass WHERE NOT EXISTS (SELECT FROM heaps)) objects
+ )
+ SELECT picked.* FROM pages CROSS JOIN LATERAL (
+   SELECT tableoid, ctid, left(%[1]s::text,512) FROM %[2]s AS source_rows
+   WHERE tableoid = pages.relid AND ctid = ANY(ARRAY(
+     SELECT ('(' || (pages.last_page * i / greatest(pages.samples-1,1)) || ',' || slot || ')')::tid
+     FROM generate_series(0,pages.samples-1) i, generate_series(1,8) slot
+   )) AND %[1]s IS NOT NULL LIMIT 256
+ ) picked LIMIT 256`, col, from)
+	parts := []string{"(" + query + ")"}
+	edge := fmt.Sprintf("SELECT tableoid, ctid, left(%s::text,512) FROM %s WHERE %s IS NOT NULL", col, from, col)
+	if len(t.PrimaryKey) > 0 {
+		for _, direction := range []string{" ASC", " DESC"} {
+			var keys []string
+			for _, key := range t.PrimaryKey {
+				keys = append(keys, quoteIdent(key)+direction)
+			}
+			parts = append(parts, "("+edge+" ORDER BY "+strings.Join(keys, ", ")+" LIMIT 32)")
+		}
+	} else {
+		parts = append(parts, "("+edge+" LIMIT 64)")
+	}
+	// UNION counts a row once even when both ends overlap. Do not
+	// deduplicate equal values in different rows.
+	return "SELECT v FROM (" + strings.Join(parts, " UNION ") + ") sampled(rel,pos,v)"
+}
+
+func (p *postgresProber) sampleValues(ctx context.Context, query string, limit int, distinct bool, args ...any) ([]*string, error) {
+	if p == nil || p.conn == nil {
+		return nil, errors.New("masking: no database connection for the probe")
+	}
+	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("masking: starting probe transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Set a statement timeout so a pathological query cannot block
+	// the masking run. Use set_config so the timeout applies to the
+	// transaction and all queries within it.
+	ms := p.timeout.Milliseconds()
+	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", ms)); err != nil {
+		return nil, fmt.Errorf("masking: setting statement timeout: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, wrapPgError(err, "masking: sampling column values")
 	}
@@ -87,7 +140,7 @@ func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo,
 		if err := rows.Scan(&v); err != nil {
 			return nil, wrapPgError(err, "masking: scanning sample value")
 		}
-		if !seen[v] {
+		if !distinct || !seen[v] {
 			seen[v] = true
 			copy := v
 			out = append(out, &copy)
@@ -117,6 +170,7 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		return CheckResult{}, fmt.Errorf("masking: setting statement timeout: %w", err)
 	}
 
+	var partial bool
 	for _, check := range checks {
 		if check.Expr == "" {
 			return CheckResult{}, &UnprovableError{Reason: "the constraint expression was not read from the catalog"}
@@ -147,9 +201,10 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		if !res.OK {
 			return res, nil
 		}
+		partial = partial || res.partial
 	}
 
-	return CheckResult{OK: true, Rejected: 0, Total: len(values)}, nil
+	return CheckResult{OK: true, Total: len(values), partial: partial}, nil
 }
 
 // CallShape describes a function call found in a CHECK expression.
@@ -568,22 +623,29 @@ func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table
 	// so which generated value fails says something about those rows. No
 	// example is ever returned here, whatever the caller asked for.
 	_ = wantExample
-	const exampleSelect = "NULL"
+	// One extra row tells us whether the first 200 cover the table.
 	query := fmt.Sprintf(
-		"WITH checked AS (SELECT g.v, g.n, CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(g.v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END AS bad FROM (SELECT %s FROM %s LIMIT 200) r CROSS JOIN (SELECT v, n FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n)) g) SELECT count(DISTINCT n) FILTER (WHERE bad), count(DISTINCT n), %s FROM checked",
-		check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent, otherColsStr, t.Qualified(), exampleSelect)
+		`WITH sample AS (SELECT %s FROM %s LIMIT 201), checked AS (
+ SELECT g.n, CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z)
+                  WHEN NOT pg_input_is_valid(g.v, '%s') THEN true
+                  ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END AS bad
+ FROM (SELECT * FROM sample LIMIT 200) r CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS g(v, n))
+ SELECT count(DISTINCT n) FILTER (WHERE bad), count(DISTINCT n), EXISTS (SELECT FROM sample OFFSET 200) FROM checked`,
+		otherColsStr, t.Qualified(), check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent)
 
 	var rejected, total int
-	var failing sql.NullString
-	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &failing)
+	var partial bool
+	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &partial)
 	if err != nil {
 		return CheckResult{}, wrapPgError(err, fmt.Sprintf("masking: evaluating multi column check %s", check.Name))
 	}
 	if rejected > 0 {
 		return CheckResult{OK: false, Rejected: rejected, Total: total}, nil
 	}
-	return CheckResult{OK: true, Rejected: 0, Total: total}, nil
+	return CheckResult{OK: true, Total: total, partial: partial}, nil
 }
+
+var errStatementTimeout = errors.New("the test query hit the statement timeout")
 
 // wrapPgError wraps a *pgconn.PgError without including any value in the message.
 // Maps SQLSTATE 57014 to "the test query hit the statement timeout".
@@ -594,7 +656,7 @@ func wrapPgError(err error, msg string) error {
 	}
 	if pgErr != nil {
 		if pgErr.Code == "57014" {
-			return fmt.Errorf("%s: the test query hit the statement timeout", msg)
+			return fmt.Errorf("%s: %w", msg, errStatementTimeout)
 		}
 		return fmt.Errorf("%s: the database refused the test query (SQLSTATE %s)", msg, pgErr.Code)
 	}

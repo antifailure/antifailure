@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/hud"
@@ -111,8 +111,9 @@ type PendingJSON struct {
 // person to add one should not have to read every call site to find out which
 // bool is which.
 type lifecycleOptions struct {
-	branch  string
-	rebuild bool
+	verifyOpeningPage bool
+	branch            string
+	rebuild           bool
 	// silent suppresses the prose progress lines. The dashboard owns the
 	// screen when it is running, and a Printf into a Bubble Tea frame corrupts
 	// it, so the same information travels as events instead.
@@ -209,12 +210,12 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 	}
 	if branch == "" {
 		var err error
-		branch, err = currentBranch(root)
+		branch, err = environmentBranch(env2, root)
 		if err != nil && !opts.anyBranch {
 			return nil, nil, err
 		}
 		if err != nil {
-			branch = "default"
+			branch = codehost.NoBranch
 		}
 	}
 
@@ -250,7 +251,7 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		Rebuild: rebuild, Redactor: r, Verbose: env2.Out.Verbose, Getenv: env2.Getenv,
 		ControlPlaneURL: cpURL, ControlPlaneToken: cpToken,
 		Progress:      progressEmitter(env2, opts, r),
-		FreshDatabase: fresh, TakeOver: opts.takeOver,
+		FreshDatabase: fresh, TakeOver: opts.takeOver, VerifyOpeningPage: opts.verifyOpeningPage,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -264,6 +265,19 @@ func repoRoot(manifestPath string) string {
 		return manifestPath[:i]
 	}
 	return "."
+}
+
+// environmentBranch is the name the environment of this checkout is keyed on: the
+// pull request in a CI job, and the branch that is checked out anywhere else.
+//
+// Everything that looks an environment up asks this and not git, or af start in a
+// CI job would look for an environment that af up gave another name.
+func environmentBranch(e *Env, root string) (string, error) {
+	branch, err := currentBranch(root)
+	if err != nil {
+		return "", err
+	}
+	return codehost.ReadIn(e.Getenv, root).EnvironmentBranch(branch), nil
 }
 
 // currentBranch is the branch that is checked out, or default without one. The
@@ -284,6 +298,10 @@ func currentBranch(root string) (string, error) {
 // guessed: GITHUB_REPOSITORY is literally the string GitHub uses, and the
 // origin remote's last two path segments are what every forge puts there.
 //
+// The remote comes before what another CI system calls the repository. A GitLab
+// project in a subgroup has three parts there and two in the remote, and a second
+// name would cut a project off from the history of its earlier runs.
+//
 // Empty when there is neither, which is a real state and not an error. Somebody
 // trying the tool in a directory with no remote gets an environment that runs;
 // what they do not get is a row in a hosted console they are not using.
@@ -293,7 +311,7 @@ func currentRepository(e *Env, root string) string {
 	}
 	out, err := projectgit.Output(context.Background(), root, "remote", "get-url", "origin")
 	if err != nil {
-		return ""
+		return codehost.Read(e.Getenv).Repository
 	}
 	return repoFromRemote(strings.TrimSpace(string(out)))
 }
@@ -322,27 +340,9 @@ func repoFromRemote(url string) string {
 	return owner + "/" + name
 }
 
-// currentPullRequest is the pull request number this run is for, or zero.
-//
-// GITHUB_REF is refs/pull/<n>/merge on a pull_request event and something else
-// on every other trigger, so the shape is checked rather than assumed. Zero
-// means a branch build, which is most of them.
-func currentPullRequest(e *Env) int {
-	ref := strings.TrimSpace(e.Getenv("GITHUB_REF"))
-	rest, ok := strings.CutPrefix(ref, "refs/pull/")
-	if !ok {
-		return 0
-	}
-	number, _, ok := strings.Cut(rest, "/")
-	if !ok {
-		return 0
-	}
-	n, err := strconv.Atoi(number)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
-}
+// currentPullRequest is the pull request number this run is for, or zero, which
+// means a branch build, and that is most of them.
+func currentPullRequest(e *Env) int { return codehost.Read(e.Getenv).Number }
 
 // dashboard is the live view attached to a run, or nothing.
 //
@@ -452,7 +452,7 @@ It ends with a table of how long each phase took.
 			if fork := forkGate(e); fork.Refused {
 				return refuseFork(fork)
 			}
-			opts := lifecycleOptions{branch: branch, rebuild: rebuild, silent: live, fresh: fresh}
+			opts := lifecycleOptions{branch: branch, rebuild: rebuild, silent: live, fresh: fresh, verifyOpeningPage: true}
 			if len(only) > 0 {
 				path, err := manifest.Find(e.WorkDir)
 				if err != nil {
@@ -499,29 +499,18 @@ It ends with a table of how long each phase took.
 				return runErr
 			}
 			if upErr != nil {
-				// res is nil whenever Up failed before it had anything to
-				// report, which is every failure inside open: the state
-				// directory, the branch lock, the journal. Dereferencing it
-				// there panicked and printed a Go stack trace over the error
-				// that had just been diagnosed correctly.
-				if res != nil {
-					renderUpServices(e, res.Services, false)
-					upErr = withDegraded(e, res.Degraded, upErr)
-					// The time is most useful exactly here: a run that failed
-					// in one phase still says how long each earlier phase took.
-					renderPhases(e, res.Phases)
-				}
+				rendered := renderUpFailure(e, res, upErr)
 				// Another checkout's environment is not what this run left behind.
 				var coded *aferrors.Error
 				if !aferrors.As(upErr, &coded) || coded.Code() != aferrors.AFRUN057 && coded.Code() != aferrors.AFRUN058 {
 					reportStanding(cmd.Context(), e, o)
 				}
-				return upErr
+				return rendered
 			}
 
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(UpJSON{
-					Untested: untestedProviders(m),
+					Untested: append(env.UntestedServices(res.Services), untestedProviders(m)...),
 					EnvID:    res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
 					EmptySource: res.EmptySource,
 					Built:       res.Built, Cached: res.Cached,
@@ -534,7 +523,7 @@ It ends with a table of how long each phase took.
 
 			e.Out.Println("")
 			renderUpServices(e, res.Services, true)
-			for _, note := range untestedProviders(m) {
+			for _, note := range startNetworkNotes(m, res.RefusedHosts) {
 				e.Out.Note(StyleWarn, note)
 			}
 			renderDegraded(e, res.Degraded)
@@ -590,6 +579,13 @@ func onlyServices(m *schema.Manifest, names []string) (*schema.Manifest, []strin
 			return
 		}
 		want[name] = true
+		for _, v := range byName[name].Env {
+			if host := schema.AddressHost(v.Value); host != "" {
+				if _, ok := byName[host]; ok {
+					visit(host)
+				}
+			}
+		}
 		for _, dep := range byName[name].DependsOn {
 			visit(dep)
 		}
@@ -755,21 +751,43 @@ func appliedSize(s provider.RunningService) string {
 	return ""
 }
 
-// Show the app first, even when a side service failed earlier.
-func renderUpServices(e *Env, services []provider.RunningService, started bool) {
-	for _, svc := range services {
-		if svc.State != provider.NotStarted {
-			renderServices(e, []provider.RunningService{svc})
-		}
+// A page failure or a refused download is the first line of the
+// result. Execute still owns the single JSON error document.
+func renderUpFailure(e *Env, res *env.Result, err error) error {
+	var failure *aferrors.Error
+	first := e.Out.Format != FormatJSON && aferrors.As(err, &failure) &&
+		(failure.Fields["opening"] != "" || failure.Fields["blocked_host"] != "" ||
+			failure.Code() == aferrors.AFRUN004 && failure.Fields["health"] == "/")
+	if first {
+		printError(e, err)
 	}
-	for _, svc := range services {
-		if svc.State != provider.NotStarted {
-			continue
-		}
-		if started {
-			e.Out.Printf("  Started without %s: %s\n", svc.Name, svc.Detail)
-		} else {
-			renderServices(e, []provider.RunningService{svc})
+	// Up can fail before it has any services to report.
+	if res != nil {
+		renderUpServices(e, res.Services, first && failure.Fields["opening"] != "")
+		err = withDegraded(e, res.Degraded, err)
+		renderPhases(e, res.Phases)
+	}
+	if first {
+		return &silentError{code: failure.ExitCode()}
+	}
+	return err
+}
+
+// On success, lead with what is missing. On failure, show the cause first.
+func renderUpServices(e *Env, services []provider.RunningService, started bool) {
+	if e.Out.Format == FormatJSON {
+		return
+	}
+	for _, skipped := range []bool{started, !started} {
+		for _, svc := range services {
+			if (svc.State == provider.NotStarted) != skipped {
+				continue
+			}
+			if skipped && started {
+				e.Out.Printf("  Started without %s: %s\n", svc.Name, svc.Detail)
+			} else {
+				renderServices(e, []provider.RunningService{svc})
+			}
 		}
 	}
 }

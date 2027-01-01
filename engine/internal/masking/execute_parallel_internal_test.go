@@ -58,7 +58,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			rewritten("independent", "memo"),
 		}}
 		fks := []foreignKey{fkey("notes_profile_fk", "profile_notes", "profile_ref", "profiles", "ref", "c", "a")}
-		units := maskUnits(plan, fks, nil, nil)
+		units := maskUnits(plan, fks, nil, nil, nil)
 		require.Equal(t, [][]string{{"profiles", "profile_notes"}, {"independent"}}, unitNames(units))
 	})
 
@@ -69,7 +69,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			rewritten("other", "memo"),
 		}}
 		fks := []foreignKey{fkey("comments_ticket_fk", "comments", "ticket_id", "tickets", "id", "a", "n")}
-		units := maskUnits(plan, fks, nil, nil)
+		units := maskUnits(plan, fks, nil, nil, nil)
 		require.Equal(t, [][]string{{"tickets", "comments"}, {"other"}}, unitNames(units),
 			"ON DELETE SET NULL from a planned parent is a cascade, whatever the key rewrite")
 	})
@@ -82,7 +82,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			rewritten("zeta", "memo"),
 		}}
 		key := fkey("kids_parent_fk", "kids", "parent_ref", "parents", "ref", "a", "a")
-		units := maskUnits(plan, []foreignKey{key}, []foreignKey{key}, nil)
+		units := maskUnits(plan, []foreignKey{key}, []foreignKey{key}, nil, nil)
 		require.Equal(t, [][]string{{"parents", "kids"}, {"hub"}, {"zeta"}}, unitNames(units))
 	})
 
@@ -96,7 +96,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 		}}
 		key := fkey("kids_parent_fk", "kids", "parent_ref", "parents", "ref", "a", "a")
 		cascade := fkey("tags_kid_fk", "tags", "kid_id", "kids", "id", "c", "a")
-		units := maskUnits(plan, []foreignKey{key, cascade}, []foreignKey{key}, nil)
+		units := maskUnits(plan, []foreignKey{key, cascade}, []foreignKey{key}, nil, nil)
 		require.Equal(t, [][]string{{"kids", "parents", "tags"}}, unitNames(units))
 	})
 
@@ -112,7 +112,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			{child: qualified("child"), parent: qualified("parent")},
 			{child: qualified("sibling"), parent: qualified("parent")},
 			{child: qualified("grandchild"), parent: qualified("child")},
-		})
+		}, nil)
 		require.Equal(t, [][]string{{"child", "grandchild", "sibling"}, {"apart"}}, unitNames(units))
 	})
 
@@ -127,7 +127,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			fkey("b_a_fk", "b", "a_id", "a", "id", "a", "a"),
 			fkey("c_b_fk", "c", "b_id", "b", "id", "a", "a"),
 		}
-		units := maskUnits(plan, fks, nil, nil)
+		units := maskUnits(plan, fks, nil, nil, nil)
 		require.Equal(t, [][]string{{"a", "b", "c"}, {"d"}}, unitNames(units))
 	})
 
@@ -138,7 +138,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			rewritten("audit", "note"),
 		}}
 		fks := []foreignKey{fkey("visits_site_fk", "site_visits", "site_id", "hub_sites", "id", "a", "a")}
-		units := maskUnits(plan, fks, nil, nil)
+		units := maskUnits(plan, fks, nil, nil, nil)
 		require.Equal(t, [][]string{{"hub_sites"}, {"site_visits"}, {"audit"}}, unitNames(units))
 	})
 
@@ -154,7 +154,7 @@ func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
 			fkey("shared_left_fk", "shared", "left_ref", "left", "ref", "a", "a"),
 			fkey("shared_right_fk", "shared", "right_ref", "right", "ref", "a", "a"),
 		}
-		units := maskUnits(plan, fks, nil, nil)
+		units := maskUnits(plan, fks, nil, nil, nil)
 		require.Equal(t, [][]string{{"left", "right"}, {"apart"}}, unitNames(units))
 	})
 }
@@ -212,4 +212,28 @@ func TestAWorkerCutShortWhileConnectingIsNotARefusal(t *testing.T) {
 			require.ErrorContains(t, err, "opening a connection for a parallel worker")
 		})
 	}
+}
+
+// A key can point at one partition by itself. Its table and the rows behind the key
+// are written on one connection, under the name the plan has for that table.
+func TestMaskUnits_AKeyThatPointsAtAPartitionKeepsBothTablesTogether(t *testing.T) {
+	plan := Plan{Tables: []TablePlan{
+		{Table: Table{Schema: "public", Name: "kids"}, Columns: []Assignment{{Column: ColumnInfo{Name: "note"}, Transform: "free_text"}}},
+		{Table: Table{Schema: "public", Name: "people"}, Columns: []Assignment{{Column: ColumnInfo{Name: "ref"}, Transform: "uuid_remap"}}},
+	}}
+	key := fkey("kids_at_one", "kids", "ref", "people_1", "ref", "c", "a")
+	key.parentRoot = "public.people"
+	require.Len(t, maskUnits(plan, []foreignKey{key}, nil, nil, nil), 1)
+}
+
+// A table that no plan names can stand between two that are written: a key fills it, and
+// another key goes on from there. They share rows, so one connection writes both.
+func TestMaskUnits_AValueThatPassesThroughATableOutsideThePlanKeepsBothEndsTogether(t *testing.T) {
+	plan := Plan{Tables: []TablePlan{
+		{Table: Table{Schema: "public", Name: "kids"}, Columns: []Assignment{{Column: ColumnInfo{Name: "note"}, Transform: "free_text"}}},
+		{Table: Table{Schema: "public", Name: "people"}, Columns: []Assignment{{Column: ColumnInfo{Name: "email"}, Transform: "email"}}},
+	}}
+	keys := []foreignKey{fkey("mid_people", "mid", "email", "people", "email", "c", "a"), fkey("kids_mid", "kids", "low", "mid", "low", "c", "a")}
+	require.Len(t, maskUnits(plan, keys, nil, nil, computedColumns{"public.mid": {"email": {"low"}}}), 1)
+	require.Len(t, maskUnits(plan, keys, nil, nil, nil), 2, "without the computed column nothing joins them")
 }

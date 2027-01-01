@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	reportpkg "github.com/antifailure/antifailure/engine/internal/report"
 )
 
 func ask(t *testing.T, gate *outageDoc, token, path string) int {
@@ -122,4 +124,22 @@ func TestADatabaseThatWillNotStartIsReported(t *testing.T) {
 	require.Equal(t, http.StatusOK, ask(t, gate, gate.Token, "/break"))
 	require.Equal(t, http.StatusInternalServerError, ask(t, gate, gate.Token, "/mend"))
 	require.Error(t, stop())
+}
+
+// A problem that nobody compared must not hide one that the change is known to have.
+func TestTheProblemThatFailsTheRunIsAKnownOneIfThereIsOne(t *testing.T) {
+	open := reportpkg.Finding{Rule: "ui.dead_control", Level: reportpkg.LevelFail, NotChecked: true, Title: "open"}
+	known := reportpkg.Finding{Rule: "ui.blank_page", Level: reportpkg.LevelFail, Title: "known"}
+	warning := reportpkg.Finding{Rule: "ui.low_contrast", Level: reportpkg.LevelWarn, Title: "warning"}
+	for want, found := range map[string][]reportpkg.Finding{
+		"known": {warning, open, known}, "open": {warning, open, open}, "": {warning},
+	} {
+		rep := TestReport{UIFindings: found}
+		require.Equal(t, want != "", rep.AnyFailed(), want)
+		if f := rep.UIFailed(); want != "" {
+			require.Equal(t, want, f.Title)
+		} else {
+			require.Nil(t, f)
+		}
+	}
 }

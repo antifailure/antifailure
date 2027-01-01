@@ -1,0 +1,16 @@
+# Files that searches skip. ripgrep and the tools built on it read this file.
+# git and the build do not, so nothing here is untracked or left out of a build.
+# To search one anyway, use `rg --no-ignore`.
+
+# Generated. Search the source each one is made from; AGENTS.md lists them.
+/engine/internal/docs/pages.gen.go
+/engine/internal/proxyimage/sources.gen.go
+/engine/internal/manifest/manifest.v1.json
+/www/public/openapi.json
+/www/public/errors.v1.json
+package-lock.json
+go.sum
+go.work.sum
+
+# Release notes from before 2026-12-12. The changelog page still reads them.
+/.changes/

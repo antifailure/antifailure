@@ -97,8 +97,7 @@ func TestMain(m *testing.M) {
 		//
 		// This is not hypothetical. The engine job in CI had no Postgres at
 		// all, so every test in this file skipped on every run while the job
-		// went green, and the row in STATUS.md said proven on the strength of
-		// it. AF_REQUIRE_DATABASE is what makes that state loud instead.
+		// went green. AF_REQUIRE_DATABASE is what makes that state loud instead.
 		if shared.skip != "" && os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			fmt.Fprintf(os.Stderr,
 				"AF_REQUIRE_DATABASE is set and there is no usable Postgres, so these tests "+
@@ -473,6 +472,21 @@ func TestRehearse_DetectsARewriteFromTheDatabaseRatherThanTheStatement(t *testin
 	require.Contains(t, r.Explain(), "rewrote")
 }
 
+// The gate looks a rewritten table up under this name, among the locks and the row counts.
+func TestRehearse_NamesARewrittenTableAsTheCatalogueDoes(t *testing.T) {
+	db, done := requireDatabase(t, "insightsrewritename")
+	defer done()
+	_, err := db.conn.Exec(context.Background(),
+		`CREATE TABLE "Order" (n int); CREATE SCHEMA old; CREATE TABLE old."lines, v1.0" (n int)`)
+	require.NoError(t, err)
+
+	r := rehearse(t, db, map[string]string{
+		"001_widen.sql": `ALTER TABLE "Order" ALTER COLUMN n TYPE bigint; ALTER TABLE old."lines, v1.0" ALTER COLUMN n TYPE bigint;`,
+	})
+	require.False(t, r.Failed, r.Error)
+	require.Equal(t, []string{"Order", "lines, v1.0"}, r.Rewrote())
+}
+
 func TestRehearse_DoesNotClaimARewriteWhenPostgresSkipsIt(t *testing.T) {
 	db, done := requireDatabase(t, "insightsnorewrite")
 	defer done()
@@ -592,7 +606,7 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 func TestRehearse_AMigrationThatLocksTheCatalogueStillEnds(t *testing.T) {
 	for name, sql := range map[string]string{
 		"insightsreindex": "REINDEX TABLE pg_catalog.pg_class;",
-		"insightsauthid":  "LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE;",
+		"insightsauthid":  lockLogins,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, done := requireDatabase(t, name)
@@ -761,11 +775,13 @@ func TestRehearse_ALockThatWasGivenBackIsNotHeldUntilTheEnd(t *testing.T) {
 	db, done := requireDatabase(t, "insightsgivenback")
 	defer done()
 	r := rehearse(t, db, map[string]string{"001_block.sql": "DO $$ BEGIN " +
-		"LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; RAISE EXCEPTION 'x'; " +
+		"LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; PERFORM pg_sleep(0.3); RAISE EXCEPTION 'x'; " +
 		"EXCEPTION WHEN OTHERS THEN NULL; END $$;\nSELECT pg_sleep(1.2);\n"})
 	require.False(t, r.Failed, r.Error)
+	// The block has given the lock back before the sleep begins, so its time and the sleep
+	// both fit into the run. How long the block takes is up to the machine.
 	for _, l := range r.Locks {
-		require.LessOrEqual(t, l.HeldMS, 250.0, "%+v", l)
+		require.LessOrEqual(t, l.HeldMS, r.TotalMS-1200+clocks, "%+v", l)
 	}
 }
 

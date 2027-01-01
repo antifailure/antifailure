@@ -420,18 +420,20 @@ type PrReport = {
 function PullRequestReport({
   pr,
   commit,
+  repository,
   listed,
   onClose,
 }: {
   pr: number;
   commit: string | null;
+  repository: string | null;
   /** The runs list, for the time before the check has named its environment. */
   listed: readonly Run[];
   onClose: () => void;
 }) {
   const report = useApi<PrReport | null>(
-    () => query("runs.report", { pr, ...(commit ? { commit } : {}) }),
-    [pr, commit],
+    () => query("runs.report", { pr, ...(commit ? { commit } : {}), ...(repository ? { repository } : {}) }),
+    [pr, commit, repository],
   );
   const pending = report.data?.state === "queued" || report.data?.state === "running";
   useInterval(pending, POLL_MS, report.reload);
@@ -772,7 +774,8 @@ function Runs() {
   const params = useSearchParams();
   const router = useRouter();
   const selected = params.get("run");
-  // The Details link on a GitHub check arrives as ?pr=<number>&commit=<sha>.
+  // The Details link on a GitHub check arrives as
+  // ?pr=<number>&commit=<sha>&repository=<owner/name>.
   // The report for that commit names its environment, and the run shown under
   // it is that environment's, found by PullRequestReport. Not the list below:
   // it is only the newest fifty runs, and a pull request number is only unique
@@ -780,6 +783,7 @@ function Runs() {
   const prParam = params.get("pr");
   const prNumber = prParam !== null && /^\d+$/.test(prParam) ? Number(prParam) : null;
   const commit = params.get("commit");
+  const repository = params.get("repository");
   // `runs.recent` names its cursor `before` and returns `nextCursor`, which is
   // not the pair `environments.list` uses, so the adapter is here rather than
   // in the hook.
@@ -822,6 +826,7 @@ function Runs() {
           <PullRequestReport
             pr={prNumber}
             commit={commit}
+            repository={repository}
             listed={rows}
             onClose={() => router.push("/runs")}
           />

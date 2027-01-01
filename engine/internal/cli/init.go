@@ -257,6 +257,9 @@ func cloudGaps(findings []detect.Finding) []string {
 	return out
 }
 
+const sqliteNote = "This app uses SQLite. Antifailure can copy and mask Postgres, MySQL and ClickHouse. " +
+	"The app starts with any SQLite file its image includes. Antifailure does not mask that file."
+
 func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	manifestPath := filepath.Join(env.WorkDir, manifest.FileName)
 
@@ -305,12 +308,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		}
 		return err
 	}
-	// assumed was fed only by resolveQuestions, so a guess that never became a
-	// question could not be disclosed at all. That is why the one thing this
-	// command admitted to guessing was database.present: personas and workflows
-	// are written unconditionally and are never asked about, so the mechanism
-	// built to catch exactly this could not see them. Seeded first, then the
-	// questions add to it.
+	// Suggested accounts and task wording are never questions.
 	assumed := assumedByConstruction(res.Draft)
 	// No terminal means no questions, and no questions means the defaults.
 	//
@@ -351,11 +349,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		res.Draft.GitHub = draftGitHub()
 	}
 
-	// Stubs for page groups no workflow reaches yet, after the templated ones.
-	// They come from this repository's own routes rather than from its
-	// dependencies, so they are added here and not counted under Assumed. Each
-	// is tagged draft and has no expect, and a person writes that before relying
-	// on it. Existing workflows are never changed: init writes a fresh manifest.
+	// Draft tasks for page groups no other task visits.
 	stubs := draftInitStubs(env.WorkDir, res.Draft)
 	if stubs.drafted > 0 || stubs.left > 0 {
 		line := fmt.Sprintf("Drafted %s for page groups that no task visits yet (tagged draft).",
@@ -470,11 +464,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// its production variable, and the variable has to hold something in
 	// this shell, so most first runs land on the second sentence and are
 	// told the two things that would change that.
-	// Masking rules are for the columns of a database, and a checks-only manifest
-	// has none, so the summary does not report a missing database source for it.
 	switch {
 	case res.Draft.ChecksOnly():
 		report.MaskingRules = "not needed, because antifailure.yaml lists no database"
+	case !res.Draft.HasPostgres():
+		report.MaskingRules = sqliteNote
+		extra = append(extra, initExtra{StylePlain, sqliteNote})
 	case opts.forAgent:
 		report.MaskingRules = "not written: run af mask init"
 	default:
@@ -564,28 +559,22 @@ func validationDetail(err error) string {
 	return err.Error()
 }
 
-// assumedByConstruction names the parts of the draft that no file decided.
-//
-// Written from what merge.go actually does rather than from what it ought to:
-// defaultPersonas returns the same two accounts for every repository, and
-// suggestedWorkflows always emits sign-up whatever the dependencies say. Both
-// are useful starting points and neither is a detection result, so both belong
-// here, where the command already tells the reader what to check.
+// The repository can name a page without saying what a visitor should see.
 func assumedByConstruction(draft *schema.Manifest) map[string]string {
 	out := map[string]string{}
 	if draft == nil {
 		return out
 	}
-	if n := len(draft.Personas); n > 0 {
+	if accounts := draftAccounts(draft.Personas); len(accounts) > 0 {
 		// How they sign in is disclosed beside the fact that they were
 		// written, because it is the one thing about them that is read from
 		// this repository, and because login: none is deliberately an account
 		// nobody can sign in as. A reader who does have a sign in page needs
 		// to know that line is there and that it is a guess.
 		how := "they sign in with a password"
-		if allPersonasAreSession(draft.Personas) {
+		if allPersonasAreSession(accounts) {
 			how = "the app copy signs them in itself (login: session). Antifailure makes a code, checks it with the branch's own sign-in service, and the runner saves the session. This is because a Supabase branch cannot send the mail with the code the page asks for. To test the page's own code step instead, set login: email_code and give the branch working mail"
-		} else if signsInByEmailedCode(draft.Personas) {
+		} else if signsInByEmailedCode(accounts) {
 			how = "they sign in with an emailed code, read from the app copy's inbox, because this " +
 				"repository's sign in asks for one (if it also has a password form, change login to password)"
 			// Append caveat if any persona lacks sign_in_path
@@ -596,19 +585,32 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 				}
 			}
 		}
-		if noPersonaSignsIn(draft.Personas) {
+		if noPersonaSignsIn(draft.Personas) && !draft.HasPostgres() {
+			how = "they start signed out because there is no Postgres copy for test accounts"
+		} else if noPersonaSignsIn(draft.Personas) {
 			how = "they never sign in (login: none), because nothing here declares a users table " +
 				"and nothing renders a page to sign in on"
 		}
 		out["personas"] = fmt.Sprintf("%s written for every project, not read from this one, and %s",
-			plural(n, "account", "accounts"), how)
+			plural(len(accounts), "account", "accounts"), how)
+		if len(accounts) < len(draft.Personas) {
+			out["personas"] += ". The visitor opens the start page without signing in"
+		}
 	}
 	if n := len(draft.Workflows); n > 0 {
 		out["workflows"] = fmt.Sprintf(
-			"%s guessed from the dependencies. They describe what an app like this usually does",
+			"%s suggested. Check the start path and add what a visitor should see under expect",
 			plural(n, "task", "tasks"))
 	}
 	return out
+}
+
+// Describe the two accounts separately from the visitor.
+func draftAccounts(list []schema.Persona) []schema.Persona {
+	if n := len(list); n > 0 && list[n-1].Name == "visitor" && list[n-1].Login == schema.LoginNone {
+		return list[:n-1]
+	}
+	return list
 }
 
 // allPersonasAreSession reports whether every drafted persona uses login: session.
@@ -688,13 +690,23 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 					res.Unapplied = append(res.Unapplied, "Add "+detect.ShortCommand(q.Migration)+" to migrate on the service that runs it in antifailure.yaml.")
 					continue
 				}
-				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool { return s.Kind == schema.ServiceWeb && s.Name != name }) {
+				// An unanswered command can leave out a side process. A
+				// registry image alone cannot take the checkout's place.
+				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool {
+					return s.Kind == schema.ServiceWeb && s.Name != name && (s.Build == nil || s.Build.Strategy != schema.BuildImage)
+				}) {
 					res.Draft.Services = slices.DeleteFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == name })
 					res.Unapplied = append(res.Unapplied, "Add "+name+" with its start command to antifailure.yaml to include it.")
 					continue
 				}
 			}
 			prompt := q.Prompt
+			if strings.HasSuffix(q.ID, ".dockerfile") {
+				e := aferrors.Coded(aferrors.AFDET004, "question", prompt, "id", q.ID)
+				e.Entry.Message = "{question}"
+				e.Entry.NextStep = "Choose one of these builds."
+				return e
+			}
 			if len(q.Options) > 0 {
 				prompt = q.Prompt + " (one of: " + strings.Join(q.Options, ", ") + ")"
 			}
@@ -709,6 +721,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			}
 			if !applyMigrationAnswer(res.Draft, *q, answer) {
 				return aferrors.Coded(aferrors.AFDET006, "id", q.ID+"="+answer, "known", strings.Join(q.Options, ", "))
+			}
+			continue
+		}
+		if strings.HasSuffix(q.ID, ".dockerfile") {
+			if !q.ApplyDockerfile(res.Draft, answer) {
+				return aferrors.Coded(aferrors.AFDET006, "id", q.ID, "known", strings.Join(q.Options, ", "))
 			}
 			continue
 		}
@@ -956,7 +974,7 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 		}
 		return applied
 	case id == "database.present":
-		if strings.EqualFold(answer, "no") {
+		if strings.EqualFold(answer, "yes") && !m.HasPostgres() {
 			m.Database = &schema.Database{Provider: schema.DBDocker, Version: 17}
 		}
 		return true
@@ -1041,11 +1059,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		}
 	}
 	if len(res.UnassignedImages) > 0 {
-		env.Out.Section("Images without a detected service")
-		for _, dockerfile := range res.UnassignedImages {
-			env.Out.Printf("  %s\n", dockerfile)
-		}
-		env.Out.Note(StyleWarn, "These images were not added. Found no command or port that says how to run them. A base image may supply one. If an image runs part of your app, add that service and its command to Compose or to antifailure.yaml before af up.")
+		env.Out.Printf("  Dockerfiles left out of the draft: %s\n", coverage.Flatten(strings.Join(res.UnassignedImages, ", ")))
 	}
 
 	// What confines the environment to its own project of a shared platform,
@@ -1215,6 +1229,9 @@ type initStubs struct {
 // untouched, and the routes come from the source alone. A repository that is not
 // a framework the coverage detectors know gets no stubs, and no error.
 func draftInitStubs(root string, m *schema.Manifest) initStubs {
+	if m.OpenedService() == "" {
+		return initStubs{}
+	}
 	inv := coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
 	rep := coverage.Compute(inv, nil, coverage.Options{})
 	prefixes, _ := coverage.ProtectedPrefixes(root)
@@ -1229,6 +1246,24 @@ func renderManifest(m *schema.Manifest) ([]byte, error) {
 	return renderManifestWithNotes(m, nil)
 }
 
+// Mark only the Make override written by the webpack detector.
+func markWebpackCommand(doc *yaml.Node) {
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value != "services" {
+			continue
+		}
+		for _, service := range doc.Content[i+1].Content {
+			for j := 0; j+1 < len(service.Content); j += 2 {
+				key, command := service.Content[j], service.Content[j+1].Value
+				if key.Value == "command" && strings.HasPrefix(command, `npm run start -- "`) &&
+					strings.Contains(command, "webpack serve ") && strings.HasSuffix(command, ` --host 0.0.0.0 --port $PORT"`) {
+					key.HeadComment = "Make still builds the assets. Webpack listens beyond localhost so the app copy can reach it over HTTP."
+				}
+			}
+		}
+	}
+}
+
 // renderManifestWithNotes is renderManifest with paragraphs of explanation
 // written as a comment block above the services key. The notes say why
 // something detection found is absent from the file, which is the one thing a
@@ -1237,21 +1272,6 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	var b strings.Builder
 	b.WriteString("# Antifailure manifest. https://antifailure.dev/docs/reference/manifest\n")
 	b.WriteString("#\n")
-	// The old sentence read "Every value here came from a file: a package
-	// manifest, a Dockerfile, a compose file, or a dependency list."
-	//
-	// That was false, and falsest exactly where it mattered. personas and
-	// workflows are written unconditionally and are derived from nothing:
-	// two accounts at example.test and a sign-up workflow describing a form,
-	// handed to a JSON API that has neither. So a reader was told the file
-	// described their repository, ran the two commands the tool printed, and
-	// the second one failed on a table their application does not have.
-	//
-	// For a product whose whole claim is evidence rather than assertion, its
-	// first command writing a file that misstates where its own values came
-	// from is the worst defect available. The sentence is a claim, and this
-	// project gates claims. It says what is true now, and everything it does
-	// not cover is marked where it appears.
 	b.WriteString("# Generated by 'af init'. The services, ports, build settings and network\n")
 	b.WriteString("# policy below were read out of files in this repository: a package\n")
 	b.WriteString("# manifest, a Dockerfile, a compose file, or a dependency list. Anything\n")
@@ -1274,6 +1294,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	manifest.MarkPortGuesses(&doc, m.Services)
+	markWebpackCommand(&doc)
 	if err := enc.Encode(&doc); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
@@ -1311,13 +1332,11 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		"created and no users table has to exist.",
 	}
 	workflowNote := []string{
-		"Starting points, not detected. These are guessed from the dependencies above,",
-		"so they describe what an application like this usually does rather than what",
-		"yours does. Read each one as a sentence and rewrite it to match a real task,",
-		"or delete it. af test refuses a manifest with none rather than reporting a run",
-		"that examined nothing.",
+		"Check the start path. Without expect, a page error can fail the task,",
+		"but opening the page alone does not prove it works.",
 	}
-	if allPersonasAreSession(m.Personas) {
+	accounts := draftAccounts(m.Personas)
+	if allPersonasAreSession(accounts) {
 		personaNote = []string{
 			"Starting points, not detected. Nothing in a repository says who its users are,",
 			"so these two are written for every project: an admin and an ordinary member.",
@@ -1328,7 +1347,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 			"installs the session. To use the page's own code flow instead, change to",
 			"'login: email_code' and give the branch a working mailer.",
 		}
-	} else if signsInByEmailedCode(m.Personas) {
+	} else if signsInByEmailedCode(accounts) {
 		personaNote = []string{
 			"Starting points, not detected. Nothing in a repository says who its users are,",
 			"so these two are written for every project: an admin and an ordinary member.",
@@ -1351,13 +1370,9 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 			"created nor used. If your application does have a sign in, change these to",
 			"'login: password' and say where the accounts live under 'auth'.",
 		}
-		workflowNote = append(workflowNote,
-			"",
-			"These describe filling in forms. A service with no pages has no form to fill,",
-			"so rewrite each one as a read and a judgement, with a 'start_path' and",
-			"expectations naming words the response actually contains. Left as they are,",
-			"they will not pass here, and a run that verified nothing is reported as such",
-			"rather than as a pass.")
+	}
+	if len(accounts) < len(m.Personas) {
+		personaNote = append(personaNote, "The visitor opens the start page without signing in.")
 	}
 	if len(notes) > 0 {
 		var lines []string
@@ -1376,11 +1391,12 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	}
 	b.WriteString(body)
 
-	if m.Database != nil && m.Database.SourceURLEnv == "" {
+	if m.HasPostgres() && m.Database != nil && m.Database.SourceURLEnv == "" {
 		b.WriteString("\n")
 		b.WriteString(strings.TrimSpace(`
-# Detection found no production database to build a golden from, so branches
-# start from an empty database this project makes for itself. A golden another
+# Detection found no production database to build a golden from. Without a
+# database.seed, branches start from an empty database this project makes for
+# itself. A golden another
 # project on this machine made is never branched into an environment here,
 # whatever the two have in common. To copy production instead, add the name of
 # the variable holding its read only connection string:

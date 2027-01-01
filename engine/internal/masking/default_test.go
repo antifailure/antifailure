@@ -42,7 +42,7 @@ func assign(t *testing.T, columns ...masking.ColumnInfo) []masking.Assignment {
 	t.Helper()
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	return rules.Assign([]masking.Table{
+	return rules.Probing(variedSample()).Assign([]masking.Table{
 		{Schema: "public", Name: "orders", Columns: columns, PrimaryKey: []string{"id"}},
 	})
 }
@@ -107,10 +107,11 @@ func TestAssign_ReplacesANotNullColumnItCannotEmpty(t *testing.T) {
 	)
 
 	reference := find(t, assignments, "orders", "reference")
-	require.Equal(t, "free_text", reference.Transform)
+	require.Equal(t, "string_remap:shape", reference.Transform)
 	require.Empty(t, reference.Problem)
 	require.True(t, reference.Unmatched, "nobody decided it, so the plan still asks")
 	require.Contains(t, reference.Why, "cannot hold null")
+	require.Contains(t, reference.Why, "repeat patterns")
 }
 
 func TestAssign_AWrittenRuleStillBeatsTheDefault(t *testing.T) {

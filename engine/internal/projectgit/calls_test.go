@@ -26,7 +26,10 @@ var notInAProject = map[string]struct {
 	"engine/internal/advisories/python.go":           {5, "a key of a lockfile"},
 	"engine/internal/advisories/record.go":           {1, "a kind of version range in an advisory"},
 	"engine/internal/supply/python.go":               {3, "a key of a lockfile"},
+	"engine/internal/build/scripttools.go":           {1, "the name of a program that a script in an image may need; nothing runs it here"},
 	"engine/internal/hostshell/hostshell_windows.go": {1, "git --exec-path prints where git is and opens no repository"},
+
+	"engine/internal/modelcall/modelcalltest/moved.go": {1, "a helper of tests, which makes its repositories in temporary folders and hands git the place of each"},
 }
 
 var (

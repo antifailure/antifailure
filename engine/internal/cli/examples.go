@@ -138,6 +138,10 @@ var commandExamples = map[string]string{
 		"# Save a report on the base branch, then compare with it on yours.\n" +
 		"af insights --save baseline.json\n" +
 		"af insights --baseline baseline.json",
+	"af insights live": "" +
+		"# Open the pages of today's release while your migrations run.\n" +
+		"af insights live\n" +
+		"af insights live --route /orders --route /products",
 	"af invariants": "af invariants",
 	"af chaos": "" +
 		"# Cause the failures in antifailure.yaml and check the recovery.\n" +
@@ -179,7 +183,7 @@ var commandExamples = map[string]string{
 		"af mask init\n" +
 		"af mask init --force",
 	"af mask apply": "" +
-		"# Overwrite this app copy's data. This cannot be undone.\n" +
+		"# Mask an unmasked branch. This cannot be undone.\n" +
 		"af mask apply",
 	"af mask crossstore": "" +
 		"# Reads table definitions and no rows.\n" +

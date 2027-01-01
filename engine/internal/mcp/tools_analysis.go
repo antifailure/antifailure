@@ -770,7 +770,7 @@ func configurationSummary(p *Project, doc *configurationDoc, section string) str
 	m := p.Manifest
 	fmt.Fprintf(&b, "%s declares %d %s", aName(doc.Application),
 		len(m.Services), plural(len(m.Services), "service", "services"))
-	if m.Database != nil {
+	if m.HasPostgres() && m.Database != nil {
 		fmt.Fprintf(&b, " against %s Postgres %d", aName(string(m.Database.Provider)), m.Database.Version)
 	}
 	rules := 0
@@ -1592,6 +1592,15 @@ func comparisonEvidence(res *env.OracleResult) []Evidence {
 	return out
 }
 
+// namedLeftover is what a teardown left behind. A provider can have written the words, so
+// they stand in a field of their own, which foreignFields declares.
+func namedLeftover(left []env.Leftover) (out []string) {
+	for _, l := range left[:min(len(left), 10)] {
+		out = append(out, safeText(l.Line, 300))
+	}
+	return out
+}
+
 type comparisonDoc struct {
 	BaselineRef  string `json:"baseline_ref,omitempty"`
 	CandidateRef string `json:"candidate_ref,omitempty"`
@@ -1602,6 +1611,7 @@ type comparisonDoc struct {
 	// makes the comparison meaningful at all.
 	Golden           string   `json:"golden,omitempty"`
 	BaselineTornDown bool     `json:"baseline_environment_removed"`
+	BaselineLeft     []string `json:"baseline_environment_left,omitempty"`
 	Probes           []string `json:"probes_compared,omitempty"`
 	ProbesTotal      int      `json:"probes_total"`
 	// Ignored is everything the comparison declined to look at, defaults
@@ -1619,6 +1629,7 @@ func describeComparison(res *env.OracleResult) *comparisonDoc {
 		BaselineRef: neutralize(r.BaselineRef, 64), CandidateRef: neutralize(r.CandidateRef, 64),
 		BaselineHow:      safeProse(r.BaselineHow, 200),
 		BaselineTornDown: res.BaselineTornDown,
+		BaselineLeft:     namedLeftover(res.Leftover),
 		ProbesTotal:      len(r.Probes),
 		ValuesWithheld:   true,
 	}

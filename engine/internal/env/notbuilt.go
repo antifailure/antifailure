@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -15,6 +16,17 @@ import (
 // notBuiltCause is the cause of a workflow whose pass could not have been about
 // the change.
 const notBuiltCause = "not-built-from-the-change"
+
+// UntestedServices names each gap without copying container logs into reports.
+func UntestedServices(running []provider.RunningService) []string {
+	var notes []string
+	for _, s := range running {
+		if s.State == provider.NotStarted {
+			notes = append(notes, s.Name+" did not start, so features that need it were not checked.")
+		}
+	}
+	return notes
+}
 
 // markNotBuilt is why a published image cannot pass a change. A service that runs
 // what a registry holds is the same whatever the change does, so when a workflow
@@ -34,6 +46,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 		}
 	}
 	if len(missing) > 0 {
+		report.Notes = append(report.Notes, UntestedServices(running)...)
 		services = slices.DeleteFunc(slices.Clone(services), func(s schema.Service) bool { return missing[s.Name] })
 	}
 	for _, s := range services {
@@ -64,6 +77,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 	changed := 0
 	for i := range report.Results {
 		r := &report.Results[i]
+		r.cannotCompare = true
 		if r.Outcome.Verdict != "pass" || !browser[r.Workflow] {
 			continue
 		}
@@ -225,4 +239,33 @@ func reachesTheChange(services []schema.Service, images map[string]string, opene
 		return false
 	}
 	return visit(opened)
+}
+
+// An older draft can mark the checkout optional and open a registry
+// image. A running helper alone cannot make that start a success.
+func (o *Orchestrator) missingCheckout(running []provider.RunningService) error {
+	if o.opts.Manifest == nil {
+		return nil
+	}
+	ready := map[string]bool{}
+	for _, s := range running {
+		ready[s.Name] = s.Ready && s.State != provider.NotStarted
+	}
+	var missing []string
+	for _, s := range StartedServices(o.opts.Manifest) {
+		if s.Kind == schema.ServiceCron {
+			continue
+		}
+		if _, published := o.publishedImage(s); published {
+			continue
+		}
+		if ready[s.Name] {
+			return nil
+		}
+		missing = append(missing, s.Name)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFRUN040, "detail", "No service built from this repository started. Check "+strings.Join(missing, ", ")+".")
 }

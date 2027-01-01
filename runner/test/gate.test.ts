@@ -20,6 +20,7 @@ import { run as runAll } from '../src/execute.ts';
 import { gateAnswer, gateArgs, names, ownAddress, throughGate, useGate, type RefusedRequest } from '../src/gate.ts';
 import { cleanTrace } from '../src/tracezip.ts';
 import { inspectUI, without } from '../src/ui/inspect.ts';
+import { MACHINE } from '../src/ui/watch.ts';
 
 const ip = Object.values(networkInterfaces()).flat().find((i) => i && !i.internal && i.family === 'IPv4' && !i.address.startsWith('169.254.'))?.address;
 assert.ok(ip, 'this machine has no network address, so nothing here could be checked');
@@ -32,6 +33,10 @@ const shut = (s: Server) => { s.closeAllConnections(); s.close(); };
 const HERE = /^(?:127\.0\.0\.1|(?:.*\.)?localhost)$/;
 const arrived = new Set<string>();
 let direct = 0;
+/** The gate's own ends of the connections it made to the application. */
+const tunnels = new Set<number>();
+/** A script on every page of the application, for the test that needs one, and who came for it. */
+let script = ''; const fetched: { browser: boolean; from: number }[] = [];
 const asked: string[] = [];
 /** What came without the password. Every browser begins that way, and gets nothing. */
 const strangers: string[] = [];
@@ -67,9 +72,10 @@ before(async () => {
     if (u.pathname === '/go') { res.writeHead(302, { location: `${out}/redirect` }); return void res.end(); }
     if (u.pathname === '/liar') { res.writeHead(403, { 'x-antifailure-decision': 'block' }); return void res.end('mine'); }
     if (u.pathname === '/hints') { res.setHeader('content-type', 'text/html'); return void res.end('<link rel="dns-prefetch" href="//dns-prefetch-hint.test"><link rel="preconnect" href="https://preconnect-hint.test"><h1>Shop</h1>'); }
+    if (u.pathname === '/kept.js') { fetched.push({ browser: req.headers['sec-fetch-dest'] !== undefined, from: req.socket.remotePort! }); res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=31536000, immutable' }); return void res.end('1'); }
     if (u.pathname === '/worker.js') { res.setHeader('content-type', 'text/javascript'); return void res.end('onmessage = (e) => { fetch(e.data, { mode: "no-cors" }).catch(() => {}); };'); }
     res.setHeader('content-type', 'text/html');
-    res.end(u.pathname === '/buy' ? `<h1>Shop</h1><a href="https://login.outside.test/authorize">Continue</a>` : '<h1>Shop</h1>');
+    res.end(u.pathname === '/buy' ? `<h1>Shop</h1><a href="https://login.outside.test/authorize">Continue</a>` : `<h1>Shop</h1>${script}`);
   });
   home = `http://127.0.0.1:${await listen(app, '127.0.0.1')}`;
 
@@ -92,7 +98,7 @@ before(async () => {
     // As the engine's gate does for the application, and for nothing beside it.
     if (req.url === new URL(home).host) {
       direct++;
-      const to = connect(Number(new URL(home).port), '127.0.0.1', () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); to.pipe(socket); socket.pipe(to); });
+      const to = connect(Number(new URL(home).port), '127.0.0.1', () => { tunnels.add(to.localPort!); socket.write('HTTP/1.1 200 OK\r\n\r\n'); to.pipe(socket); socket.pipe(to); });
       return void to.on('error', () => socket.destroy());
     }
     if (!allow(host)) return void socket.end(refuse);
@@ -301,6 +307,17 @@ test('a request the runner makes beside the page still reaches the application',
   } finally { await session.close('reach'); }
 });
 
+test('what the inspection fetches to keep goes through the gate, with the word of this run', async () => {
+  behind(own()); allow = () => false; tunnels.clear(); fetched.length = 0; script = '<script src="/kept.js"></script>';
+  try {
+    const { missing } = await inspectUI({ baseURL: home, artifacts: dir, personas: [], doc: { seed: 'gate', maxMs: 20_000 } as Parameters<typeof inspectUI>[0]['doc'] });
+    const forItself = fetched.filter((f) => !f.browser);
+    assert.ok(forItself.length > 0, 'the inspection fetched the script for itself');
+    assert.deepEqual(forItself.filter((f) => !tunnels.has(f.from)), [], 'and never around the gate');
+    assert.deepEqual(missing.filter((m) => m.includes('could not be kept')), []);
+  } finally { script = ''; }
+});
+
 // What a project sees on its first run after the browser came under the rules. The
 // hosts are the real ones and nothing is sent to them: the stand in refuses.
 const FIRST_RUNS: Record<string, { page: string; does: string; expect: string; host: string; throws?: boolean }> = {
@@ -350,7 +367,9 @@ for (const [name, c] of Object.entries(FIRST_RUNS)) {
 }
 
 /** onPage opens one page of its own at a name, and says what it was refused. */
-async function onPage(html: string, at = '127.0.0.1', then?: (page: import('playwright').Page) => Promise<unknown>): Promise<RefusedRequest[]> {
+/** until is what a test waits for beyond that moment, because a busy machine can take longer.
+ *  What does not come within ten seconds is judged as it is. */
+async function onPage(html: string, at = '127.0.0.1', then?: (page: import('playwright').Page) => Promise<unknown>, until: (got: readonly RefusedRequest[]) => boolean = () => true): Promise<RefusedRequest[]> {
   const site = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end(`<!doctype html><title>x</title><h1>Shop</h1>${html}`); });
   const port = await listen(site, '127.0.0.1');
   behind([`${at}:${port}`]);
@@ -360,7 +379,9 @@ async function onPage(html: string, at = '127.0.0.1', then?: (page: import('play
     await session.page().goto(`http://${at}:${port}/`);
     await then?.((await host.get()).contexts()[0]!.pages()[0]!);
     await new Promise((ok) => setTimeout(ok, 700));
-    return await session.refused();
+    const end = Date.now() + 10_000; let got = await session.refused();
+    while (!until(got) && Date.now() < end) { await new Promise((ok) => setTimeout(ok, 100)); got = await session.refused(); }
+    return got;
   } finally { await session.close('page'); await host.close(); shut(site); }
 }
 
@@ -386,9 +407,16 @@ test('what a page needed is told from what it did without', async () => {
 test('every hop of a redirect is asked about, whatever carries it', async () => {
   allow = (h) => h === 'allowed.test';
   for (const status of [301, 302, 303, 307, 308]) for (const method of ['get', 'post']) for (const target of ['_self', '_blank']) {
-    arrived.clear(); asked.length = 0;
-    const got = await onPage(`<form method="${method}" target="${target}" action="http://allowed.test/hop${status}"><input name="a" value="1"></form>`, '127.0.0.1',
-      (page) => page.evaluate(() => { document.querySelector('form')!.submit(); }));
+    // The browser drops what it sends when a container starts or stops beside this test. It
+    // says so, and only then is the form sent again.
+    let dropped = true; let got: RefusedRequest[] = [];
+    for (let tries = 0; dropped && tries < 5; tries++) {
+      arrived.clear(); asked.length = 0; dropped = false;
+      got = await onPage(`<form method="${method}" target="${target}" action="http://allowed.test/hop${status}"><input name="a" value="1"></form>`, '127.0.0.1', (page) => {
+        page.context().on('requestfailed', (r) => { dropped ||= MACHINE.test(r.failure()?.errorText ?? ''); });
+        return page.evaluate(() => { document.querySelector('form')!.submit(); });
+      }, (list) => dropped || list.some((x) => x.host === 'refused.test'));
+    }
     const which = `${status} ${method} ${target}`;
     assert.deepEqual([...arrived], [`/hop${status}`], which);
     assert.ok(asked.includes('refused.test'), which);

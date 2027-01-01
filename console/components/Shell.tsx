@@ -15,17 +15,20 @@ import {
   IconMembers,
   IconNetwork,
   IconPlan,
+  IconPullRequest,
   IconRuns,
   IconSettings,
   IconSignOut,
   IconTerminal,
   LogoMark,
 } from "@/components/icons";
-import { rest, type Session } from "@/lib/api";
+import { organizationDestination, organizationLabel } from "@/lib/organizations";
+import { ApiError, rest, type Session } from "@/lib/api";
 import { sendFailure } from "@/lib/signin-errors";
 import { useSessionContext } from "@/components/session";
+import { PATIENCE_MS } from "@/lib/patience";
 import { may, mayReadAnalytics } from "@/lib/roles";
-import { Button, Field, Lede, LinkButton, Standalone, inputClass, NavLink } from "@/components/ui";
+import { Button, Field, Lede, LinkButton, Standalone, inputClass, selectClass, NavLink } from "@/components/ui";
 
 /**
  * Where to come back to after signing in.
@@ -44,16 +47,11 @@ import { Button, Field, Lede, LinkButton, Standalone, inputClass, NavLink } from
  */
 function returnTo(): string | null {
   if (typeof window === "undefined") return null;
-  const here = window.location.pathname + window.location.search;
-  // The same shape the API's own safeRedirect accepts: a path on this origin
-  // and nothing that could be read as another one. Sending anything else would
-  // be refused there and land the person on the dashboard anyway, so it is
-  // dropped here where the reason can be written down.
-  if (!here.startsWith("/") || here.startsWith("//") || here.includes("\\")) return null;
-  return here;
+  return organizationDestination(window.location, true);
 }
 
 const NAV = [
+  { href: "/changes", label: "Changes", Icon: IconPullRequest },
   { href: "/environments", label: "App copies", Icon: IconEnvironments },
   { href: "/runs", label: "Runs", Icon: IconRuns },
   { href: "/load", label: "Saved tests", Icon: IconLoad },
@@ -191,7 +189,7 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
           className="rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
         >
           Check your mail. If {email} has an account here, a sign-in link is on its way. It works
-          for fifteen minutes.
+          for fifteen minutes. If nothing arrives, ask an administrator of your organization.
         </p>
         <div className="mt-4">
           <Button
@@ -458,7 +456,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <ul className="space-y-0.5">
       {items.map(({ href, label, Icon }) => {
-        const active = pathname === href;
+        const active = pathname === href || (href === "/changes" && pathname === "/changes/record");
         return (
           <li key={href}>
             <NavLink
@@ -474,6 +472,91 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
         );
       })}
     </ul>
+  );
+}
+
+function OrganizationChoice({ session, inverted = false }: { session: Session; inverted?: boolean }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const choices = session.organizations ?? [];
+  const current = choices.find((org) => org.current);
+  const choosing = !session.orgId;
+
+  async function open(orgId: string) {
+    setBusy(orgId);
+    setError(null);
+    try {
+      const result = await rest<{ orgId: string; csrfToken: string }>("/auth/organization", {
+        method: "POST",
+        csrf: session.csrfToken,
+        body: { orgId },
+      });
+      if (result?.orgId !== orgId || !result.csrfToken) throw new Error();
+      // Drop every mounted query and the previous organization's navigation state.
+      window.location.replace(organizationDestination(window.location, choosing));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not open the organization. Try again.");
+      setBusy(null);
+    }
+  }
+
+  const notice = error ? (
+    <p role="alert" className={`mt-2 text-[13px] leading-5 ${inverted ? "text-white" : "text-fail"}`}>
+      {error}
+    </p>
+  ) : null;
+  if (choosing) {
+    return (
+      <Standalone title="Choose an organization" width={460}>
+        <Lede>Signed in as {session.label}</Lede>
+        <ul className="mt-6 divide-y divide-rule border-y border-rule">
+          {choices.map((org) => (
+            <li key={org.id}>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => open(org.id)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2.5 py-3 text-left text-ink hover:bg-card focus-visible:outline-2 disabled:cursor-wait"
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="block text-[15px] font-medium">{org.name}</span>
+                  {org.slug !== org.name && <span className="block text-[13px] text-muted">{org.slug}</span>}
+                </span>
+                <span className="shrink-0 text-[13px] text-muted">
+                  {busy === org.id ? "Opening…" : org.role}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {notice}
+        <div className="mt-6"><SignOutButton /></div>
+      </Standalone>
+    );
+  }
+
+  const name = current?.name ?? session.orgSlug;
+  if (!choices.length || (choices.length === 1 && current)) {
+    return name ? <p className="truncate px-2.5 text-[14px] font-medium" title={name}>{name}</p> : null;
+  }
+  return (
+    <div className="min-w-0">
+      <select
+        aria-label="Change organization"
+        className={`${selectClass} w-full font-medium focus-visible:ring-2 focus-visible:ring-current ${
+          inverted ? "border-[rgba(255,255,255,0.22)] bg-transparent text-white focus:border-white [&>option]:bg-card [&>option]:text-ink" : ""}`}
+        disabled={busy !== null}
+        value={current?.id ?? ""}
+        onChange={(event) => open(event.target.value)}
+      >
+        {!current ? <option value="" disabled>{name ?? "Choose an organization"}</option> : null}
+        {choices.map((org) => (
+          <option key={org.id} value={org.id}>{organizationLabel(org, choices)}</option>
+        ))}
+      </select>
+      {busy ? <p role="status" className="mt-2 text-[13px]">Opening organization…</p> : null}
+      {notice}
+    </div>
   );
 }
 
@@ -613,6 +696,7 @@ function MenuDrawer({
             </svg>
           </button>
         </div>
+        <div className="mt-4 text-white"><OrganizationChoice session={session} inverted /></div>
         <nav aria-label="Dashboard" className="mt-5 flex-1">
           <NavList onNavigate={onClose} />
         </nav>
@@ -624,7 +708,7 @@ function MenuDrawer({
 
 export function Shell({ children }: { children: ReactNode }) {
   const session = useSessionContext();
-  // Ten seconds, counted again each time somebody asks again.
+  // Counted again each time somebody asks again.
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
   const waiting = session.status === "loading";
@@ -633,7 +717,7 @@ export function Shell({ children }: { children: ReactNode }) {
       setSlow(false);
       return undefined;
     }
-    const timer = setTimeout(() => setSlow(true), 10_000);
+    const timer = setTimeout(() => setSlow(true), PATIENCE_MS);
     return () => clearTimeout(timer);
   }, [waiting, asked]);
   const pathname = usePathname();
@@ -688,7 +772,9 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const me = session.data as Session;
   if (!me.signedIn) return <SignIn session={me} />;
-  if (!me.orgId) return <NoOrganization session={me} />;
+  if (!me.orgId) {
+    return me.organizations?.length ? <OrganizationChoice session={me} /> : <NoOrganization session={me} />;
+  }
 
   // The first sign-in walk is the whole window, the way the sign-in screen it
   // follows is the whole window: a cover pane and a column of steps, with no
@@ -735,6 +821,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         <div className="mt-6 space-y-3">
+          <OrganizationChoice session={me} />
           {mayBill ? (
             <LinkButton href="/plan" full>
               Open plan and billing
@@ -764,6 +851,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex min-h-14 w-full max-w-[1120px] items-center justify-between gap-4 px-5 sm:px-8 lg:px-10">
             <Wordmark href={mayBill ? "/plan" : "/exits"} className="-ml-2.5 min-h-11" />
             <RailSignOut />
+          </div>
+          <div className="mx-auto w-full max-w-[1120px] px-5 pb-2 text-white sm:px-8 lg:px-10">
+            <OrganizationChoice session={me} inverted />
           </div>
           {/* The second row carries the label and the two links.
 
@@ -822,7 +912,8 @@ export function Shell({ children }: { children: ReactNode }) {
         className="sticky top-0 hidden h-dvh flex-col overflow-y-auto border-r border-rule bg-ink px-3 py-4 lg:flex"
       >
         <Wordmark href="/environments" />
-        <nav aria-label="Dashboard" className="mt-6 flex-1">
+        <div className="mt-6 text-white"><OrganizationChoice session={me} inverted /></div>
+        <nav aria-label="Dashboard" className="mt-4 flex-1">
           <NavList />
         </nav>
         <Who session={me} />

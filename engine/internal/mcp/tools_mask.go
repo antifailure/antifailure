@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -84,8 +85,8 @@ func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 			"no identifier. NO VALUE IS EVER RETURNED. You get the column, the rule, " +
 			"whether the value changed, its length before and after, and which kind of " +
 			"personal data was still found. To see values, a person can run af mask " +
-			"preview. To mask the data for real, which cannot be undone, use " +
-			"apply_data_masking.",
+			"preview. Use af golden refresh to make a new copy. Only an unmasked " +
+			"branch can use apply_data_masking, which cannot be undone.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "question"},
@@ -181,9 +182,11 @@ type maskingPlanDoc struct {
 	CopiedUnchangedTotal int                 `json:"copied_unchanged_total"`
 	Problems             []unmaskedColumnDoc `json:"problems,omitempty"`
 	ProblemsTotal        int                 `json:"problems_total"`
-	Metrics              []Metric            `json:"metrics,omitempty"`
-	Note                 string              `json:"note,omitempty"`
-	EvidenceNote         string              `json:"evidence_note,omitempty"`
+	// NotReadable are columns that a foreign key fills in a table the login may not read.
+	NotReadable  []columnNameDoc `json:"columns_not_readable,omitempty"`
+	Metrics      []Metric        `json:"metrics,omitempty"`
+	Note         string          `json:"note,omitempty"`
+	EvidenceNote string          `json:"evidence_note,omitempty"`
 }
 
 type maskedTableDoc struct {
@@ -210,6 +213,23 @@ type maskedColumnDoc struct {
 	// for you.
 	FromDefault bool   `json:"decided_by_a_built_in_rule"`
 	Why         string `json:"why,omitempty"`
+}
+
+type columnNameDoc struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+}
+
+// notReadableNote counts and names nothing: a name comes from the database, and an
+// agent reads this text as ours.
+func notReadableNote(columns int) string {
+	if columns == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d %s of tables that this login may not read %s the masked value through a foreign key. "+
+		"Nobody could look for rows there that the key leaves out, and those would keep the real value. "+
+		"Run masking as a role that can read these tables.",
+		columns, plural(columns, "column", "columns"), plural(columns, "gets", "get"))
 }
 
 type unmaskedColumnDoc struct {
@@ -263,6 +283,26 @@ func maskingPlan(ctx context.Context, readers maskingReaders) (any, *Fault) {
 		out.Tables = append(out.Tables, doc)
 	}
 	out.TablesShown = len(out.Tables)
+	for i, name := range plan.NotLooked {
+		if i >= maxUnclassifiedColumns {
+			break
+		}
+		at := strings.LastIndex(name, ".")
+		table, _ := safeIdentifier(name[:max(at, 0)])
+		column, _ := safeIdentifier(name[at+1:])
+		out.NotReadable = append(out.NotReadable, columnNameDoc{Table: table, Column: column})
+	}
+	out.Note = strings.TrimSpace(out.Note + notReadableNote(len(plan.NotLooked)))
+	for i, tp := range plan.Unreached {
+		if i >= maxMaskedTablesReported {
+			break
+		}
+		table, _ := safeIdentifier(tp.Table.String())
+		out.Tables = append(out.Tables, maskedTableDoc{
+			Table: table, Total: len(tp.Columns), Columns: maskedColumnDocs(tp.Columns),
+			Skipped: "only the rows that no foreign key reaches are written",
+		})
+	}
 
 	// A table whose every column is preserved gets no statement, and is still
 	// reported: that it was reviewed and found safe is the decision somebody made.
@@ -739,9 +779,14 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 
 func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
-		rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
-		rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	empty := rep.NothingToScan()
+	if empty != "" {
+		b.WriteString(empty + " ")
+	} else {
+		fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
+			rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
+			rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	}
 
 	if len(rep.Findings) > 0 {
 		var where []string
@@ -762,7 +807,7 @@ func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 			len(rep.Skipped), plural(len(rep.Skipped), "column was", "columns were"),
 			plural(len(rep.Skipped), "it", "they"))
 	}
-	if rep.Clean() {
+	if rep.Clean() && empty == "" {
 		b.WriteString("In the rows that were read, nothing still looks real, and every column " +
 			"could be read. ")
 	}
@@ -806,7 +851,8 @@ func newApplyMaskingTool(p *Project, eng *Engine, apply maskingApplier) *Tool {
 			"database with fake values (masking), and the original values are gone. It " +
 			"changes the app copy and never production. Anyone working in this app copy " +
 			"loses its current data. THIS IS NOT A PREVIEW. To see what masking would do, " +
-			"call inspect_data_masking first, which changes nothing. If the plan has " +
+			"call inspect_data_masking first, which changes nothing. A branch made from a masked copy is refused. " +
+			"Use af mask plan and af mask preview to try rules, then af golden refresh to use them. If the plan has " +
 			"unresolved problems, this call is refused and nothing is written. It " +
 			"rewrites every masked table, so it can take minutes and returns a run_id at " +
 			"once. Poll it with get_rehearsal_run. It returns counts only and never a " +
@@ -868,6 +914,9 @@ func runMaskApply(
 	eng.Phase(ctx, runID, "replacing this app copy's data as the plan says")
 
 	res, err := apply(ctx)
+	if errors.Is(err, env.ErrAlreadyMasked) {
+		return "", nil, &Fault{Code: FaultSafetyUnavailable, Detail: env.ErrAlreadyMasked.Error(), wrapped: err}
+	}
 	if err != nil {
 		// The executor commits chunks independently. A returned error can follow
 		// committed writes, so never promise that the branch is unchanged.
@@ -917,7 +966,7 @@ func runMaskApply(
 			"that still looks real.%s",
 		res.Rows, plural(int(min64(res.Rows, 2)), "row", "rows"),
 		res.Tables, plural(res.Tables, "table", "tables"),
-		res.Duration.Milliseconds(), resumedNote(res.Resumed))
+		res.Duration.Milliseconds(), resumedNote(res.Resumed)+notReadableNote(len(res.NotLooked)))
 	return report.VerdictPass, body, nil
 }
 

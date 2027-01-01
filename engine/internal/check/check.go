@@ -2,7 +2,9 @@
 // type checker, a linter. Each one is judged by its exit status, so a failure
 // does not depend on how the command words its output. One thing is read from
 // the output: a test runner that exits zero and says it ran no tests has shown
-// nothing, and is blocked instead of passed.
+// nothing, and is blocked instead of passed. A command that says it could not
+// reach Docker is blocked too, but only when the engine asked Docker itself and
+// nothing answered. Its words alone leave it a failure.
 //
 // The commands run one after another in the order the manifest declares them.
 // That is deliberate and not a missed optimisation: checks share the database
@@ -162,6 +164,10 @@ type Runner struct {
 	// Container runs the checks that name an image. Nil means there is no
 	// environment, and every such check is blocked with that reason.
 	Container Container
+	// DockerDown asks the engine's own Docker, and reports true only when nothing
+	// answered. It is called after a host check failed and blamed Docker. Nil means
+	// that nobody asked, and then the check stays a failure.
+	DockerDown func(context.Context) bool
 	// Env is what the runner itself injects into every host check, such as the
 	// marker the test helpers look for. It is not the engine's environment: a
 	// check gets the engine's variables only through its allowlist and its own
@@ -172,6 +178,9 @@ type Runner struct {
 	// of them in its env list is blocked, and the name is never inherited through
 	// the allowlist.
 	Refused []string
+	// RefusedBy says for a refused name which file of the base branch uses it as a
+	// secret. A name that is not in it comes from the manifest under test.
+	RefusedBy map[string]string
 	// EnvBlocked, when set, blocks every host check that declares env with this
 	// reason. It is used when the set of secret names cannot be established, so a
 	// check that asks for the environment is never run on a guess.

@@ -135,6 +135,8 @@ export async function redeemEmailSignIn(
       const row = tokens[0]
       if (!row) return null
 
+      // The policy returns the account the link was sent for, and only while the
+      // address still opens it. See email_token_owner in migrations/0058.
       const users = await db.execute<{ id: string; github_login: string; name: string | null; email: string }>(sql`
         SELECT id, github_login, name, email FROM users WHERE lower(email) = ${row.email}`)
       const user = users[0]

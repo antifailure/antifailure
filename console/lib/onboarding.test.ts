@@ -24,6 +24,7 @@ import {
   previousStep,
   primaryPath,
   readSetup,
+  returnedFromInstall,
   selectedUses,
   setupKey,
   tierAvailability,
@@ -34,6 +35,7 @@ import {
   type BillingRead,
 } from "./onboarding.ts";
 import { readChoice, storageKey } from "./start.ts";
+import type { Setup } from "./onboarding.ts";
 import type { RepositorySetup } from "./setup.ts";
 
 // Every number and every sentence below is checked against the place it came
@@ -118,7 +120,7 @@ test("every tier's longest run is the control plane's own, from PLAN_COST_CAPS i
   }
 });
 
-test("every tier's seats and retention are the control plane's own, from ENTITLEMENTS in entitlements.ts", () => {
+test("every tier's seats and change records are the control plane's own, from ENTITLEMENTS in entitlements.ts", () => {
   const source = repo("web/apps/api/src/entitlements.ts");
   const byPlan = (key: string) => {
     const block = source.slice(source.indexOf(`  ${key}: {`));
@@ -127,15 +129,15 @@ test("every tier's seats and retention are the control plane's own, from ENTITLE
     return Object.fromEntries(
       match[1]!.split(",").map((pair) => {
         const [k, v] = pair.split(":").map((s) => s.trim());
-        return [k, Number(v)];
+        return [k, v === "true" ? 1 : Number(v === "false" ? 0 : v)];
       }),
     ) as Record<string, number>;
   };
   const seats = byPlan("seats");
-  const retention = byPlan("retentionDays");
+  const records = byPlan("change_record");
   for (const tier of TIERS) {
     assert.equal(tier.limits.seats, seats[tier.name], `${tier.name} seats`);
-    assert.equal(tier.limits.retentionDays, retention[tier.name], `${tier.name} retention`);
+    assert.equal(tier.limits.changeRecords, records[tier.name] ? "All" : "Newest", `${tier.name} change records`);
   }
 });
 
@@ -143,7 +145,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
   assert.equal(formatLimit(tierFor("team"), "artifactGigabytes"), "50 GB");
   assert.equal(formatLimit(tierFor("enterprise"), "environments"), "500");
   assert.equal(formatLimit(tierFor("enterprise"), "seats"), "1,000");
-  assert.equal(formatLimit(tierFor("free"), "retentionDays"), "30 days");
+  assert.equal(formatLimit(tierFor("free"), "changeRecords"), "Newest");
   assert.equal(formatLimit(tierFor("team"), "perRunHours"), "168 hours");
   // Six limits and no price, because the pricing page marks its bands
   // illustrative and Stripe holds the real one.
@@ -152,9 +154,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
 });
 
 test("each tier carries a short tag saying how it is come by, and the tag is never a price", () => {
-  // The site says what paying starts at and that the rest depends on the customer,
-  // and subscriptions.current exposes no amount, so the metadata beside the
-  // name says how the plan arrives and never what it costs.
+  // Only the checkout note can quote a live price.
   assert.deepEqual(
     TIERS.map((tier) => tier.tag),
     ["No card", "Bought after setup", "Arranged with a person"],
@@ -223,10 +223,26 @@ test("a plan with a price ends at checkout, a plan without one ends at the conta
   const team = tierAvailability("team", { ...owner, billing: hosted });
   assert.deepEqual([team.selectable, team.ends], [true, "checkout"]);
   assert.ok(team.note.includes("Nothing is charged"));
+  assert.ok(team.note.startsWith("Stripe shows the price before you pay."));
   const enterprise = tierAvailability("enterprise", { ...owner, billing: hosted });
   assert.deepEqual([enterprise.selectable, enterprise.ends], [true, "contact"]);
   const unknown = tierAvailability("enterprise", { ...owner, billing: ready({ configured: true, plans: ["team"] }) });
   assert.deepEqual([unknown.selectable, unknown.ends], [false, "environments"]);
+});
+
+test("a checkout note quotes the selected plan even when another plan has no price", () => {
+  const billing: BillingRead = {
+    status: "ready",
+    facts: {
+      configured: true,
+      plans: ["team", "enterprise"],
+      arrangedPlans: [],
+      prices: { enterprise: { amount: 4200, currency: "usd", interval: "year", intervalCount: 1 } },
+    },
+  };
+  const context = { ...owner, billing };
+  assert.ok(tierAvailability("enterprise", context).note.startsWith("$42 a year for the whole organization."));
+  assert.ok(tierAvailability("team", context).note.startsWith("Stripe shows the price before you pay."));
 });
 
 test("an organization already on a paid plan keeps it, and every other tier is a Plan page matter", () => {
@@ -417,6 +433,16 @@ test("the cover carries the step: a headline and a line for each, the first bein
       assert.ok(!/seamless|empower|unlock|effortless|supercharge|elevate/i.test(text), `${step} cover has no buzzword`);
     }
   }
+});
+
+test("coming back from the installation continues at setup with pull request checks ticked", () => {
+  const terminal: Setup = { uses: ["terminal"], tier: "team", done: ["terminal"] };
+  assert.equal(returnedFromInstall("", terminal), null);
+  assert.equal(returnedFromInstall("?setup_action=install&installation_id=", terminal), null);
+  assert.deepEqual(returnedFromInstall("?installation_id=12&setup_action=install", terminal),
+    { uses: ["ci", "terminal"], tier: "team", done: ["terminal"] });
+  const both: Setup = { ...terminal, uses: ["ci", "terminal"] };
+  assert.deepEqual(returnedFromInstall("?installation_id=12", both), both);
 });
 
 test("the shell gives /start the whole window, the way the sign-in screen has it", () => {

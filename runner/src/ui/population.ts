@@ -10,7 +10,7 @@ import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
 import { Seeded, fnv1a } from '../random.ts';
-import { fillForm, settle } from './conditions.ts';
+import { ready, settle } from './conditions.ts';
 import { find, patiently } from './control.ts';
 import { template } from './map.ts';
 import { retryNetworkChange } from '../navigate.ts';
@@ -79,6 +79,8 @@ export interface PopulationRun {
 export interface Crowd extends Reading {
   readonly rates: readonly { readonly observation: UIObservation; readonly users: UserRate; readonly devices: string }[];
   readonly users: number;
+  /** who are the people who met each of the rates, the first three of them. */
+  readonly who: readonly (readonly UserProfile[])[];
   readonly choices: readonly (readonly string[])[];
 }
 
@@ -93,20 +95,24 @@ export async function population(o: PopulationRun): Promise<Crowd> {
   missing.push(...new Set(went.flatMap((u) => [...u.missing])));
   const groups = new Map<string, { observation: UIObservation; who: Set<number> }>();
   for (const u of went) for (const f of u.found) {
-    const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}`;
+    const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}|${f.place ?? ''}`;
     const g = groups.get(k) ?? { observation: f, who: new Set<number>() };
+    // One person can be shown more of them than another. The most is what is asked about.
+    if ((f.many?.times ?? 0) > (g.observation.many?.times ?? 0)) g.observation = { ...g.observation, many: f.many! };
     g.who.add(u.user.index); groups.set(k, g);
   }
-  const rates = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => {
+  const sorted = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  const rates = sorted.map(([, g]) => {
     const at = template(g.observation.url);
     const met = went.filter((u) => u.places.has(at));
     const devices = [...new Set(met.map((u) => u.user.viewport.name))].sort().map((d) => { const of = met.filter((u) => u.user.viewport.name === d); return `${d} ${of.filter((u) => g.who.has(u.user.index)).length} of ${of.length}`; }).join(', ');
     return { observation: g.observation, users: rate([...g.who], Math.max(met.length, g.who.size)), devices };
   });
-  return { observations: rates.map((r) => r.observation), rates, missing, users: went.length, choices: all.map((u) => u?.choices ?? []) };
+  return { observations: rates.map((r) => r.observation), rates, who: sorted.map(([, g]) => went.filter((u) => g.who.has(u.user.index)).slice(0, 3).map((u) => u.user)), missing, users: went.length, choices: all.map((u) => u?.choices ?? []) };
 }
 
-async function walkAs(o: PopulationRun, user: UserProfile) {
+/** walkAs is the visit of one person, the same one each time for the same seed. */
+export async function walkAs(o: Omit<PopulationRun, 'users'>, user: UserProfile) {
   const rng = new Seeded(`${o.seed}|walk|${user.index}`);
   const found: UIObservation[] = []; const missing = new Set<string>(); const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
   const p = await o.open({ viewport: user.viewport, colorScheme: user.dark ? 'dark' : 'light', reducedMotion: user.reducedMotion ? 'reduce' : 'no-preference' });
@@ -153,14 +159,14 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       const roll = rng.next();
       if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await go(start); continue; }
       if (roll > 1 - user.reloads) { choices.push('reload'); watch.did('reloading'); await pw.reload({ timeout: 15_000 }).catch(() => undefined); continue; }
-      const can = (await listControls(pw)).filter((c) => !c.away && !destructive(c.name));
+      const can = (await listControls(pw, true)).filter((c) => !c.away && !destructive(c.name));
       if (can.length === 0) { choices.push('start again'); await go(start); continue; }
       // People look at the top of a page first and press buttons more than links.
       const weigh = can.map((c, i) => (c.role === 'button' ? 3 : 1) / Math.sqrt(i + 1));
       let w = rng.next() * weigh.reduce((a, b) => a + b, 0); let i = 0;
       while (i < can.length - 1 && (w -= weigh[i]!) > 0) i++;
       const c = can[i]!; const twice = rng.next() < user.doublePress;
-      if (c.form) await fillForm(pw, `${o.seed}${user.index}`);
+      if ((c.form || c.waits) && !(await ready(pw, { name: c.name, role: c.as }, `${o.seed}${user.index}`)).on) { choices.push(`could not press ${c.name}`); continue; }
       choices.push(`${twice ? 'press twice' : 'press'} ${c.name}`); watch.did(`pressing "${c.name}"`);
       const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')); posts.sent = [];
       try {

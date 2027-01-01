@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -311,6 +312,9 @@ type Injector struct {
 
 	cli   Docker
 	envID string
+
+	// Container id to dockerutil.Networks, for each undo that failed to start one.
+	networks sync.Map
 }
 
 // New returns an injector bound to one environment.

@@ -388,6 +388,16 @@ SET ROLE leftovers_owner; CREATE TABLE users (id int, email text); INSERT INTO u
 // The owner of the tables may run ANALYZE and may not remove statistics, and ANALYZE
 // leaves an entry alone in more than one case. Each stops the run and is named, what
 // the message says to do helps, and where nothing was noted nobody is stopped.
+// The view of the statistics does not show all that is known about a range, so what it
+// shows is no proof that nothing is there.
+func TestLeftovers_AnEntryAboutARangeAlwaysCounts(t *testing.T) {
+	url := maskEventsDatabase(t, `DO $$ BEGIN CREATE ROLE leftovers_owner LOGIN PASSWORD 'test'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT ALL ON SCHEMA public TO leftovers_owner; SET ROLE leftovers_owner;
+CREATE TABLE stays (id int, during int4range) WITH (autovacuum_enabled = false); INSERT INTO stays VALUES (1, '[1,5)'); ANALYZE; DELETE FROM stays; RESET ROLE`)
+	_, err := tryMask(t, secrets.New(strings.Replace(url.Reveal(), "postgres:test@", "leftovers_owner:test@", 1)))
+	require.ErrorContains(t, err, "public.stays (during) can still hold")
+}
+
 func TestLeftovers_AnOwnerIsStoppedByStatisticsThatAnalyzeKeeps(t *testing.T) {
 	const role = `DO $$ BEGIN CREATE ROLE leftovers_owner LOGIN PASSWORD 'test'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 GRANT ALL ON SCHEMA public TO leftovers_owner;
@@ -455,6 +465,9 @@ CREATE TABLE nulls (motto text) WITH (autovacuum_enabled = false); INSERT INTO n
 			"public.moods (the statistics st) can still hold", "ALTER STATISTICS st SET STATISTICS 100"},
 		"extended statistics on a column that the owner may not read": {moods + `CREATE STATISTICS st (mcv) ON a, b FROM moods; ANALYZE; ALTER STATISTICS st SET STATISTICS 0; REVOKE SELECT ON moods FROM leftovers_owner; GRANT SELECT (a) ON moods TO leftovers_owner`,
 			"public.moods (the statistics st) can still hold", "ALTER STATISTICS st SET STATISTICS 100"},
+		// From one row ANALYZE keeps no value of a plain column, and every element of a list.
+		"a list taken from one row": {`CREATE TABLE tags (id int, words text[]) WITH (autovacuum_enabled = false); INSERT INTO tags VALUES (1, '{planted a}'); ANALYZE; DELETE FROM tags`,
+			"public.tags (words) can still hold values from production, because ANALYZE keeps the old ones where it finds no row", "ALTER TABLE tags ALTER words TYPE text[]"},
 		"an index of another role": {`RESET ROLE; ` + users + `CREATE INDEX low ON users (lower(motto)); GRANT SELECT, UPDATE ON users TO leftovers_owner; ANALYZE users`,
 			"public.users (id, motto, the index low) can still", "ALTER TABLE users OWNER TO leftovers_owner"},
 	} {

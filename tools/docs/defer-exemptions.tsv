@@ -23,11 +23,10 @@
 # There are four reasons here and they are genuinely four different things.
 # None of them is "this file is allowed to be unfinished".
 #
-#   A QUOTATION. Three rows quote another project's own words: dependabot-core's
-#   parser, Docker's deprecation notice for the legacy builder, and Astro's
-#   warning about a route collision. Each is a sentence about somebody else's
-#   software, and each is load bearing where it stands, because it is the
-#   evidence for a decision this repository made.
+#   A QUOTATION. One row quotes another project's own words, dependabot-core's
+#   parser. It is a sentence about somebody else's software, and it is load
+#   bearing where it stands, because it is the evidence for a decision this
+#   repository made.
 #
 #   A FORMAT PLACEHOLDER. One row is the shape of an error code, three capital
 #   letters between a prefix and a number, written in a comment that explains
@@ -44,7 +43,6 @@
 #
 # path	rule	fragment	reason
 .github/actions/engine-services/action.yml	an unfinished note	dependabot-core issue	Describes a marker in dependabot-core's own github-actions parser, which is why a digest here is refreshed by a person. A sentence about another project's code.
-docs/plan/notes/dogfood.md	work handed to a later change	Measured here, `FROM alpine`	Quotes Docker's own deprecation notice for builder v1, which is the evidence for the measurement in the same paragraph.
 ee/engine/db/aurora/coded.go	an unfinished note	shaped token in the rendered	The shape of an error code, three capital letters between the prefix and the number, in the comment that explains how one is recognised. A format rather than an unfilled slot.
 tools/docs/forbidden.sh	an unfinished note	markers rather than words	The sibling gate explaining why its own scan is case sensitive. It has to name the markers to refuse them.
 tools/docs/forbidden.sh	an unfinished note	unfinished note|	The sibling gate's rule itself. This is the pattern that refuses these markers in documentation.

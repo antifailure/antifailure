@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // A docs base appears in both a quoted HTML attribute and a Markdown link.
@@ -32,7 +34,7 @@ func (r Run) Markdown() string {
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer))
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
 
 	if r.Skipped != "" {
 		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", proseWithCode(r.Skipped))
@@ -49,6 +51,7 @@ func (r Run) Markdown() string {
 		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
 	}
 
+	b.WriteString(r.questionSection())
 	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
 	b.WriteString(r.fixedSection())
@@ -73,14 +76,45 @@ func (r Run) Markdown() string {
 // askSection is what changed so much that somebody should say whether it was meant. It
 // is directly under the answer, because the answer can be "ready".
 func (r Run) askSection() string {
-	var b strings.Builder
+	var differs, alone strings.Builder
 	for _, f := range r.asked() {
-		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		if !f.Uncompared {
+			differs.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
 	}
-	if b.Len() == 0 {
+	uncompared := r.askedUncompared()
+	for _, f := range uncompared[:min(mostQuestions, len(uncompared))] {
+		alone.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	if n := len(uncompared) - mostQuestions; n > 0 {
+		fmt.Fprintf(&alone, "And %d more, listed below.\n\n", n)
+	}
+	var out string
+	if differs.Len() > 0 {
+		out = "**Different from the base branch. Did you mean to?**\n\n" + differs.String()
+	}
+	if alone.Len() > 0 {
+		out += "**Look at this before you merge**\n\n" + alone.String()
+	}
+	return out
+}
+
+// moreAsked are the rest of them, under the fold.
+func (r Run) moreAsked() string {
+	uncompared := r.askedUncompared()
+	if len(uncompared) <= mostQuestions {
 		return ""
 	}
-	return "**Different from the base branch. Did you mean to?**\n\n" + b.String()
+	var b strings.Builder
+	b.WriteString("**More to look at before you merge**\n\n")
+	for _, f := range uncompared[mostQuestions:] {
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	return b.String()
+}
+
+func (r Run) askedUncompared() []Finding {
+	return slices.DeleteFunc(r.asked(), func(f Finding) bool { return !f.Uncompared })
 }
 
 func (r Run) asked() []Finding {
@@ -198,8 +232,17 @@ func (r Run) expectedSection() string {
 // reason to stop, warnings first, and it drops nothing.
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
+	b.WriteString(r.moreQuestions())
+	b.WriteString(r.moreAsked())
 	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
+	older := r.olderProblems()
+	if len(older) > 0 {
+		b.WriteString("**Older problems**\n\nThe target branch shows these problems too, so they were there before this change and do not count against it.\n\n")
+		for _, f := range older {
+			b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
+	}
 	b.WriteString(r.workflowSection())
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
@@ -230,8 +273,15 @@ func (r Run) restSection(docs string) string {
 		return ""
 	}
 	summary := "Everything else this run recorded"
+	var counts []string
 	if n := len(r.warnings()); n > 0 {
-		summary = plural(n, "warning", "warnings") + ", and everything else this run recorded"
+		counts = append(counts, plural(n, "warning", "warnings"))
+	}
+	if n := len(older); n > 0 {
+		counts = append(counts, plural(n, "older problem", "older problems"))
+	}
+	if len(counts) > 0 {
+		summary = strings.Join(counts, ", ") + ", and everything else this run recorded"
 	}
 	return "<details><summary>" + summary + "</summary>\n\n" + b.String() + "</details>\n\n"
 }
@@ -255,7 +305,7 @@ func (r Run) warningSection(docs string) string {
 		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the results mean](%s/concepts/verdicts)\n\n", docs)
 	default:
 		fmt.Fprintf(&b,
-			"A warning is a real finding about this change that does not fail the check. "+
+			"A warning is worth a look and does not fail the check. This change is not always its cause. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
 				"[What the results mean](%s/concepts/verdicts)\n\n",
 			docs)
@@ -266,10 +316,13 @@ func (r Run) warningSection(docs string) string {
 	return "**Warnings**\n\n" + b.String()
 }
 
-// warnings is every finding at warn that is not already above the fold: the ones
-// that found something, and the ones that could not look and are expected.
+func (r Run) olderProblems() []Finding {
+	return slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return !f.Older })
+}
+
+// Warnings leave out questions above the fold and problems the target branch showed too.
 func (r Run) warnings() []Finding {
-	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask })
+	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask || f.Older })
 	for _, g := range r.openGaps() {
 		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
 			out = append(out, *g.finding)
@@ -322,6 +375,9 @@ func findingBlock(f Finding, again, since string) string {
 	if again != "" || fix != "" {
 		b.WriteString("\n")
 	}
+	if f.FixLine != "" {
+		b.WriteString(codeSpan(f.FixLine) + "\n\n")
+	}
 	return b.String()
 }
 
@@ -339,8 +395,10 @@ func (r Run) workflowSection() string {
 	})
 	for _, w := range sorted {
 		detail := w.Detail
-		if w.Verdict == VerdictPass {
+		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
+		} else if w.Verdict == VerdictBlocked && detail == NoUsersTable {
+			detail = "Needs a test user."
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
@@ -460,7 +518,7 @@ func (r Run) checksSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
-	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), func(f Finding) bool { return f.Rule == ruleCheckFailed })
+	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), isCheckFailed)
 	for _, verdict := range []string{VerdictFail, VerdictFlaky, VerdictBlocked, VerdictUnverified} {
 		if verdict == VerdictFail && above {
 			continue
@@ -506,25 +564,47 @@ func (r Run) migrationSection() string {
 	for _, note := range m.RecordNotes {
 		fmt.Fprintf(&b, "%s\n\n", prose(note))
 	}
-	if m.Pending <= 0 {
+	if m.Pending <= 0 && m.Tool != "command" {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
-		if m.Pending == 0 && len(m.Notes) == 0 {
+		if m.Pending == 0 && len(m.Notes) == 0 && !m.Interrupted {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
 		}
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s tried on a copy with production's row counts, %s in total**\n\n",
-		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
-	if m.Tool != "" {
+	switch {
+	case m.Interrupted && m.Pending > 0:
+		fmt.Fprintf(&b, "**%s pending when the test started.**\n\n", plural(m.Pending, "migration", "migrations"))
+	case m.Interrupted:
+		// The notes say that the command did not get to its end.
+	case m.Tool == "command":
+		fmt.Fprintf(&b, "**Migration command tried on a test copy in %s**\n\n", duration(m.TotalMS))
+	default:
+		fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
+			plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
+	}
+	if m.Tool != "" && m.Tool != "command" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
 	if len(m.Slowest) > 0 {
-		b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		hasAdvice := slices.ContainsFunc(m.Slowest, func(st Statement) bool { return st.Advice != "" })
+		if hasAdvice {
+			b.WriteString("| Statement | Took | Rewrote | Lock details |\n| --- | --- | --- | --- |\n")
+		} else {
+			b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		}
 		for _, st := range m.Slowest {
-			fmt.Fprintf(&b, "| %s | %s | %s |\n",
-				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), duration(st.MS), cell(strings.Join(st.Rewrote, ", ")))
+			took := duration(st.MS)
+			if st.MS > 0 && st.MS < 1 {
+				took = "under 1ms"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s |",
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(coverage.Names(st.Rewrote)))
+			if hasAdvice {
+				fmt.Fprintf(&b, " %s |", cell(st.Advice))
+			}
+			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 	}
@@ -556,9 +636,11 @@ func (r Run) environmentSection() string {
 		fmt.Fprintf(&b, "App copy %s is at %s\n\n", codeSpan(r.Environment), codeSpan(r.URL))
 	}
 	if v := r.Verification; v != nil {
-		switch {
+		switch why := v.NothingToScan(); {
 		case v.Unavailable != "":
 			// Said above the fold, with the rest that could not be checked.
+		case why != "":
+			fmt.Fprintf(&b, "%s\n\n", why)
 		case v.Clean:
 			fmt.Fprintf(&b,
 				"The app copy's database passed the scan: %d columns read back, %d rows sampled, nothing that still looks like real data.\n\n",

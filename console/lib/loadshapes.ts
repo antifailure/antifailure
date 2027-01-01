@@ -203,8 +203,8 @@ export const KIND_FACTS: Record<
  *
  * SIX, and the sixth is the interesting one. `verdict_value` in migration 0001
  * declares five: pass, fail, flaky, blocked and unverified. The ENGINE has a
- * sixth for a RUN, `warn`, which report.go calls "a real finding about the
- * change that does not stop the merge", and the column holding a run's verdict
+ * sixth for a RUN, `warn`, which report.go calls "a finding that is worth a
+ * look and does not stop the merge", and the column holding a run's verdict
  * is typed as the WORKFLOW vocabulary. So a run the engine judged `warn`
  * decodes to null on the control plane and renders as "No verdict".
  *

@@ -171,6 +171,19 @@ func OnThisMachine(host string) bool {
 // usualCause is what a host nobody declared mostly is, when nothing else is known.
 const usualCause = "It is usually a dependency somebody added without noticing."
 
+// SeenBefore writes into e which of its hosts the target branch asked for too.
+func SeenBefore(e *report.Egress, before []string) {
+	if e == nil {
+		return
+	}
+	e.SurprisesBefore = nil
+	for _, h := range e.Surprises {
+		if slices.Contains(before, h) {
+			e.SurprisesBefore = append(e.SurprisesBefore, h)
+		}
+	}
+}
+
 // Finding ranks a surprise against the project's policy.
 //
 // A host only the browser asked for never fails a run by itself. A font or an
@@ -187,12 +200,22 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 	if len(e.BrowserSurprises) > 0 {
 		also = " A page also asked the test browser for " + strings.Join(e.BrowserSurprises, ", ") + ", which was refused too."
 	}
+	hosts, level, usually := e.Surprises, p.EgressSurprise, " "+usualCause
+	if e.Unchanged {
+		level, usually = report.LevelWarn, " Nothing differs from the target branch, so it was there before."
+	} else if fresh := slices.DeleteFunc(slices.Clone(e.Surprises), func(h string) bool { return slices.Contains(e.SurprisesBefore, h) }); len(fresh) == 0 {
+		// It was refused before this change too, so this change did not add it.
+		level, usually = report.LevelWarn, " The target branch asks for the same, so it was there before this change."
+	} else if len(fresh) < len(hosts) {
+		usually += " Only what is new is listed. The target branch asks for these as well: " + strings.Join(e.SurprisesBefore, ", ") + "."
+		hosts = fresh
+	}
 	return &report.Finding{
-		Rule: RuleSurprise, Level: p.EgressSurprise,
-		Count: len(e.Surprises), Where: strings.Join(e.Surprises, ", "),
+		Rule: RuleSurprise, Level: level,
+		Count: len(hosts), Where: strings.Join(hosts, ", "),
 		Title: fmt.Sprintf("The app copy tried to reach %s that antifailure.yaml does not mention.",
-			plural(len(e.Surprises), "host", "hosts")),
-		Detail: "The request was refused, so nothing left the app copy. " + usualCause + also,
+			plural(len(hosts), "host", "hosts")),
+		Detail: "The request was refused, so nothing left the app copy." + usually + also,
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",
 	}

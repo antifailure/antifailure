@@ -149,3 +149,43 @@ func TestOptionalPublishedPort(t *testing.T) {
 		require.Equal(t, s.Name == "alpha", s.Optional, s.Name)
 	}
 }
+
+func TestInit_SQLite(t *testing.T) {
+	for _, c := range []struct {
+		name, driver string
+		postgres     bool
+	}{
+		{"SQLite only", "", false},
+		{"both", "psycopg2-binary", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body, out := initManifest(t, map[string]string{
+				"requirements.txt":           "Flask\ngunicorn\n" + c.driver + "\n",
+				"app.py":                     "import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n",
+				"templates/home.html":        "<html><body>Home</body></html>",
+				"migrations/0001_create.sql": "CREATE TABLE orders (id INTEGER);",
+			})
+			m, err := manifest.Parse([]byte(body), "antifailure.yaml", "")
+			require.NoError(t, err)
+			require.Equal(t, c.postgres, m.HasPostgres())
+			require.Equal(t, !c.postgres, strings.Contains(body, "provider: none"))
+			note := "This app uses SQLite. Antifailure can copy and mask Postgres, MySQL and ClickHouse. The app starts with any SQLite file its image includes. Antifailure does not mask that file."
+			out = strings.Join(strings.Fields(out), " ")
+			if c.postgres {
+				require.NotContains(t, out, note)
+				require.Contains(t, out, "af mask init")
+			} else {
+				require.Equal(t, 1, strings.Count(out, note), out)
+				require.NotContains(t, out, "af mask init")
+				require.NotContains(t, out, "Does this application use Postgres")
+				require.Empty(t, m.Datastores)
+				require.NotContains(t, body, "psql ")
+				require.NotContains(t, body, "empty database")
+				require.NotEmpty(t, m.Personas)
+				for _, p := range m.Personas {
+					require.Equal(t, "none", string(p.Login))
+				}
+			}
+		})
+	}
+}

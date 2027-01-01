@@ -17,6 +17,7 @@ import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration } from './explore.ts';
 import { accessProbe } from './access.ts';
 import { inspectUI } from './ui/inspect.ts';
+import { readPages, type PagesRead } from './pages/read.ts';
 import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
 import { exitCodeFor } from './verdict.ts';
@@ -35,6 +36,7 @@ import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
+import { openAsOthers, type OthersReport } from './others.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -134,6 +136,8 @@ interface ResultDocument {
    *  verdict is never in the counts or the exit code: the engine's policy says
    *  what a finding does to a merge. */
   readonly ui?: UIReport;
+  /** pages is what the pages of this copy say, when the engine compares two copies. */
+  readonly pages?: PagesRead;
   readonly passed: number;
   readonly failed: number;
   readonly flaky: number;
@@ -146,6 +150,7 @@ interface ResultDocument {
   /** gate says that every browser of this run used the engine's gate, and what each
    *  session was refused. Absent when the engine sent none. */
   readonly gate?: ReturnType<typeof gateAnswer>['gate'];
+  readonly others?: OthersReport;
 }
 
 async function main(): Promise<number> {
@@ -259,6 +264,8 @@ async function main(): Promise<number> {
   let results: WorkflowResult[] = [];
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;
+  let pages: PagesRead | undefined;
+  let others: OthersReport | undefined;
   // Whether anything in this file actually DRIVES this surface.
   //
   // Tracked rather than assumed, and this variable is the whole reason the
@@ -366,6 +373,9 @@ async function main(): Promise<number> {
           ...(doc.headless === undefined ? {} : { headless: doc.headless }),
         })
       : [];
+    if (doc.pages) {
+      pages = await readPages({ baseURL: doc.base_url, artifacts: doc.artifacts, doc: doc.pages, personas, ...(job.inbox ? { inbox: job.inbox } : {}), ...(doc.headless === undefined ? {} : { headless: doc.headless }) });
+    }
     if (doc.ui) {
       ui = await inspectUI({ baseURL: doc.base_url, artifacts: doc.artifacts, doc: doc.ui, personas, ...(job.inbox ? { inbox: job.inbox } : {}), ...(doc.headless === undefined ? {} : { headless: doc.headless }) });
     }
@@ -386,6 +396,13 @@ async function main(): Promise<number> {
           ...(doc.headless === undefined ? {} : { headless: doc.headless }),
         }),
       ];
+    }
+    if (doc.others) {
+      others = await openAsOthers({
+        baseURL: doc.base_url, artifacts: doc.artifacts, personas, doc: doc.others,
+        ...(job.inbox ? { inbox: job.inbox } : {}),
+        ...(doc.headless === undefined ? {} : { headless: doc.headless }),
+      });
     }
   }
 
@@ -438,7 +455,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
+  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

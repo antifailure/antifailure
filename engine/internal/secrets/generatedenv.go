@@ -261,7 +261,7 @@ func writeGeneratedFile(path string, body []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := privatefs.Replace(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -328,7 +328,7 @@ func ensureDirIgnored(dir string) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := privatefs.Replace(tmp.Name(), path); err != nil {
 		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
 	}
 	return nil

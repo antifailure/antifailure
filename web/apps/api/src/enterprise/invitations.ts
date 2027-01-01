@@ -163,7 +163,7 @@ export async function lookupInvitation(
 }
 
 export class InvitationError extends Error {
-  readonly state: InvitationState | 'unknown' | 'wrong_address'
+  readonly state: InvitationState | 'unknown' | 'wrong_address' | 'sender'
   constructor(message: string, state: InvitationError['state']) {
     super(message)
     this.state = state
@@ -188,12 +188,13 @@ export interface AcceptedInvitation {
  * first because the policy that permits it reads the invitation, and marking it
  * first would be a second thing to reason about for no benefit.
  *
- * THE INVITER MAY BE GONE. Nothing here reads the inviter's membership, their
- * role, or their account. An invitation sent by somebody who has since left is
- * as good as any other: it was authorised when it was sent, and the alternative
- * is a link that stops working for a reason the person clicking it cannot see
- * or fix. `invited_by_label` is a copy taken at send time so the record still
- * says who sent it after the account is gone.
+ * THE INVITER MAY BE GONE, unless the invitation makes an owner. An invitation
+ * to any other role sent by somebody who has since left is as good as any: it
+ * was authorised when it was sent, and a link that stops working for a reason
+ * the person clicking it cannot fix helps nobody. An owner can do everything,
+ * including removing the other owners, so that one needs a sender who is an
+ * owner at the moment it is used. `invited_by_label` is a copy taken at send
+ * time so the record still says who sent it after the account is gone.
  *
  * THE ADDRESS IS NOT CHECKED AGAINST THE ACCOUNT. It is recorded, and the
  * console shows both, but a person whose GitHub account carries a personal
@@ -273,6 +274,19 @@ export async function acceptInvitation(
         throw new InvitationError(
           'That invitation has expired. Ask whoever invited you to send a new one.',
           'expired',
+        )
+      }
+
+      // Only an owner can make an owner, and an invitation is used up to two weeks
+      // after it was sent. The policy on members asks the same question; asking
+      // here is what turns its refusal into a sentence.
+      const grants = await db.execute<{ grants: boolean }>(sql`
+        SELECT invitation_grants(${row.org_id}::uuid, ${row.role}::member_role) AS grants`)
+      if (grants[0]?.grants !== true) {
+        throw new InvitationError(
+          'Whoever sent this invitation is not an owner any more, so it cannot make you an owner. ' +
+            'Ask an owner of the organization to send a new one.',
+          'sender',
         )
       }
 

@@ -12,7 +12,7 @@ import {
   baseFor, comparisonOf, describeRun, findCheckRun, historyOf, isBad, leftOutRuns, recentCheckRuns,
 } from '../checkhistory.ts'
 import { PolicyEngine, type Egress, type EgressRule, type Mode } from '@antifailure/policy'
-import { router, publicProcedure, orgProcedure, audit, registerRouter, type OrgContext, adopted } from '../trpc.ts'
+import { router, publicProcedure, orgProcedure, audit, withinOwnRole, registerRouter, type OrgContext, adopted } from '../trpc.ts'
 import {
   accountRouter,
   deletionRouter,
@@ -21,7 +21,7 @@ import {
   organizationSettings,
   sessionsRouter,
 } from './enterprise.ts'
-import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, rolesWith } from '../permissions.ts'
+import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, roleHas, rolesWith } from '../permissions.ts'
 import { DEFAULT_PLAN } from '../limits.ts'
 import { checkQuotaWithEntitlements, resolveEntitlements } from '../entitlements.ts'
 import { capsFor, costAttribution, environmentHoursSince } from '../costs.ts'
@@ -417,6 +417,11 @@ const repositoriesRouter = router({
    * The same permission as list, because it is the same fact about the same
    * rows: which repositories this organization has, and whether each one can
    * run a check yet.
+   *
+   * The row says what the App did, and it is finished once the pull request is
+   * open. What people did with it since is read from the pull request itself.
+   * A report from any other pull request proves the workflow is there too, for
+   * a file somebody added by hand.
    */
   setup: orgProcedure('environments.view').query(async ({ ctx }) => {
     const c = ctx as OrgContext
@@ -433,7 +438,19 @@ const repositoriesRouter = router({
         requested_at: string
         finished_at: string | null
       }>(sql`
-        SELECT s.id, r.full_name AS repository, s.state, s.attempts, s.branch,
+        SELECT s.id, r.full_name AS repository,
+               CASE
+                 WHEN EXISTS (
+                   SELECT 1 FROM pull_requests p JOIN pr_generations g ON g.pull_request_id = p.id
+                   WHERE p.repository_id = s.repository_id AND g.reported_by IS NOT NULL
+                     AND p.number IS DISTINCT FROM s.pull_request_number) THEN 'present'
+                 WHEN s.state <> 'opened' THEN s.state
+                 ELSE coalesce((
+                   SELECT CASE p.state WHEN 'merged' THEN 'present' WHEN 'closed' THEN 'closed' END
+                   FROM pull_requests p
+                   WHERE p.repository_id = s.repository_id AND p.number = s.pull_request_number), 'opened')
+               END AS state,
+               s.attempts, s.branch,
                s.pull_request_number, s.pull_request_url, s.last_error,
                s.requested_at, s.finished_at
         FROM repository_setups s
@@ -599,26 +616,42 @@ const runsRouter = router({
    * rather than the newest. RLS on pr_generations scopes this to the tenant.
    */
   report: orgProcedure('environments.view')
-    .input(z.object({ pr: z.number().int().positive(), commit: z.string().optional() }))
+    .input(z.object({
+      pr: z.number().int().positive(),
+      commit: z.string().optional(),
+      /** owner/name. A pull request number is only unique inside one repository. */
+      repository: z.string().max(300).optional(),
+    }))
     .query(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<{
+          several: boolean
           head_sha: string
           state: string
           finished_at: string | Date | null
           env_id: string | null
           verdict: unknown
         }>(sql`
-          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict
+          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict,
+            min(r.full_name) OVER () <> max(r.full_name) OVER () AS several
           FROM pr_generations g
           JOIN pull_requests p ON p.id = g.pull_request_id
+          JOIN repositories r ON r.id = p.repository_id
           WHERE p.number = ${input.pr}
+            AND (${input.repository ?? null}::text IS NULL OR lower(r.full_name) = lower(${input.repository ?? null}))
             AND (${input.commit ?? null}::text IS NULL OR g.head_sha = ${input.commit ?? null})
           ORDER BY g.queued_at DESC
           LIMIT 1`)
         const g = rows[0]
         if (!g) return null
+        // Guessing here showed the report of another repository.
+        if (g.several) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: `More than one repository has a pull request #${input.pr}. Name the repository, for example owner/name.`,
+          })
+        }
         const verdict = (g.verdict ?? {}) as Record<string, unknown>
         return {
           headSha: g.head_sha,
@@ -1217,7 +1250,11 @@ const membersRouter = router({
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<MemberRow>(sql`
           SELECT u.github_login, u.name, u.avatar_url, m.role, m.source, m.created_at,
-                 m.created_at::text AS created_text, m.user_id
+                 m.created_at::text AS created_text, m.user_id,
+                 -- For the people who can act on it.
+                 (${roleHas(c.actor.role, 'members.manage')} AND EXISTS (
+                   SELECT 1 FROM scim_resources r
+                   WHERE r.user_id = m.user_id AND r.removal_refused_at IS NOT NULL)) AS removal_refused
           FROM members m JOIN users u ON u.id = m.user_id
           WHERE (${after?.createdAt ?? null}::text IS NULL
                  OR (m.created_at, m.user_id) > (${after?.createdAt ?? null}::timestamptz,
@@ -1347,6 +1384,8 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin, gives: input.role })
+
         // Refused before the write rather than repaired after it. An
         // organization with no owner cannot grant anyone the permission to
         // become one, so it is unrecoverable without a database console.
@@ -1404,6 +1443,7 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin })
         const found = await db.execute<{ user_id: string; role: string }>(sql`
           SELECT m.user_id, m.role::text AS role FROM members m JOIN users u ON u.id = m.user_id
           WHERE u.github_login = ${input.githubLogin}`)
@@ -1709,6 +1749,8 @@ function asIso(v: Date | string): string {
 }
 
 type MemberRow = {
+  /** The directory asked to remove this person while they were the only owner. */
+  removal_refused: boolean
   github_login: string
   name: string | null
   avatar_url: string | null

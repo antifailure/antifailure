@@ -56,14 +56,18 @@ func record(env string) Record {
 func TestRecord_ComesBackAsItWasAndOneForEachBranch(t *testing.T) {
 	root := project(t)
 	a, b := record("shop-a"), record("shop-b")
+	a.Run.Findings = append(a.Run.Findings, report.Finding{
+		Rule: "ui.dead_control", Level: report.LevelWarn, Older: true, FromPage: true, Title: "Pay did nothing",
+	})
 	b.Run.Findings = nil
 	require.NoError(t, Save(root, a))
 	require.NoError(t, Save(root, b))
 	got, err := Load(root, "shop-a")
 	require.NoError(t, err)
-	a.Format, a.FromPage = format, []int{1}
+	a.Format, a.FromPage = format, []int{1, 2}
 	require.Equal(t, a, got)
 	require.Equal(t, a.Run.Markdown(), got.Run.Markdown())
+	require.Contains(t, got.Run.Markdown(), "**Older problems**")
 
 	b.Command = "af ci"
 	require.NoError(t, Save(root, b))

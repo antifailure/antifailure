@@ -142,15 +142,7 @@ func TestRun_NextJsWithPrismaAndStripe(t *testing.T) {
 	}
 	require.True(t, found, "a variable read by the code and declared nowhere must be reported")
 
-	require.NotEmpty(t, m.Workflows)
-	require.Equal(t, "sign-up", m.Workflows[0].Name)
-	require.Contains(t, m.Workflows[0].Description, "welcome email",
-		"a project with a mail provider gets an email assertion")
-	var names []string
-	for _, w := range m.Workflows {
-		names = append(names, w.Name)
-	}
-	require.Contains(t, names, "subscribe", "a project with Stripe gets a billing workflow")
+	require.Len(t, m.Workflows, 1, "mail and billing libraries do not show what a visitor can do")
 }
 
 func TestRun_DjangoWithCeleryAndSendGrid(t *testing.T) {

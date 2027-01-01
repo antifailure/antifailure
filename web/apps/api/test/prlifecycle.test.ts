@@ -66,6 +66,7 @@ import {
   available,
   callProcedure,
   dropOrg,
+  seedOrg,
   signInAs,
   startApi,
   type ApiHarness,
@@ -440,7 +441,7 @@ describe(
       // The Details link has to open something the runs page can select on.
       // It carried only the commit, which that page never reads, so every
       // click from GitHub landed on the generic list.
-      assert.equal(checkFor(head)?.detailsUrl, `http://app.test/runs?pr=11&commit=${head}`)
+      assert.equal(checkFor(head)?.detailsUrl, `http://app.test/runs?pr=11&commit=${head}&repository=${encodeURIComponent(repository)}`)
       assert.ok(commentFor(11), 'a pull request with a queued check has no comment')
       assert.match(commentFor(11)!.body, new RegExp(`sha=${head}`))
 
@@ -543,6 +544,26 @@ describe(
       assert.equal((await generation(head))?.state, 'passed')
     })
 
+    it('the saved verdict includes the data rule without its evidence', async () => {
+      const head = sha('record-facts')
+      await deliver('pull_request', pullRequestPayload('opened', 871, head))
+      await deliver('workflow_run', workflowRunPayload('in_progress', head, 50871))
+      const token = await callbackFor(head, 50871)
+      const res = await h.fetch('/v1/pr/report', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ head_sha: head, report: {
+          Invariants: [{ Name: 'Balance', Held: false, Columns: ['private-column'], Rows: [['private-row']] }],
+          conclusion: { answer: 'not_ready' },
+        } }),
+      })
+      assert.equal(res.status, 200)
+      const verdict = (await generation(head))?.verdict as { facts: { answer: string; broke: unknown[] } }
+      assert.equal(verdict.facts.answer, 'not_ready')
+      assert.deepEqual(verdict.facts.broke, [{ title: 'Balance', rule: 'invariant', level: 'fail', count: 1 }])
+      assert.doesNotMatch(JSON.stringify(verdict), /private-row|private-column/)
+    })
+
     // The report the console shows a person is this one, read back whole. The
     // callback stores it and nothing else does, so a run detail that only read
     // the runs and verdicts tables would show a pull request that reported
@@ -587,6 +608,40 @@ describe(
         await callProcedure(h, member, 'runs.report', 'query', { pr: 99999 }),
       )
       assert.equal(none, null)
+
+      // Another repository of the same organization can have a pull request 78 too.
+      const twin = `${org.slug}/twin`
+      const [other] = await h.admin<{ id: string }[]>`
+        INSERT INTO repositories (org_id, full_name) VALUES (${org.orgId}, ${twin}) RETURNING id`
+      const twinHead = sha('report-twin')
+      const [pull] = await h.admin<{ id: string }[]>`
+        INSERT INTO pull_requests (org_id, repository_id, number, head_sha, head_ref, base_ref, head_repository)
+        VALUES (${org.orgId}, ${other!.id}, 78, ${twinHead}, 'twin', 'main', ${twin}) RETURNING id`
+      await h.admin`
+        INSERT INTO pr_generations (org_id, pull_request_id, head_sha, state, queued_at, deadline_at)
+        VALUES (${org.orgId}, ${pull!.id}, ${twinHead}, 'passed', now() + interval '1 day', now())`
+      try {
+        const refused = await callProcedure(h, member, 'runs.report', 'query', { pr: 78 })
+        assert.equal(refused.status, 400)
+        assert.match(JSON.stringify(refused.body), /Name the repository/)
+        for (const [name, expected] of [[repository, head], [twin.toUpperCase(), twinHead]] as const) {
+          const named = await callProcedure(h, member, 'runs.report', 'query', { pr: 78, repository: name })
+          assert.equal(unwrap<{ headSha: string }>(named).headSha, expected)
+        }
+
+        // Another organization gets nothing, whatever it names.
+        const stranger = await seedOrg(h.admin, 'test-stranger')
+        try {
+          const outside = await signInAs(h, stranger, 'owner')
+          for (const input of [{ pr: 78 }, { pr: 78, repository }, { pr: 78, commit: head, repository }]) {
+            assert.equal(unwrap(await callProcedure(h, outside, 'runs.report', 'query', input)), null)
+          }
+        } finally {
+          await dropOrg(h.admin, stranger.orgId)
+        }
+      } finally {
+        await h.admin`DELETE FROM repositories WHERE id = ${other!.id}`
+      }
     })
 
     // Without a stored report the check stays unfinished on the pull request, and

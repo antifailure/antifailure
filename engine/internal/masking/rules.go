@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // Rules decide what happens to each column.
@@ -245,6 +247,9 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
+		if draftedVocabularyRule(r) {
+			continue
+		}
 		// A user rule that is a drafted placeholder for a platform table
 		// (preserve with the platformTableWhy reason) must not win when the
 		// table is later found to have changed during the copy.
@@ -272,6 +277,54 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		out = append(out, r)
 	}
 	return &RuleSet{rules: out}, nil
+}
+
+// Postgres folds unquoted phoneNumber to phonenumber. Accept only
+// complete personal field names. A suffix alone can be part of a word.
+func builtinName(name string) string {
+	normalized := snakeName(name)
+	switch normalized {
+	case "email", "username", "name", "phone", "address", "street", "city",
+		"first_name", "last_name", "full_name", "email_address", "phone_number",
+		"address_line1", "address_line2", "home_phone", "work_phone", "home_email", "work_email":
+		return normalized
+	case "user_name":
+		return "username"
+	case "firstname":
+		return "first_name"
+	case "lastname":
+		return "last_name"
+	case "fullname":
+		return "full_name"
+	case "emailaddress":
+		return "email_address"
+	case "phonenumber":
+		return "phone_number"
+	case "addressline1":
+		return "address_line1"
+	case "addressline2":
+		return "address_line2"
+	case "homephone", "workphone":
+		return "phone"
+	case "homeemail", "workemail":
+		return "email"
+	}
+	return name
+}
+
+// structuralName separates the words of a secret or a code that Postgres
+// folded together, as in resettoken.
+func structuralName(name string) string {
+	snake := snakeName(name)
+	if snake == "postcode" || snake == "post_code" {
+		return "postcode"
+	}
+	for _, end := range []string{"token", "secret", "number", "key", "code", "hash"} {
+		if start, ok := strings.CutSuffix(snake, end); ok && start != "" {
+			return strings.TrimSuffix(start, "_") + "_" + end
+		}
+	}
+	return name
 }
 
 // DefaultRules classify the columns that appear in almost every schema.
@@ -375,7 +428,23 @@ type Assignment struct {
 	ProbeFailure string
 	// unknown says that no rule named the column and the default for its type
 	// decided it. It stays set whatever a later step makes of the decision.
-	unknown bool
+	unknown         bool
+	savedShape      bool
+	vocabulary      bool
+	readTimedOut    bool
+	checkWidth      bool
+	shapeRestricted bool
+	shapeRepeated   bool
+	shapeLink       string
+	sampledPrefix   string
+	codePrefix      string
+	// cascaded records the replacement Postgres writes through a parent key.
+	cascaded string
+	// unreached is how the rows are masked that no foreign key carries the replacement
+	// to (keyFacts.unheld).
+	unreached *Assignment
+	// notLooked says that there may be such rows and this login cannot look for them.
+	notLooked bool
 	// tight says that Problem is only that the type has no room for a unique
 	// replacement, which stops mattering when the column follows a kept key.
 	tight bool
@@ -433,9 +502,13 @@ func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule, fromBuil
 
 	// Try the name as-is, then singularized.
 	candidates := []string{a.Column.Name}
-	singular := singularize(a.Column.Name)
-	if singular != a.Column.Name {
+	if singular := singularize(a.Column.Name); singular != a.Column.Name {
 		candidates = append(candidates, singular)
+	}
+	for _, name := range candidates {
+		if alias := builtinName(name); alias != name {
+			candidates = append(candidates, alias)
+		}
 	}
 
 	for _, name := range candidates {
@@ -501,9 +574,17 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 	numUser := len(rs.rules) - numDefaults
 	supabase := detectSupabase(tables)
+	chunked := chunkedTextKeys(tables)
+	var subjects map[string]vocabularySubject
+	if rs.prober != nil {
+		subjects = vocabularySubjects(tables, rs.rules[:numUser]...)
+	}
 
 	var out []Assignment
 	for _, t := range tables {
+		if subjects != nil {
+			t.subject = tableSubject(t, subjects)
+		}
 		// The dialect is looked up once per table and its failure is carried
 		// onto every column of that table rather than reported once and
 		// forgotten. An engine nobody has a dialect for is refused: guessing
@@ -520,6 +601,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 		for _, c := range t.Columns {
 			a := Assignment{Table: t, Column: c}
+			keepChunks := inUnique(c) && !canStageShape(t) || chunked[c.ForeignKey]
 			if dialectErr != nil {
 				a.Problem = dialectErr.Error()
 				out = append(out, a)
@@ -532,6 +614,19 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// ClickHouse String. Every message below still names the RAW type,
 			// because a person reading it is looking at their own schema.
 			cc := canonical(t, c)
+			normalized := cc
+			switch strings.ToLower(cc.Type) {
+			case "smallint", "integer", "bigint", "uuid":
+				// Unmatched text is emptied. An unmatched number or uuid is
+				// kept, so resetToken has to count as reset_token here.
+				normalized.Name = structuralName(c.Name)
+			default:
+				// A flag or a date cannot hold the text an email rule writes,
+				// as in hideOrganizerEmail.
+				if !knownStructural(cc) {
+					normalized.Name = builtinName(c.Name)
+				}
+			}
 
 			// A table Supabase creates on every branch, whose rows the golden
 			// never copies from production, has nothing of production's in it
@@ -543,7 +638,16 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			leaveAlone := supabase && rs.leavesAlone(t)
 
 			best := -1
+			var savedShape bool
+			var savedLink string
+
 			for i, r := range rs.rules {
+				// A saved shape request must go through current defaults and probes.
+				if i == numUser && a.Transform == shapeRemap {
+					savedShape, savedLink = true, a.Link
+					a = Assignment{Table: t, Column: c}
+					best = -1
+				}
 				if leaveAlone && i >= numUser {
 					continue
 				}
@@ -561,6 +665,10 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					continue
 				}
 				score, ok := r.matches(t, cc)
+				// User patterns refer to the actual spelling. Never infer a keep.
+				if !ok && i >= numUser && !r.preset && normalized.Name != cc.Name && r.Transform != PreserveTransform {
+					score, ok = r.matches(t, normalized)
+				}
 				if !ok {
 					continue
 				}
@@ -600,27 +708,20 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a.FromDefault, a.Matched = true, true
 			}
 
-			// Nothing matched. A column nobody has classified is not a column
-			// anybody has confirmed is safe, so free text and JSON are emptied
-			// rather than copied.
-			//
-			// This is the documented behaviour and it was not the implemented
-			// one. `Assign` used to leave an unmatched column with no transform,
-			// `BuildPlan` skips a column with no transform, and the result was
-			// that a `notes` column nobody had written a rule for was copied
-			// verbatim into every preview environment. The plan did report it,
-			// which is why this was survivable, and reporting is not the same
-			// as refusing: a report is read once and a default runs every time.
-			//
-			// Only the types that can hold a sentence. A bigint called quantity
-			// needs no rule and emptying it would break every environment for
-			// nothing, which is how a fail-closed default gets turned off.
+			// Only evidence that the values form a vocabulary can keep them.
 			if a.Transform == "" && !a.Matched && rs.prober != nil {
+				var why string
+				var proven bool
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
-					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
-						a.Transform, a.Link, a.Why = PreserveTransform, "", why
-						a.FromDefault, a.Matched = true, true
-					}
+					why, proven = vocabularyEvidence(rs.prober, &a, kind)
+				}
+				if !proven && !savedShape && ordinaryEvidence(rs.prober, &a, cc) {
+					why, proven = ordinaryWhy, true
+				}
+				if proven {
+					a.Transform, a.Link, a.Why = PreserveTransform, "", why
+					a.vocabulary = true
+					a.FromDefault, a.Matched = true, true
 				}
 			}
 			if a.Transform == "" && !knownStructural(cc) {
@@ -641,7 +742,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					// are, and a bytea is emptied or hashed.
 					a.Unmatched = false
 					a.FromDefault, a.Matched = true, true
-				case replaceUnknown(&a, c, cc):
+				case replaceUnknown(&a, c, cc, rs.prober, rs.probeKey, keepChunks):
 					// Everything that holds text is replaced, NULL or not. It
 					// stays listed as a question, because nobody answered it.
 				default:
@@ -655,6 +756,20 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 
+			a.savedShape = savedShape
+			a.shapeLink = savedLink
+			if savedShape && !a.Matched {
+				if !plainText(t, c, cc) || c.Generated {
+					a.Problem = "This saved text rule no longer fits the column. Choose a new masking rule."
+				} else if a.Transform == shapeRemap {
+					a.Link = savedLink
+					a.Unmatched = false
+					a.Matched, a.FromDefault = true, true
+					a.Why = "The saved rule passed the current sample check. " + shapeWhy
+				} else {
+					a.Why = "The saved shape rule no longer fits, so " + strings.TrimPrefix(a.Why, "No rule names this column, so ")
+				}
+			}
 			// fromBuiltin is true when a built in rule or the preset matched.
 			// A user rule has FromDefault false. This flag controls whether the
 			// adaptation functions refuse the column (set Problem) instead of
@@ -722,17 +837,8 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a = probeUserRule(rs.prober, a, t, c, rs.probeKey)
 			}
 
-			// Columns holding the same kind of thing mask identically unless
-			// somebody says otherwise, and the default link is the transform's
-			// own name.
-			//
-			// Without this each column derives its own subkey, so
-			// customers.email and orders.customer_email would map one address
-			// to two different fake addresses and the join between them would
-			// stop working. A foreign key is the same case: the key column and
-			// the column it references share a transform, so they share a
-			// link, and the join survives without anybody writing it out.
-			if a.Transform != "" && a.Link == "" {
+			// Shape links depend on the whole catalog.
+			if a.Transform != "" && a.Transform != shapeRemap && a.Link == "" {
 				a.Link = a.Transform
 			}
 			if a.ChecksProven {
@@ -757,13 +863,75 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	// (always). With WithDeferredKeys a default child also takes its parent's
 	// transform, and a referenced column the executor can mask with its keys is let
 	// through. All of these need the whole set.
+	planShapeKeys(out)
+	rs.keepCodePrefixes(out)
 	out = settleTextKeys(out)
 	out = alignDefaultChildLinks(out)
 	if rs.deferKeys {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
+	out = refuseObstacles(out, rs.deferKeys, rs.prober)
+	for i := range out {
+		fitBuiltin(&out[i], rs.prober)
+	}
+	finishShapes(out)
 	return out
+}
+
+// A replacement that is longer than the column stops the write, so use one
+// that fits. Changing one side of a join or a rule already proved against a
+// check would invalidate the plan.
+func fitBuiltin(a *Assignment, p CheckProber) {
+	name := a.Transform
+	if a.cascaded != "" {
+		name = a.cascaded
+	}
+	inner := strings.TrimPrefix(name, "each:")
+	width := builtinWidth[inner]
+	if width == 0 || a.userRule() || a.Problem != "" {
+		return
+	}
+	c := a.Column
+	limit, bounded := charLimit(c)
+	if !bounded || limit >= width {
+		return
+	}
+	parent := slices.ContainsFunc(a.Table.ReferencedBy, func(ref Reference) bool { return hasColumn(ref.ParentColumns, c.Name) })
+	if parent || a.cascaded != "" || c.ForeignKey != "" || len(a.Table.ChecksOn(c.Name)) > 0 ||
+		c.Domain || inUnique(c) && limit < remapShort {
+		// No other replacement is safe here, and most values may still fit.
+		return
+	}
+	if short, ok := shortBuiltin[inner]; ok && limit >= short.width {
+		// Check again on every copy, even if this one needs the longer form.
+		a.checkWidth = true
+		if !needsLongForm(p, a, short.mark) {
+			return
+		}
+	}
+	replacement := "free_text"
+	if inUnique(c) {
+		replacement = "string_remap"
+	} else if c.Nullable {
+		replacement = "nullify"
+	}
+	if inner != name && replacement != "nullify" {
+		replacement = "each:" + replacement
+	}
+	a.Transform, a.Link = replacement, replacement
+	a.Why = fmt.Sprintf("%s can write %d characters. Only %d fit, so this column uses %s.", name, width, limit, replacement)
+}
+
+// Only give up the rule if the read finds a value that needs more room.
+func needsLongForm(p CheckProber, a *Assignment, mark string) bool {
+	t := a.Table
+	query := fmt.Sprintf(`SELECT 1 FROM %s
+ WHERE pg_catalog.strpos(%s::text COLLATE pg_catalog."C", $2::text) > 0
+   AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
+               AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
+ LIMIT 1`, alone(t)+t.Qualified(), quoteIdent(a.Column.Name))
+	return len(a.columnEvidence(p, query, []byte(t.Qualified()), []byte(mark))) == 1
 }
 
 // checkFeasible records why an assignment cannot be carried out.
@@ -860,17 +1028,8 @@ func violatedCheck(a Assignment) *Check {
 // present on the column. It only runs for decisions that came from a default
 // rule (FromDefault or Unmatched).
 //
-// fromBuiltin is true when a built in rule or the preset matched the column.
-// When true: an enumerating check must NOT turn the column into preserve (it
-// may only turn an otherwise unmatched column into a kept category). If the
-// transform is nullify and no check mentions NULL, keep nullify. Otherwise,
-// if the column is nullable and no check mentions NULL, the transform becomes
-// nullify. Otherwise, if a prober is available, try to prove the checks with
-// generated values. If no prober or none pass, set Problem and leave Transform
-// empty with Unmatched false. When fromBuiltin is false (nothing matched),
-// keep today's behavior exactly, but also try the prober if available.
-// probeKey is the random key for this probing run; passed explicitly to avoid
-// any global or fixed key.
+// A fixed vocabulary can keep an unmatched column. It cannot override
+// a rule for personal data. Probe plain text before falling back to NULL.
 func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc ColumnInfo, probeKey *Key) Assignment {
 	// (a) A refusal from adaptToShape must not be overwritten.
 	if a.Problem != "" {
@@ -893,59 +1052,25 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 		return a
 	}
 
-	// (c) Transform == "" means nothing matched and there's nothing to
-	// rewrite. The original handling: for unmatched, enumerated -> preserve,
-	// non-enumerated -> candidates tried against the check, or a Problem. For matched
-	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
-	// But if a prober is available, try to prove the checks first.
-	if a.Transform == "" {
+	// A fixed list can identify a category only on an unmatched column.
+	// A private text field can have a short list of answers too.
+	if !fromBuiltin && !privateTextName(a.Column.Name) {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
-				if fromBuiltin {
-					// Matched column with empty transform: return unchanged.
-					return a
-				}
-				// Unmatched column: enumerated check makes it preserve.
-				a.Transform = PreserveTransform
-				a.Link = ""
-				a.Unmatched = false
-				a.FromDefault = true
+				a.Transform, a.Link = PreserveTransform, ""
+				a.Unmatched, a.FromDefault = false, true
 				a.Why = fmt.Sprintf(
 					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
 					c.Name)
 				return a
 			}
 		}
-		// No enumerated check.
+	}
+	if a.Transform == "" {
 		if fromBuiltin {
-			// Matched column with empty transform: return unchanged.
 			return a
 		}
-		// Nothing recognised the column and nothing enumerates it, so it is not
-		// a category. It gets the treatment an unconstrained unmatched column
-		// would: the candidates are tested against the check, and only a column
-		// no candidate satisfies becomes a decision for the person.
 		return decideUnmatchedConstrained(a, cc, checks, prober, probeKey)
-	}
-
-	// Check for enumerated constraints first (for non-empty transform).
-	for _, c := range checks {
-		if c.Enumerates(a.Column.Name) {
-			if fromBuiltin {
-				// A matched column must NOT be turned into preserve.
-				// Fall through to the fromBuiltin handling below.
-			} else {
-				// Unmatched column: enumerated check makes it preserve.
-				a.Transform = PreserveTransform
-				a.Link = ""
-				a.Unmatched = false
-				a.FromDefault = true
-				a.Why = fmt.Sprintf(
-					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
-					c.Name)
-				return a
-			}
-		}
 	}
 
 	// If the transform is nullify, keep it unless a check explicitly mentions NULL.
@@ -960,8 +1085,8 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 	// For a nullable column with a non-enumerated check that does not mention
 	// NULL, the safe default is to nullify rather than risk violating the
 	// check with a built-in transform like free_text.
-	// This applies for both fromBuiltin true and false.
-	if a.Column.Nullable && !checkMentionsNullAny(checks) {
+	// Try the shape of unrecognised text first when the database can check it.
+	if a.Column.Nullable && !checkMentionsNullAny(checks) && (a.Transform != shapeRemap || prober == nil) {
 		a.Transform = "nullify"
 		a.Link = ""
 		a.Unmatched = false
@@ -978,7 +1103,14 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 		ctx := context.Background()
 		winner, tried, err := proveChecks(ctx, prober, a, cc, checks, probeKey)
 		if err != nil {
-			// An unexpected error from proveChecks (should not happen).
+			if a.unknown && plainText(a.Table, a.Column, cc) {
+				if a.Column.Nullable && !checkMentionsNullAny(checks) {
+					a.Transform, a.Link, a.Why = "nullify", "", "The check could not be tested, so the column is emptied."
+					a.ChecksSatisfied = true
+					return a
+				}
+				return unmatchedProblem(a, checks[0], tried, "the check could not be tested. Tried "+strings.Join(tried, ", "))
+			}
 			c := checks[0]
 			a.Transform = ""
 			a.Link = ""
@@ -987,7 +1119,11 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			return a
 		}
 		if winner != "" {
+			changed := a.Transform == shapeRemap && winner != shapeRemap
 			a.Transform = winner
+			if changed {
+				a.Why = "This column uses " + winner + " to satisfy a check." + a.shapeLoss()
+			}
 			a.Link = ""
 			a.ChecksProven = true
 			a.Automatic = true
@@ -1465,7 +1601,7 @@ func adaptToReferences(a Assignment) Assignment {
 		return a
 	}
 	var blocking []Reference
-	for _, ref := range a.Table.ReferencedBy {
+	for _, ref := range a.Table.pointingHere() {
 		if ref.Cascades() {
 			continue
 		}
@@ -1491,13 +1627,13 @@ func adaptToReferences(a Assignment) Assignment {
 	}
 	a.Problem = fmt.Sprintf("%s is rewritten by %s, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
 		"The database refuses that update, so the run would stop partway. A column something recognised as personal data "+
-		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
-		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
+		"or a secret is never kept for you. "+notCarriedAdvice,
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
 	if a.unknown {
 		a.Problem = fmt.Sprintf("no rule names %s, so it is replaced, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
 			"The database refuses that update, so the run would stop partway. Text is never kept for you. If it is an identifier that says nothing about a person, keep it: "+
-			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise make each constraint ON UPDATE CASCADE on the source",
+			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise give both columns rules with the same transform and the same link, "+
+			"or add ON UPDATE CASCADE to the constraint with a migration of your own",
 			a.Table.Name+"."+a.Column.Name, list, a.Table, a.Column.Name)
 	}
 	a.refusal = &referenceRefusal{problem: a.Problem, refs: blocking}
@@ -1520,12 +1656,15 @@ func adaptToReferences(a Assignment) Assignment {
 // refused, naming the triggers, the owner and the way out that exists.
 func adaptToTriggers(a Assignment) Assignment {
 	t := a.Table
+	if a.Rewrites() && t.stuckInReplica != "" {
+		a.Problem = t.stuckInReplica
+	}
 	if a.Problem != "" || !a.Rewrites() || len(t.UpdateTriggers)+len(t.UpdateRules) == 0 || t.TriggersControllable {
 		return a
 	}
 	if t.ReplicaAllowed {
 		usable := true
-		for _, ref := range t.ReferencedBy {
+		for _, ref := range t.pointingHere() {
 			if ref.OnUpdate != "a" || ref.OnDelete != "a" {
 				usable = false
 				break
@@ -1535,12 +1674,12 @@ func adaptToTriggers(a Assignment) Assignment {
 			return a
 		}
 	}
-	inTheWay := make([]userTrigger, 0, len(t.UpdateTriggers)+len(t.UpdateRules))
+	inTheWay := make([]triggers.Trigger, 0, len(t.UpdateTriggers)+len(t.UpdateRules))
 	for _, name := range t.UpdateTriggers {
-		inTheWay = append(inTheWay, userTrigger{name: name})
+		inTheWay = append(inTheWay, triggers.Trigger{Name: name})
 	}
 	for _, name := range t.UpdateRules {
-		inTheWay = append(inTheWay, userTrigger{name: name, rule: true})
+		inTheWay = append(inTheWay, triggers.Trigger{Name: name, Rule: true})
 	}
 	what := "triggers"
 	if len(t.UpdateTriggers) == 0 {
@@ -1550,7 +1689,7 @@ func adaptToTriggers(a Assignment) Assignment {
 	}
 	why := fmt.Sprintf("%s has %s and belongs to the role %s, which this role cannot act as, "+
 		"so the run cannot switch the %s off to rewrite it",
-		t.Schema+"."+t.Name, describeLive(inTheWay), t.Owner, what)
+		t.Schema+"."+t.Name, triggers.Describe(inTheWay, "UPDATE"), t.Owner, what)
 	if keepableSurrogate(a) {
 		return keepAsListed(a, why+". It is a surrogate key and carries no personal data, so it is copied unchanged and listed as such.")
 	}

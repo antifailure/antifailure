@@ -188,41 +188,47 @@ function describe(err: unknown): string {
 export function ssoExtension(input: SsoOptions): Extension {
   const options: SsoOptions = { ...input, log: input.log ?? ((line) => console.error(line)) }
   const routes: ExtensionRoute[] = [
-    { method: 'GET', path: '/sso/start', limit: LOGIN_LIMIT, handler: reported(options, 'start', (c) => start(c, options)) },
+    { method: 'GET', path: '/sso/start', limit: LOGIN_LIMIT, permission: null, handler: reported(options, 'start', (c) => start(c, options)) },
     {
       method: 'GET',
       path: '/sso/saml/:handle/metadata',
       limit: METADATA_LIMIT,
+      permission: null,
       handler: reported(options, 'metadata', (c) => metadata(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/saml/:handle/login',
       limit: LOGIN_LIMIT,
+      permission: null,
       handler: reported(options, 'samlLogin', (c) => samlLogin(c, options)),
     },
     {
       method: 'POST',
       path: '/sso/saml/:handle/acs',
       limit: CALLBACK_LIMIT,
+      permission: null,
       handler: reported(options, 'samlAcs', (c) => samlAcs(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/oidc/:handle/login',
       limit: LOGIN_LIMIT,
+      permission: null,
       handler: reported(options, 'oidcLogin', (c) => oidcLogin(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/oidc/:handle/callback',
       limit: CALLBACK_LIMIT,
+      permission: null,
       handler: reported(options, 'oidcCallback', (c) => oidcCallback(c, options)),
     },
     {
       method: 'POST',
       path: '/sso/break-glass',
       limit: BREAK_GLASS_LIMIT,
+      permission: null,
       handler: reported(options, 'breakGlass', (c) => breakGlass(c, options)),
     },
   ]
@@ -646,6 +652,7 @@ async function finish(
 
   const existing = readCookie(c.req.header('cookie'), SESSION_COOKIE)
   const issued = await issueSession(options.pool, options.clock, {
+    method: 'sso',
     userId: result.userId,
     orgId: connection.orgId,
     // One address or nothing. The header is a list, and the column is inet.
@@ -687,6 +694,11 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
     return c.json({ error: `This request needs the ${CSRF_HEADER} header from GET /auth/session.` }, 403)
   }
 
+  // A recovery code cannot extend an identity vouched for by another company.
+  if (session.impersonation || (session.method !== 'github' && session.method !== 'email_link')) {
+    return c.json({ error: 'Sign in again with GitHub or an email link to use a recovery code.' }, 403)
+  }
+
   let body: { orgId?: unknown; code?: unknown }
   try {
     body = (await c.req.json()) as { orgId?: unknown; code?: unknown }
@@ -704,13 +716,19 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
   // of it is not evidence of where a recovery code was spent from.
   const ip = callerAddress(c.req.header('x-forwarded-for'), options.trustedProxyHops)
 
+  // A new session, scoped to the organization the code opened. Rotated rather
+  // than amended, because a session's organization is fixed when it is issued
+  // and changing it in place would mean a cookie that was valid for no tenant
+  // silently becoming valid for one.
+  let issued
   try {
-    await spendRecoveryCode({
+    issued = await spendRecoveryCode({
       pool: options.pool,
       orgId,
       userId: session.userId,
+      sessionId: session.sessionId,
       code,
-      now: options.clock.now(),
+      clock: options.clock,
       ip: ip ?? null,
       userAgent: c.req.header('user-agent') ?? null,
     })
@@ -719,17 +737,6 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
     throw err
   }
 
-  // A new session, scoped to the organization the code opened. Rotated rather
-  // than amended, because a session's organization is fixed when it is issued
-  // and changing it in place would mean a cookie that was valid for no tenant
-  // silently becoming valid for one.
-  const issued = await issueSession(options.pool, options.clock, {
-    userId: session.userId,
-    orgId,
-    ip,
-    userAgent: c.req.header('user-agent') ?? undefined,
-    replacing: token,
-  })
   c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, options.secureCookies ?? true))
   return c.json({ orgId, usedRecoveryCode: true })
 }

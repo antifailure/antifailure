@@ -17,8 +17,8 @@
 //
 // Keycloak rather than Entra ID or Okta because it runs in a container with no
 // account, so it runs on every machine and in CI. It is not a substitute for
-// the two hosted providers: those have their own quirks and their own suite,
-// and the rows in STATUS.md stay honest about which has been run.
+// the two hosted providers: those have their own quirks, and a
+// pass here says nothing about either.
 //
 // THE PROVIDER MUST BE HTTPS, and the invocation documented here used to say
 // otherwise, which meant this suite could never have passed. The product

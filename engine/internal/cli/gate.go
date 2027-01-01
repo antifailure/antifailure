@@ -26,7 +26,7 @@ import (
 // decision lives here with the I/O left in ci.go.
 //
 // Rule names are the stable identifiers and they carry no error code. A
-// finding is evidence rather than an error, and the seventeen migration lint rules
+// finding is evidence rather than an error, and the eighteen migration lint rules
 // already established that the thing somebody greps for six months later is
 // the rule name. Every rule below is also a key in the manifest's policy
 // block, so the answer to "why did this fail" is always a key a person can go
@@ -61,6 +61,13 @@ func migrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 func egressFindings(e *report.Egress, p report.Policy, base *egress.Beside) []report.Finding {
 	return egress.Findings(e, p, base)
 }
+
+// What a run says when the runner is not installed, before it starts and in its report.
+const (
+	noRunnerTitle  = "No tasks ran, because the browser runner is not installed."
+	noRunnerDetail = "Antifailure opens your app's pages with its browser runner, and this machine has none, so nothing can check the pages."
+	noRunnerFix    = "Run 'af runner install', then run the check again."
+)
 
 // workflowsUnverifiedFinding is a whole run that reached no verdict about the
 // application.
@@ -143,7 +150,7 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				Fix:    "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
 			}
 		}
-		title = "No tasks ran, so nothing about your app was checked."
+		title = "No tasks ran."
 		switch {
 		case run.Declared > 0:
 			detail = fmt.Sprintf(
@@ -155,7 +162,7 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				"tasks. An app copy that did not start and a runner that " +
 				"could not be found both end up here."
 		default:
-			detail = "antifailure.yaml lists no tasks, so there was nothing to run."
+			detail = "antifailure.yaml lists no tasks."
 			fix = "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, " +
 				"set policy.workflows_unverified to warn so that choice is written down."
 		}
@@ -301,6 +308,17 @@ func maskingFinding(v *report.Verification, p report.Policy) *report.Finding {
 	if v == nil || v.Unavailable != "" || v.Clean || p.Masking == report.LevelIgnore {
 		return nil
 	}
+	if len(v.Findings) == 0 {
+		// Nobody saw real data, and nobody saw all of the copy. It stops the check like real
+		// data does, and says what is so.
+		return &report.Finding{
+			Rule: ruleMasking, Level: p.Masking, NotChecked: true,
+			Title: fmt.Sprintf("%s of the app copy's database could not be read, so nobody knows whether real data is there.",
+				plural(len(v.Unread), "column", "columns")),
+			Detail: strings.Join(v.Unread, ", "),
+			Fix:    "Run the check again. If it stays, the reason is in the report, next to the name of the column.",
+		}
+	}
 	return &report.Finding{
 		Rule: ruleMasking, Level: p.Masking,
 		Title: fmt.Sprintf("The scan of the app copy's database found %s that still looks like real data.",
@@ -383,6 +401,11 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 // behind really is AF-RUN-030, whichever command noticed.
 func gateError(f report.Finding) error {
 	switch f.Rule {
+	case gate.RuleMigrationNotChecked:
+		if insights.InterruptionFor(f.Title) != "" {
+			return aferrors.Coded(aferrors.AFDB033, "detail", f.Title+" "+f.Fix)
+		}
+		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	case ruleEgressSurprise:
 		return aferrors.Coded(aferrors.AFNET013, "hosts", f.Where)
 	case ruleMasking:
@@ -427,6 +450,10 @@ func gateError(f report.Finding) error {
 		// that reported that as a verification failure would be claiming to
 		// have found something it never looked at.
 		if strings.HasPrefix(f.Rule, uiinspect.RulePrefix) {
+			if f.NotChecked {
+				// Nobody knows whether the change made it, so it is no failed check.
+				return aferrors.Coded(aferrors.AFAGT007, "detail", f.Title+". "+f.Detail)
+			}
 			return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
 		}
 		if f.Rule == servicehealth.RuleNotChecked {
@@ -449,7 +476,7 @@ func gateError(f report.Finding) error {
 			}
 			return aferrors.Coded(code, "rule", f.Rule, "detail", f.Title)
 		}
-		// Every migration finding, including the seventeen lint rules, which have
+		// Every migration finding, including the eighteen lint rules, which have
 		// rule names of their own.
 		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	}

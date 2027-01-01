@@ -142,6 +142,7 @@ export class ModelPlanner implements Planner {
   readonly #personality: Assignment | undefined;
   readonly #meter: UsageMeter | undefined;
   readonly #reader: ExpectationReader;
+  #lost: string | undefined;
 
   constructor(
     config: ModelConfig, complete: Complete = callModel, fallback?: Planner,
@@ -154,6 +155,8 @@ export class ModelPlanner implements Planner {
     this.#meter = meter;
     this.#reader = reader ?? new ExpectationReader(config, complete, meter);
   }
+
+  get lost(): string | undefined { return this.#lost; }
 
   /** read decides the expectations against what the page shows. */
   read(workflow: Workflow, snapshot: Snapshot): Promise<Reading> {
@@ -192,6 +195,7 @@ export class ModelPlanner implements Planner {
       if (reading.judgement === 'met') return { kind: 'done', why: proof(reading) };
     }
 
+    this.#lost = undefined;
     let completed: Completion;
     try {
       completed = answerOf(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
@@ -201,6 +205,7 @@ export class ModelPlanner implements Planner {
       // deterministic one, pass, and nobody would learn that the recording had
       // gone stale. So it stops here and the run is blocked, which is a
       // statement about the recording rather than about the application.
+      this.#lost = err instanceof CassetteMiss ? err.message : providerReason(err);
       if (err instanceof CassetteMiss) {
         return { kind: 'stuck', why: err.message };
       }
@@ -210,7 +215,7 @@ export class ModelPlanner implements Planner {
       if (this.#fallback) return this.#fallBack(this.#fallback, workflow, snapshot, history);
       return {
         kind: 'stuck',
-        why: providerReason(err),
+        why: this.#lost,
       };
     }
 
@@ -221,8 +226,9 @@ export class ModelPlanner implements Planner {
 
     const decision = parseDecision(completed.text);
     if (!decision) {
+      this.#lost = noDecision({ ...completed, text: completed.marked ?? completed.text }, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS);
       if (this.#fallback) return this.#fallBack(this.#fallback, workflow, snapshot, history);
-      return { kind: 'stuck', why: noDecision({ ...completed, text: completed.marked ?? completed.text }, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS) };
+      return { kind: 'stuck', why: this.#lost };
     }
     const marked = completed.marked === undefined ? undefined : parseDecision(completed.marked)?.target;
     const action = toAction(decision, snapshot, this.#fallback === undefined, marked ?? decision.target);
@@ -286,7 +292,10 @@ export function prompt(
     .map((a) => (a.kind === 'fill' || a.kind === 'click' ? `${a.kind}: ${a.why}` : a.kind))
     .join('\n');
 
-  const marker = markerFor('PAGE', JSON.stringify(snapshot));
+  // What else a control is called is not shown to the model, so it does not change the
+  // question either: an answer that was recorded is found again by it.
+  const { also: _, ...shown } = snapshot;
+  const marker = markerFor('PAGE', JSON.stringify(shown));
   return [
     // The personality preamble, when one drives this run, comes first, so it
     // frames the task before the page. It is part of the prompt, so the

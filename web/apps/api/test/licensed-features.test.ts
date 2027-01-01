@@ -199,19 +199,16 @@ describe('the claims the catalogue makes about billing, the dashboard and the pl
     // asking the plan, that sentence would be describing something that is gone
     // and the row would need rewriting for the opposite reason it was rewritten
     // last time.
-    const source = await readFile(path.join(apiSrc, 'trpc.ts'), 'utf8')
-    assert.match(
-      source,
-      /hasHostedAccess\(/,
-      'the catalogue says the console refusal is keyed on the plan and trpc.ts no longer ' +
-        'calls hasHostedAccess, so what the console is gated on has changed',
-    )
-    assert.match(
-      source,
-      /HOSTED_GATE_EXEMPT\.has\(/,
-      'trpc.ts no longer consults HOSTED_GATE_EXEMPT, so the plan gate the catalogue ' +
-        'describes is not the gate applied on the request path',
-    )
+    // Both ways in ask one function, so both have to call it, and it has to
+    // still read the plan and the exits.
+    const read = (file: string) => readFile(path.join(apiSrc, file), 'utf8')
+    for (const file of ['trpc.ts', 'server.ts']) {
+      assert.match(await read(file), /await refusedFor\([\s\S]{0,300}hostedRequiredPlan\)/,
+        `${file} no longer asks refusedFor with the plan this installation requires`)
+    }
+    const body = /export async function refusedFor\([\s\S]*?\n}\n/.exec(await read('hosted.ts'))?.[0] ?? ''
+    assert.match(body, /hasHostedAccess\(plan, required\)/, 'the console refusal is no longer keyed on the plan')
+    assert.match(body, /HOSTED_GATE_EXEMPT\.has\(/, 'the plan gate no longer consults HOSTED_GATE_EXEMPT')
   })
 
   test('no licence feature name has become a string this control plane branches on', async () => {

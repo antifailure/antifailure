@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -18,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/state"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -309,6 +311,32 @@ func TestSQLWorkloadFindings_ABreachIsAFailureWhateverThePolicySaysAboutLoad(t *
 	require.Equal(t, report.VerdictFail, sqlWorkloadVerdict(out, breaches, false))
 }
 
+func TestDescribeSQLWorkload_NamesATransactionTheSameWayInEveryList(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"checkout", "SELECT id FROM \"orders\x1b[2K\u202e\"  WHERE id = $1", strings.Repeat("a", 150)} {
+		out := sqlOutcome()
+		out.MeanIncrease, out.ErrorRate = 0.2, 0.01
+		out.Result.ErrorRate = 0.05
+		out.Result.PerTransaction = []sqlload.TransactionResult{{
+			Name: name, Executed: 100, Baselines: sqlload.Baseline{MeanMs: 10, Has: true, MeanIncrease: 0.9},
+		}}
+		out.Result.PerStatement = []sqlload.StatementResult{{Transaction: name, Label: "one", Executed: 100}}
+		waits := 1
+		out.Result.LockWaits = &waits
+		out.Result.LockWaitPairs = []sqlload.LockWait{{BlockedTransaction: name, BlockingTransaction: name, Waits: 1}}
+		doc := describeSQLWorkload(out, out.Result.Breaches(out.MeanIncrease, out.ErrorRate), false)
+		require.Len(t, doc.Breaches, 2)
+		require.Equal(t, "error_rate", doc.Breaches[0].What)
+		shown := doc.ByTransaction[0].Name
+		require.Equal(t, "mean_increase on "+shown, doc.Breaches[1].What)
+		require.Equal(t, shown, doc.ByStatement[0].Transaction)
+		require.Equal(t, shown, doc.Contention.Pairs[0].BlockedTransaction)
+		require.Equal(t, shown, doc.Contention.Pairs[0].BlockingTransaction)
+		require.NotContains(t, shown, "\x1b")
+		require.NotContains(t, shown, "\u202e")
+	}
+}
+
 func TestSQLWorkloadFindings_AnInertThresholdIsReportedAsItsOwnFinding(t *testing.T) {
 	t.Parallel()
 	// A threshold in force that evaluated nothing is a different fact from a
@@ -404,6 +432,49 @@ func TestSQLWorkloadMetrics_ReportTheErrorRateBesideTheLimitItWasJudgedBy(t *tes
 			require.False(t, m.Breached)
 		}
 	}
+}
+
+func TestSQLWorkloadStatementPasswords(t *testing.T) {
+	const login = "SELECT id FROM users WHERE password = $1"
+	conn := fakes.PgRows(t, func(sql string) [][]fakes.AnswerSpec {
+		switch {
+		case strings.Contains(sql, "FROM pg_stat_statements"):
+			row := func(id, text string) []fakes.AnswerSpec {
+				return []fakes.AnswerSpec{
+					{Type: pgtype.Int8OID, Value: id}, {Type: pgtype.TextOID, Value: text},
+					{Type: pgtype.Int8OID, Value: "10"}, {Type: pgtype.Float8OID, Value: "5"},
+				}
+			}
+			return [][]fakes.AnswerSpec{
+				row("1", "ALTER USER test_role PASSWORD 'test_secret'"),
+				row("2", "SELECT dblink_connect('password=test_secret')"),
+				row("3", login),
+			}
+		case strings.Contains(sql, "FROM pg_prepared_statements"):
+			return [][]fakes.AnswerSpec{{{Type: pgtype.TextArrayOID, Value: "{text}"}}}
+		}
+		return nil
+	})
+	mix, err := sqlload.Derive(t.Context(), conn, sqlload.DeriveOptions{})
+	require.NoError(t, err)
+	send := func(context.Context, sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+		out := sqlOutcome()
+		out.Result.Source, out.Result.Refused = mix.Source, mix.Refused
+		return out, nil
+	}
+	h := newToolHarness(t)
+	_, body, fault := runSQLWorkload(t.Context(), sqlProject(), h.engine, send,
+		h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{}, "")
+	require.Nil(t, fault)
+	data, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "test_secret")
+	require.Contains(t, string(data), "ALTER USER test_role PASSWORD '[redacted]'")
+	require.Contains(t, string(data), "SELECT dblink_connect('[redacted]')")
+	require.Len(t, mix.Transactions, 1)
+	require.Equal(t, login, mix.Transactions[0].Statements[0].SQL)
+	require.Len(t, mix.Refused, 2)
+	require.Equal(t, sqlload.RefusedCredential, mix.Refused[1].Code)
 }
 
 func TestDescribeSQLWorkload_ReportsRefusedStatementsRatherThanHidingThem(t *testing.T) {

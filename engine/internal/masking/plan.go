@@ -22,6 +22,14 @@ type Plan struct {
 	// get no statement at all, and they are kept here rather than dropped so
 	// the plan still shows that each one was reviewed and found safe.
 	Unwritten []TablePlan
+	// Unreached are columns that a foreign key fills with the masked value, where some
+	// rows may lie outside that key. Only those rows are written, one column at a time,
+	// after the tables.
+	Unreached []TablePlan
+	// NotLooked names columns, as schema.table.column, that a foreign key fills with the
+	// masked value in a table this login may not read. A row that the key does not hold
+	// for, because another column of the key is NULL, would keep what it has there.
+	NotLooked []string
 	// Unclassified are columns no rule covered that look like they hold
 	// something. They are not a failure on their own; they are the list
 	// somebody has to answer.
@@ -53,10 +61,12 @@ type TablePlan struct {
 	OrderBy []string
 	// Skipped, when set, says why this table is not being touched.
 	Skipped string
+	// where limits the rows that are read, and with them the ones that are written.
+	where string
 }
 
 // Rows is the estimated row count for this table.
-func (tp TablePlan) Rows() int64 { return tp.Table.Rows }
+func (tp TablePlan) Rows() int64 { return max(tp.Table.Rows, 0) }
 
 // AddressWidth is how many values address one row: one per primary key column,
 // or one ctid for a table with none. A chunk's first AddressWidth columns are
@@ -89,8 +99,16 @@ const DefaultChunkSize = 20_000
 func BuildPlan(tables []Table, assignments []Assignment, rulesHash string) Plan {
 	byTable := map[string][]Assignment{}
 	reviewed := map[string][]Assignment{}
+	var unreached []TablePlan
+	var notLooked []string
 	for _, a := range assignments {
 		key := a.Table.String()
+		if a.notLooked && !a.Rewrites() {
+			notLooked = append(notLooked, key+"."+a.Column.Name)
+		}
+		if a.unreached != nil && !a.Rewrites() {
+			unreached = append(unreached, TablePlan{Table: a.Table, Columns: []Assignment{*a.unreached}, OrderBy: a.Table.PrimaryKey})
+		}
 		switch {
 		case a.Rewrites():
 			byTable[key] = append(byTable[key], a)
@@ -104,6 +122,8 @@ func BuildPlan(tables []Table, assignments []Assignment, rulesHash string) Plan 
 
 	plan := Plan{
 		RulesHash:    rulesHash,
+		Unreached:    unreached,
+		NotLooked:    notLooked,
 		Unclassified: Unclassified(assignments),
 		Problems:     Problems(assignments),
 	}
@@ -136,6 +156,9 @@ func BuildPlan(tables []Table, assignments []Assignment, rulesHash string) Plan 
 			// resume and no way to be sure every row was covered exactly once.
 			// The table is still masked, in one statement, and the plan says
 			// so rather than pretending it was chunked.
+			tp.ChunkSize = 0
+		}
+		if tp.swapsTextKeys() {
 			tp.ChunkSize = 0
 		}
 		plan.Tables = append(plan.Tables, tp)
@@ -281,7 +304,9 @@ func (p Plan) Explain() string {
 		for _, c := range t.Reviewed {
 			explainColumn(&b, c, reviewedNote)
 		}
-		if t.ChunkSize > 0 {
+		if t.swapsTextKeys() {
+			fmt.Fprintf(&b, "  %-24s about %d rows in one transaction to swap indexed text values\n", "", t.Rows())
+		} else if t.ChunkSize > 0 {
 			fmt.Fprintf(&b, "  %-24s about %d rows in %d chunks\n", "", t.Rows(), t.Chunks())
 		} else {
 			fmt.Fprintf(&b, "  %-24s about %d rows in one statement (no primary key to chunk on)\n",
@@ -289,7 +314,26 @@ func (p Plan) Explain() string {
 		}
 		b.WriteString("\n")
 	}
+	for _, t := range p.Unreached {
+		fmt.Fprintf(&b, "%s\n", t.Table)
+		for _, c := range t.Columns {
+			explainColumn(&b, c, c.Transform)
+		}
+		fmt.Fprintf(&b, "  %-24s only the rows that no foreign key reaches\n\n", "")
+	}
+	if note := DescribeNotLooked(p.NotLooked); note != "" {
+		fmt.Fprintf(&b, "%s\n", note)
+	}
 	return b.String()
+}
+
+// DescribeNotLooked says what a login could not look at (Plan.NotLooked), or nothing.
+func DescribeNotLooked(columns []string) string {
+	if len(columns) == 0 {
+		return ""
+	}
+	return "This login may not read " + strings.Join(columns, ", ") + ". A foreign key carries the masked value there, but not to a row where another column " +
+		"of the key is NULL or whose partition does not have the key. Nobody could look for such rows. Run masking as a role that can read the table to have them masked too."
 }
 
 // DescribeProblems renders the reasons a plan will not run.

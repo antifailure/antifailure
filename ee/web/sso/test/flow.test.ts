@@ -27,7 +27,7 @@ import {
 } from './harness.ts'
 import { buildResponse, cleanupIdps, sign } from './idp.ts'
 import { enforce, spendRecoveryCode, BreakGlassRefused, isEnforced } from '../src/enforce.ts'
-import { hashToken, csrfTokenFor, issueSession, CSRF_HEADER } from '@antifailure/api'
+import { hashToken, csrfTokenFor, issueSession, resolveSession, CSRF_HEADER, type FakeClock } from '@antifailure/api'
 
 const hasDatabase = await available()
 
@@ -106,9 +106,10 @@ describe('single sign-on', { skip: hasDatabase ? false : 'no Postgres at AF_TEST
 
     // And the session actually resolves to that organization, rather than
     // being a cookie nothing accepts.
-    const rows = await h.admin<{ org_id: string }[]>`
-      SELECT org_id FROM sessions WHERE token_hash = ${hashToken(cookie)}`
+    const rows = await h.admin<{ org_id: string; sign_in_method: string }[]>`
+      SELECT org_id, sign_in_method FROM sessions WHERE token_hash = ${hashToken(cookie)}`
     assert.equal(rows[0]?.org_id, org.orgId)
+    assert.equal(rows[0]?.sign_in_method, 'sso')
   })
 
   it('accepts a provider-initiated assertion, and refuses the same one twice', async () => {
@@ -452,14 +453,17 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
     await h.admin`
       INSERT INTO members (org_id, user_id, role) VALUES (${org.orgId}, ${member!.id}, 'member')`
 
+    const issued = await issueSession(h.pool, h.clock, { userId: member!.id, orgId: null, method: 'github' })
+    const session = await resolveSession(h.pool, h.clock, issued.token)
     await assert.rejects(
       () =>
         spendRecoveryCode({
           pool: h.pool,
           orgId: org.orgId,
           userId: member!.id,
+          sessionId: session!.sessionId,
           code: codes[0]!,
-          now: h.clock.now(),
+          clock: h.clock,
         }),
       (err: unknown) => err instanceof BreakGlassRefused && /Only an owner/.test(err.message),
     )
@@ -470,10 +474,46 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
     assert.equal(Number(unused[0]!.n), 10)
   })
 
+  it('refuses a switch into an organization with enforced company sign-in', async () => {
+    const issued = await issueSession(h.pool, h.clock, {
+      userId: org.ownerUserId, orgId: null, method: 'github',
+    })
+    const response = await h.request('/auth/organization', {
+      method: 'POST',
+      headers: {
+        cookie: `af_session=${issued.token}`,
+        [CSRF_HEADER]: issued.csrfToken,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ orgId: org.orgId }),
+    })
+    assert.equal(response.status, 403)
+    assert.match(await response.text(), /company sign-in/)
+    assert.equal(cookieFrom(response), null)
+  })
+
+  it('keeps a company session from spending a recovery code', async () => {
+    const issued = await issueSession(h.pool, h.clock, {
+      userId: org.ownerUserId, orgId: org.orgId, method: 'sso',
+    })
+    const response = await h.request('/sso/break-glass', {
+      method: 'POST',
+      headers: {
+        cookie: `af_session=${issued.token}`,
+        [CSRF_HEADER]: issued.csrfToken,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ orgId: org.orgId, code: codes[0] }),
+    })
+    assert.equal(response.status, 403)
+    assert.match(await response.text(), /Sign in again/)
+    assert.equal(cookieFrom(response), null)
+  })
+
   it('spends a code once, through the route, and rotates the session into the organization', async () => {
     // The whole break-glass path as a person walks it: signed in with no
     // tenant, POST the code, come back scoped to the organization.
-    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null })
+    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null, method: 'github' })
 
     const response = await h.request('/sso/break-glass', {
       method: 'POST',
@@ -489,9 +529,10 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
 
     const cookie = cookieFrom(response)
     assert.ok(cookie, 'no new session was issued')
-    const rows = await h.admin<{ org_id: string }[]>`
-      SELECT org_id FROM sessions WHERE token_hash = ${hashToken(cookie)}`
+    const rows = await h.admin<{ org_id: string; sign_in_method: string }[]>`
+      SELECT org_id, sign_in_method FROM sessions WHERE token_hash = ${hashToken(cookie)}`
     assert.equal(rows[0]?.org_id, org.orgId)
+    assert.equal(rows[0]?.sign_in_method, 'recovery')
 
     const audit = await h.admin<{ action: string }[]>`
       SELECT action FROM audit_entries
@@ -500,7 +541,7 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
   })
 
   it('refuses the same code again', async () => {
-    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null })
+    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null, method: 'github' })
     const response = await h.request('/sso/break-glass', {
       method: 'POST',
       headers: {
@@ -515,6 +556,85 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
     assert.match((await response.json()).error, /already been used/)
   })
 
+  describe('after an admin signed the owner out', () => {
+    let clock: FakeClock
+    before(() => { clock = h.clock as FakeClock })
+    const redeem = (token: string, code: string) => h.request('/sso/break-glass', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', cookie: `af_session=${token}`,
+        [CSRF_HEADER]: csrfTokenFor(token), 'x-forwarded-for': '203.0.113.44',
+      },
+      body: JSON.stringify({ orgId: org.orgId, code }),
+    })
+    const signIn = () => issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null, method: 'github' })
+    const spentCodes = async () => Number((await h.admin<{ n: string }[]>`
+      SELECT count(*) AS n FROM sso_break_glass_codes
+      WHERE org_id = ${org.orgId} AND used_at IS NOT NULL`)[0]!.n)
+    const live = async () => (await h.admin<{ id: string }[]>`
+      SELECT id FROM sessions WHERE user_id = ${org.ownerUserId} AND org_id = ${org.orgId}
+        AND sign_in_method = 'recovery' AND revoked_at IS NULL`).length
+
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 200; i++) {
+        const rows = await h.admin`SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM members%FOR UPDATE%'`
+        if (rows.length === n) return
+        await new Promise((done) => setTimeout(done, 25))
+      }
+      assert.fail('the recovery did not wait for the membership')
+    }
+
+    it('refuses the older session and keeps the code, and takes the newer session', async () => {
+      const older = await signIn()
+      await h.admin`UPDATE members SET sessions_revoked_at = ${h.clock.now().toISOString()}
+        WHERE org_id = ${org.orgId} AND user_id = ${org.ownerUserId}`
+      clock.advance(1000)
+      const newer = await signIn()
+      const [spent, sessions] = [await spentCodes(), await live()]
+
+      const refused = await redeem(older.token, codes[2]!)
+      assert.equal(refused.status, 403)
+      assert.match(await refused.text(), /An admin signed you out/)
+      assert.equal(cookieFrom(refused), null)
+      assert.equal(await spentCodes(), spent)
+      assert.equal(await live(), sessions)
+      assert.ok(await resolveSession(h.pool, h.clock, older.token), 'a refusal ended the session it came from')
+
+      assert.equal((await redeem(newer.token, codes[2]!)).status, 200)
+      assert.equal(await spentCodes(), spent + 1)
+      assert.equal(await resolveSession(h.pool, h.clock, newer.token), null)
+    })
+
+    it('waits for a sign-out that is under way, and then refuses', async () => {
+      const token = (await signIn()).token
+      const spent = await spentCodes()
+      let answer!: ReturnType<typeof redeem>
+      await h.admin.begin(async (tx) => {
+        await tx`UPDATE members SET sessions_revoked_at = ${h.clock.now().toISOString()}
+          WHERE org_id = ${org.orgId} AND user_id = ${org.ownerUserId}`
+        answer = redeem(token, codes[3]!)
+        await waiting(1)
+      })
+      assert.equal((await answer).status, 403)
+      assert.equal(await spentCodes(), spent)
+    })
+
+    it('leaves the code when two requests present one session', async () => {
+      clock.advance(1000)
+      const token = (await signIn()).token
+      const spent = await spentCodes()
+      let answers!: Promise<Awaited<ReturnType<typeof redeem>>[]>
+      await h.admin.begin(async (tx) => {
+        await tx`SELECT 1 FROM members WHERE org_id = ${org.orgId} AND user_id = ${org.ownerUserId} FOR UPDATE`
+        answers = Promise.all([redeem(token, codes[4]!), redeem(token, codes[5]!)])
+        await waiting(2)
+      })
+      assert.deepEqual((await answers).map((a) => a.status).sort(), [200, 403])
+      assert.equal(await spentCodes(), spent + 1)
+    })
+  })
+
   it('refuses a request with no session, and one with no cross-site token', async () => {
     const noSession = await h.request('/sso/break-glass', {
       method: 'POST',
@@ -523,7 +643,7 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
     })
     assert.equal(noSession.status, 401)
 
-    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null })
+    const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null, method: 'github' })
     const noCsrf = await h.request('/sso/break-glass', {
       method: 'POST',
       headers: {

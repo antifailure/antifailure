@@ -374,6 +374,25 @@ the words of the path that your code writes, and the kind of each value. No valu
 is in it, except short ones of ten fixed fields such as `action` and `type`, when
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
+The code reviewer sends source code, from `af ci` and from the `review_change` tool.
+It carries the changed files, whole or in part, and the lines that the change takes
+away, with a mark such as `[hidden-1]` in place of each value that looks like a key, a
+token or a password. Files made to hold secrets, such as private keys, `.npmrc` and the
+key file of a service account, are not sent. A `.env` file is sent when the change did
+more than write or remove plain secrets in it. Then switches and numbers such as
+`AUTH_DISABLED=true` are shown, and every other value is hidden. The report names the
+lines that were hidden and the files that the reviewer left out. When a value that can be
+a secret was hidden on a line that the change wrote, that line could not be reviewed, so
+the change is not called ready. In source code, a hidden value that is only the name
+under which the code looks up a secret, a message such as `Password is required`, or the
+`...` of an example is named and holds nothing. Nor does the name of a kind of value in a
+list such as `["password", "token", "secret"]`, or, in any file, a password of letters
+only in the address of a database on `localhost`. A plain secret in a file of settings
+holds nothing either. A secret on a line that the change takes away is hidden and named
+as well, and it holds the change only when nothing else is left of the line. A secret
+that looks like ordinary text can still pass, so keep secrets out of the code.
+With no model key the reviewer does not run.
+
 ## Telemetry, analytics and crash reporting
 
 There is none in the product, there is now PostHog on the marketing website, and
@@ -492,20 +511,26 @@ that the boundary moved.
 
 ### Masking and its check are not equals
 
-The masking default is fail closed: text in a column no rule names is replaced
-or emptied and never copied, because a column nobody has classified is not one
-anybody has confirmed is safe. `replaceUnknown` in
-`engine/internal/masking/unknowntext.go` decides the replacement, and
-`refuseCopies` beside it refuses the plan by name when there is none. That covers
-`text`, `varchar`, `char`, `citext`, `json`, `jsonb`, `xml`, `hstore`, `tsvector`,
-`ltree`, `bytea`, `inet`, `cidr`, composite types, lists of these, and domains over
-them.
+Antifailure only scrambles plain Postgres text in place when a sample
+looks like codes. At least 30 rows must contain text. At least 98% of
+those values must contain a digit and no spaces. A reader can still see the length,
+punctuation and which rows are equal. Signs and leading zeros stay visible.
+Punctuation alone can stay unchanged.
 
-It was not always so. A text column that cannot hold null used to be copied
-unchanged, with one line about it in the plan. A golden made then has another
-recipe, so it is refused and not branched. The
-[masking page](/docs/concepts/masking) says how to make a new one and delete the
-old one.
+A reader who knows the possible answers can sometimes guess the original.
+For example, yes is longer than no. Even answers of equal length can be
+recognizable by how often they occur. The planner checks for short lists
+and frequent answers. It also checks column names against a fixed list
+of sensitive words, mostly in English. A sample can miss a value and
+the list can miss a name. The checks also apply to saved shape rules.
+Only foreign keys and explicit links share a shape mapping.
+Even made up prose keeps the length. To empty a nullable column, set
+`transform: nullify` in its rule and refresh the copy.
+
+The [masking page](/docs/concepts/masking#columns-with-no-rule) lists the
+defaults for other types. If a text column has no safe replacement, the
+plan names it and stops. A running environment keeps its old database
+until you replace it.
 
 Five things still leave production as they are:
 

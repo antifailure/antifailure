@@ -502,3 +502,56 @@ func TestRedactor_ShortInputsAreHandled(t *testing.T) {
 		require.Equal(t, s, r.String(s))
 	}
 }
+
+// The last letter of an escape is no part of the word behind it.
+func TestRegisterWord_IsFoundBehindAnEscape(t *testing.T) {
+	t.Parallel()
+	r := redact.NewWithRules(nil)
+	require.True(t, r.RegisterWord("rosebud12"))
+	mark := func(text string) string {
+		return r.Mark(text, func(string, string, int, int) string { return "#" })
+	}
+	for _, escape := range []string{`\n`, `\t`, `\r`, `\0`, `\x0a`, `\x0A`, `\u000a`, `\U0000000a`, `\012`, `%3A`, `%3a`, `%253A`, `\\n`, `C:\n`} {
+		require.Equal(t, "a "+escape+"#.", mark("a "+escape+"rosebud12."), escape)
+		require.Equal(t, escape+"rosebud123", mark(escape+"rosebud123"), escape)
+	}
+	for _, text := range []string{"xrosebud12", "nrosebud12", "3Arosebud12", "u000arosebud12", `\nxrosebud12`, `\n_rosebud12`, `%3A0rosebud12`} {
+		require.Equal(t, text, mark(text))
+	}
+}
+
+// A value of 8 to 11 signs can be a part of an ordinary word, so only a whole word
+// counts, and only for Mark. The output of a run stays readable.
+func TestRegisterWord_IsFoundAsAWholeWordByMarkAlone(t *testing.T) {
+	t.Parallel()
+	r := redact.NewWithRules(nil)
+	require.False(t, r.RegisterWord("rosebud"))
+	for _, w := range []string{"rosebuds", "rosebuds", "$tulip99", "rosebuds-9"} {
+		require.True(t, r.RegisterWord(w))
+	}
+	for text, want := range map[string]string{
+		"rosebuds":                       "#",
+		"a rosebuds, 'rosebuds' b":       "a #, '#' b",
+		"x=rosebuds-9;":                  "x=#;",
+		"arosebuds rosebuds_ rosebuds":   "arosebuds rosebuds_ #",
+		"rosebuds9 Brosebuds 0rosebuds.": "rosebuds9 Brosebuds 0rosebuds.",
+		"a$tulip99 $tulip990":            "a# $tulip990",
+	} {
+		require.Equal(t, want, r.Mark(text, func(rule, _ string, _, _ int) string {
+			require.Empty(t, rule)
+			return "#"
+		}))
+		require.Equal(t, text, r.String(text))
+	}
+}
+
+// MarkKnown finds what was registered, and leaves what only a rule takes for a secret.
+func TestMarkKnown_AsksNoRule(t *testing.T) {
+	r := redact.New()
+	r.Register("tulip-field-seventeen")
+	require.True(t, r.RegisterWord("rosebud9"))
+	const text = "a tulip-field-seventeen, rosebud9, password=marigold-orchard-plum"
+	put := func(string, string, int, int) string { return "#" }
+	require.Equal(t, "a #, #, password=marigold-orchard-plum", r.MarkKnown(text, put))
+	require.Equal(t, "a #, #, password=#", r.Mark(text, put))
+}

@@ -1,19 +1,24 @@
 package dockerutil_test
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 )
 
 var epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.FixedZone("plus2", 2*60*60))
@@ -89,7 +94,7 @@ func TestFilter_IgnoresATrailingKeyWithNoValue(t *testing.T) {
 
 func TestPortAllocator_NeverHandsOutTheSamePortTwice(t *testing.T) {
 	t.Parallel()
-	a := dockerutil.NewPortAllocator(0)
+	a := dockerutil.NewPortAllocator(0, noContainers)
 
 	const n = 24
 	var mu sync.Mutex
@@ -99,7 +104,7 @@ func TestPortAllocator_NeverHandsOutTheSamePortTwice(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p, err := a.Free()
+			p, err := a.Free(t.Context())
 			require.NoError(t, err)
 			mu.Lock()
 			defer mu.Unlock()
@@ -116,15 +121,15 @@ func TestPortAllocator_NeverHandsOutTheSamePortTwice(t *testing.T) {
 
 func TestPortAllocator_ReleaseReturnsAPortToThePool(t *testing.T) {
 	t.Parallel()
-	a := dockerutil.NewPortAllocator(45000)
-	first, err := a.Free()
+	a := dockerutil.NewPortAllocator(45000, noContainers)
+	first, err := a.Free(t.Context())
 	require.NoError(t, err)
-	second, err := a.Free()
+	second, err := a.Free(t.Context())
 	require.NoError(t, err)
 	require.NotEqual(t, first, second)
 
 	a.Release(first)
-	again, err := a.Free()
+	again, err := a.Free(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, first, again, "a released port is the next one offered")
 }
@@ -133,8 +138,8 @@ func TestPortAllocator_RefusesARangeAboveThePortSpace(t *testing.T) {
 	t.Parallel()
 	// The message has to name the range, because the only useful next step is
 	// to move it.
-	a := dockerutil.NewPortAllocator(70000)
-	_, err := a.Free()
+	a := dockerutil.NewPortAllocator(70000, noContainers)
+	_, err := a.Free(t.Context())
 	require.Error(t, err)
 	var coded *aferrors.Error
 	require.True(t, aferrors.As(err, &coded))
@@ -146,9 +151,9 @@ func TestPortAllocator_SearchesOnlyRealPortsNearTheTop(t *testing.T) {
 	// Started near the top, the search must stop at 65535 rather than spend
 	// itself on numbers that cannot be a port and then report exhaustion of a
 	// range that was never searchable.
-	a := dockerutil.NewPortAllocator(65530)
+	a := dockerutil.NewPortAllocator(65530, noContainers)
 	for i := 0; i < 6; i++ {
-		p, err := a.Free()
+		p, err := a.Free(t.Context())
 		if err != nil {
 			// Something else on the machine holds one of the six. That is
 			// allowed; what is not allowed is a port outside the space.
@@ -157,7 +162,7 @@ func TestPortAllocator_SearchesOnlyRealPortsNearTheTop(t *testing.T) {
 		require.LessOrEqual(t, p, 65535)
 		require.GreaterOrEqual(t, p, 65530)
 	}
-	_, err := a.Free()
+	_, err := a.Free(t.Context())
 	require.Error(t, err, "there are only six ports left above 65529")
 	var coded *aferrors.Error
 	require.True(t, aferrors.As(err, &coded))
@@ -243,4 +248,79 @@ func TestIsPortTaken_MatchesBothWaysTheDaemonSaysIt(t *testing.T) {
 		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock")))
 	require.False(t, dockerutil.IsPortTaken(errors.New(
 		"Error response from daemon: no such image")))
+}
+
+func noContainers(context.Context, client.ContainerListOptions) (client.ContainerListResult, error) {
+	return client.ContainerListResult{}, nil
+}
+
+func TestPortAllocator_SkipsThePortsOfOurContainers(t *testing.T) {
+	t.Parallel()
+	next := func(a *dockerutil.PortAllocator) int {
+		t.Helper()
+		port, err := a.Free(t.Context())
+		require.NoError(t, err)
+		return port
+	}
+	// Pick ports the listen probe alone would hand out.
+	probe := dockerutil.NewPortAllocator(22000, noContainers)
+	stopped, created, running, foreign := next(probe), next(probe), next(probe), next(probe)
+	labels := func(port int) map[string]string {
+		l := dockerutil.Managed(dockerutil.KindBranch, "other-env", epoch)
+		l[dockerutil.LabelHostPort] = strconv.Itoa(port)
+		return l
+	}
+	items := []container.Summary{
+		{State: "exited", Labels: labels(stopped)},
+		{State: "exited", Labels: map[string]string{dockerutil.LabelManaged: "true", dockerutil.LabelHostPort: "bad port"}},
+		{State: "created", Labels: labels(created)},
+		{State: "running", Labels: labels(running)},
+		{State: "exited", Labels: map[string]string{dockerutil.LabelHostPort: strconv.Itoa(foreign)}},
+	}
+	calls := 0
+	a := dockerutil.NewPortAllocator(stopped, func(_ context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
+		calls++
+		require.True(t, opts.All)
+		require.Equal(t, dockerutil.Filter(), opts.Filters)
+		return client.ContainerListResult{Items: items}, nil
+	})
+	// Nobody listens on the running one's port here, as when it stops right after
+	// the list. It is a stop for a moment, and it needs its port again.
+	require.Equal(t, foreign, next(a), "a container that is not ours says nothing")
+	require.Equal(t, 1, calls, "one list covers the whole search")
+	own, err := a.Prefer(t.Context(), running)
+	require.NoError(t, err)
+	require.Equal(t, running, own, "a caller that replaces its own running container keeps the port")
+	other, err := a.Prefer(t.Context(), created)
+	require.NoError(t, err)
+	require.Greater(t, other, foreign, "and nobody is given the port of a stopped one")
+	items = nil
+	require.Equal(t, stopped, next(a), "the port is free once the container is removed")
+	require.Equal(t, 4, calls)
+}
+
+func TestPortAllocator_AFailedListFallsBackToTheListenProbe(t *testing.T) {
+	t.Parallel()
+	d := fakes.NewDaemon(t)
+	cli, err := client.New(client.WithHost(d.URL), client.WithAPIVersion("1.44"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cli.Close() })
+	d.CutAfter(0)
+
+	busy, err := dockerutil.NewPortAllocator(22500, noContainers).Free(t.Context())
+	require.NoError(t, err)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(busy))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	calls := 0
+	a := dockerutil.NewPortAllocator(busy, func(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
+		calls++
+		list, err := cli.ContainerList(ctx, opts)
+		require.Error(t, err)
+		return list, err
+	})
+	p, err := a.Free(t.Context())
+	require.NoError(t, err)
+	require.Greater(t, p, busy)
+	require.Equal(t, 1, calls)
 }

@@ -89,6 +89,7 @@ import {
   EmailSignInError,
   type EmailSignInConfig,
 } from './auth/email.ts'
+import { openOrganization, organizationsFor } from './auth/organization.ts'
 import {
   CSRF_HEADER,
   SESSION_COOKIE,
@@ -202,6 +203,7 @@ import { trimTrailingSlashes } from './trailingslash.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
   hasHostedAccess,
+  refusedFor,
   type HostedRequiredPlan,
 } from './hosted.ts'
 
@@ -1129,10 +1131,12 @@ export function createServer(options: ServerOptions) {
   // Routes another edition registered
   //
   // Mounted here, after the rate limiter and the headers and before anything
-  // that authenticates, because an extension route is by definition one that
-  // has its own idea of who the caller is: a single sign-on assertion arrives
-  // with no cookie, and a provisioning request arrives with a bearer token this
-  // server knows nothing about.
+  // that authenticates, because some of them have their own idea of who the
+  // caller is: a single sign-on assertion arrives with no cookie, and a
+  // provisioning request arrives with a bearer token this server knows nothing
+  // about. Those name no permission. A route that names one is for somebody
+  // signed in, and the session, the permission and the hosted plan are checked
+  // here, so a page added later cannot forget one of them.
   //
   // What they do NOT get is a way around the two middlewares above. The limiter
   // has already run and found their declared limit through limitFor, and the
@@ -1140,7 +1144,28 @@ export function createServer(options: ServerOptions) {
   // these. An extension that wanted to serve HTML would find the content
   // security policy in its way, which is correct: nothing here renders.
   for (const route of extensionRoutes()) {
-    app.on(route.method, route.path, (c) => route.handler(c))
+    if (route.permission === null) {
+      app.on(route.method, route.path, (c) => route.handler(c))
+      continue
+    }
+    const { permission, handler } = route
+    app.on(route.method, route.path, async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      const refuse = (status: 401 | 402 | 403, error: string) => c.json({ error, detail: error }, status)
+      const cookie = c.req.header('cookie')
+      const session = await sessionFrom(cookie)
+      if (!session) return refuse(401, 'Sign in first.')
+      const { sessionId, userId, label, orgId, role, plan } = session
+      if (!orgId || !role) return refuse(403, 'Choose an organization first.')
+      if (c.req.method !== 'GET' &&
+          !csrfMatches(readCookie(cookie, SESSION_COOKIE) ?? '', c.req.header(CSRF_HEADER))) {
+        return refuse(403, `This request needs the ${CSRF_HEADER} header from GET /auth/session.`)
+      }
+      const refused = await refusedFor({ orgId, userId, role, permission }, plan, hostedRequiredPlan)
+      if (refused === 'plan') return refuse(402, HOSTED_ACCESS_MESSAGE)
+      if (refused) return refuse(403, `This needs the ${permission} permission, which your role does not have.`)
+      return handler(c, { sessionId, userId, label, orgId, role, plan })
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -1279,7 +1304,12 @@ export function createServer(options: ServerOptions) {
       options.github,
       c.req.query('redirect_to'),
     )
-    return c.redirect(url, 302)
+    // GitHub signs in whoever its own cookie names. Somebody who came here to
+    // use another account gets GitHub's picker instead of the same one again.
+    if (c.req.query('account') !== 'choose') return c.redirect(url, 302)
+    const picker = new URL(url)
+    picker.searchParams.set('prompt', 'select_account')
+    return c.redirect(picker.toString(), 302)
   })
 
   app.get('/auth/github/callback', async (c) => {
@@ -1320,6 +1350,7 @@ export function createServer(options: ServerOptions) {
       const issued = await issueSession(options.pool, clock, {
         userId: result.userId,
         orgId: decision.orgId,
+        method: 'github',
         ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
         userAgent: c.req.header('user-agent') ?? undefined,
         replacing: existing ?? undefined,
@@ -1524,6 +1555,27 @@ export function createServer(options: ServerOptions) {
   // that fails on press.
   const signInMethods = ['github', ...(options.emailSignIn ? ['email'] : [])]
 
+  app.post('/auth/organization', async (c) => {
+    c.header('cache-control', 'no-store')
+    const token = readCookie(c.req.header('cookie'), SESSION_COOKIE)
+    if (!token) return c.json({ error: 'Sign in first.' }, 401)
+    const session = await resolveSession(options.pool, clock, token)
+    if (!session) return c.json({ error: 'Sign in first.' }, 401)
+    if (!csrfMatches(token, c.req.header(CSRF_HEADER))) {
+      return refuseCrossSite(c, {
+        gate: 'customer-csrf',
+        why: tokenWhy(c.req.header(CSRF_HEADER)),
+        message: `This request needs the ${CSRF_HEADER} header from GET /auth/session.`,
+      })
+    }
+    const body = await c.req.json<{ orgId?: unknown }>().catch(() => null)
+    const result = await openOrganization(options.pool, clock, session, body?.orgId)
+    if ('error' in result) return c.json({ error: result.error }, result.status)
+    const { issued } = result
+    c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+    return c.json({ orgId: result.orgId, csrfToken: issued.csrfToken })
+  })
+
   app.get('/auth/session', async (c) => {
     // Identity, membership, role and revocation are all read live here. A
     // cached response can restore a permission that was removed or hide one
@@ -1550,6 +1602,7 @@ export function createServer(options: ServerOptions) {
       label: session.label,
       orgId: session.orgId,
       orgSlug: session.orgSlug,
+      organizations: await organizationsFor(options.pool, session),
       role: session.role,
       plan: session.plan,
       // Whether THIS organization is the one operating this installation.
@@ -1671,6 +1724,7 @@ export function createServer(options: ServerOptions) {
         const issued = await issueSession(options.pool, clock, {
           userId: result.userId,
           orgId: decision.orgId,
+          method: 'email_link',
           ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
           userAgent: c.req.header('user-agent') ?? undefined,
           replacing: existing ?? undefined,
@@ -1942,7 +1996,7 @@ export function createServer(options: ServerOptions) {
     } catch {
       return c.json({ error: 'The body is not JSON.' }, 400)
     }
-    const token = String(body.token ?? '')
+    const token = typeof body?.token === 'string' ? body.token : ''
     if (!token) return c.json({ error: 'That link is missing its token.' }, 400)
 
     try {
@@ -1950,7 +2004,15 @@ export function createServer(options: ServerOptions) {
         token,
         userId: session.userId,
       })
-      return c.json(accepted)
+      // Joining stands even when this sign-in cannot open the organization.
+      c.header('cache-control', 'no-store')
+      const result = await openOrganization(options.pool, clock, session, accepted.orgId)
+      if ('error' in result) {
+        return c.json({ ...accepted, opened: false, message: result.error })
+      }
+      const { issued } = result
+      c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+      return c.json({ ...accepted, opened: true, csrfToken: issued.csrfToken })
     } catch (err) {
       if (err instanceof InvitationError) return c.json({ error: err.message }, 400)
       throw err
@@ -2780,7 +2842,7 @@ export function createServer(options: ServerOptions) {
       // 500 however often it is sent again.
       const outcome =
         lifecycle && login
-          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late)
+          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late, claim.heard)
           : {
               handled: false,
               detail: lifecycle ? 'the payload names no account' : 'no GitHub App is configured',
@@ -4020,6 +4082,7 @@ export {
   type SignInPolicy,
   type Extension,
   type ExtensionRoute,
+  type RouteCaller,
   type ExtensionMethod,
 } from './extensions.ts'
 
@@ -4031,7 +4094,9 @@ export {
   IDLE_TIMEOUT_MS,
   ABSOLUTE_LIFETIME_MS,
   hashToken,
+  insertSession,
   issueSession,
+  newToken,
   resolveSession,
   revokeSession,
   sessionCookie,

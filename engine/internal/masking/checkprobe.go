@@ -20,6 +20,7 @@ type CheckResult struct {
 	Rejected int     // how many of the provided values (by position) made a check false or could not be stored
 	Total    int     // len(values)
 	Failing  *string // one rejected value, only when wantExample is true; never a real value or derived from one
+	partial  bool    // some rows were outside the multi-column check
 }
 
 // CheckProber is an interface for evaluating CHECK constraints against
@@ -333,13 +334,8 @@ func newProbeKey() *Key {
 
 // checkCandidates returns an ordered, deduplicated list of candidate
 // transforms to try for the given assignment and column info.
-// Order: first the assignment's own transform when it is neither "" nor
-// preserve; then, for a text like column (looksSensitive and not JSON)
-// free_text and hash_hex, then the matches: transforms the checks imply
-// (see patternCandidates); for JSON empty_json; then nullify when the column
-// is nullable. Drops any candidate that is not PreservesUniqueness when the
-// column is unique; drops nullify when the column is not nullable; skips
-// candidates that do not exist in the registry.
+// Try the assignment first, then the defaults for the type and any
+// patterns implied by the checks. Filter for uniqueness and nullability.
 func checkCandidates(a Assignment, cc ColumnInfo, checks []Check) []string {
 	var candidates []string
 	seen := map[string]bool{}
@@ -360,6 +356,17 @@ func checkCandidates(a Assignment, cc ColumnInfo, checks []Check) []string {
 	// 1. Assignment's own transform.
 	if a.Transform != "" && a.Transform != PreserveTransform {
 		add(a.Transform)
+	}
+
+	// If shape fails, try the ordinary text default first. In particular,
+	// a nullable column can be emptied even when prose would fit too.
+	if a.Transform == shapeRemap {
+		switch {
+		case inUnique(a.Column) || a.Column.ForeignKey != "":
+			add("string_remap")
+		case a.Column.Nullable:
+			add("nullify")
+		}
 	}
 
 	// 2a. For an array of text a scalar transform writes one string where an
@@ -479,7 +486,21 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	}
 
 	for _, candidate := range candidates {
-		res, err := evaluateTransform(ctx, p, a, a.Table, a.Column, checks, candidate, inputs, probeKey, false)
+		trial := inputs
+		if candidate == shapeRemap && len(realInputs) > 0 {
+			// Keep every real row, including outliers. Only use numbered
+			// codes to supplement a shape trial with synthetic inputs.
+			trial = append([]*string(nil), realInputs...)
+			for _, v := range inputs[len(realInputs):] {
+				if v == nil {
+					continue
+				}
+				if numberedCode.MatchString(*v) && !unsafeShape(*v) {
+					trial = append(trial, v)
+				}
+			}
+		}
+		res, err := evaluateTransform(ctx, p, a, a.Table, a.Column, checks, candidate, trial, probeKey, false)
 		if err != nil {
 			var evalReason string
 			if IsApplyError(err) {
@@ -555,14 +576,8 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, p
 		return nil, fmt.Errorf("transform %q does not exist", transform)
 	}
 
-	col := Column{
-		Schema: a.Table.Schema,
-		Table:  a.Table.Name,
-		Name:   a.Column.Name,
-		Link:   transform,
-
-		keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
-	}
+	col := (*Keys)(nil).Column(a.Table, a)
+	col.Link = transform
 
 	var outputs []*string
 	seen := map[string]bool{}

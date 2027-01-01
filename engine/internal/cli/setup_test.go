@@ -67,6 +67,11 @@ type fakeSetup struct {
 	decideReasons map[string]string
 
 	goldenErr error
+	// here is the copy af up would use, and hereErr is why nobody could look.
+	here    *provider.GoldenVersion
+	hereErr error
+	// typed holds what the person answers to a visible question, by a part of it.
+	typed map[string]string
 
 	installErrs []error
 	remedyRan   []string
@@ -190,6 +195,10 @@ func (f *fakeSetup) deps() setupDeps {
 			}
 			return out, nil
 		},
+		usableCopy: func(context.Context) (*provider.GoldenVersion, error) {
+			f.call("look")
+			return f.here, f.hereErr
+		},
 		randomSecret: func() (string, error) {
 			f.call("random")
 			return f.randomValue, nil
@@ -264,6 +273,11 @@ func (f *fakeSetup) deps() setupDeps {
 		prompt: func(label string) (string, error) {
 			f.call("prompt")
 			f.prompts = append(f.prompts, label)
+			for part, answer := range f.typed {
+				if strings.Contains(label, part) {
+					return answer, nil
+				}
+			}
 			return "", nil
 		},
 		promptHidden: func(label string) (string, error) {
@@ -883,4 +897,47 @@ func TestSetup_JSONModePrintsOneDocument(t *testing.T) {
 	require.NotEmpty(t, doc.Summary.Works)
 	require.NotEmpty(t, doc.Summary.NotCovered)
 	require.NotContains(t, string(raw), f.randomValue)
+}
+
+func TestSetupHelperCount(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		count int
+	}{
+		{"running", 2},
+		{provider.NotStarted, 1},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			s := summarizeUp(&env.Result{Services: []provider.RunningService{
+				{Name: "web", State: "running"},
+				{Name: "jobs", State: tc.state, Detail: "raw log"},
+			}}, nil)
+			require.Equal(t, tc.count, s.Services)
+			if tc.state == provider.NotStarted {
+				require.Len(t, s.Untested, 1)
+				require.Contains(t, s.Untested[0], "jobs did not start")
+				require.NotContains(t, s.Untested[0], "raw log")
+			} else {
+				require.Empty(t, s.Untested)
+			}
+		})
+	}
+}
+
+func TestSetup_SQLite(t *testing.T) {
+	dir := setupTempDir(t)
+	f := newFakeSetup(t, dir, FormatText)
+	f.stages = setupStages(nil)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte("import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("Flask\ngunicorn\n"), 0o600))
+	deps := f.deps()
+	deps.draft = realSetupDeps(f.env, "").draft
+	require.NoError(t, runSetup(t.Context(), f.env, setupOptions{yes: true}, deps))
+	require.Contains(t, f.outText(), "This app uses SQLite.")
+	require.NotContains(t, f.outText(), "from the schema")
+	require.NotContains(t, f.outText(), "to sign in as")
+	require.Zero(t, f.count("maskInit"))
+	require.Zero(t, f.count("golden"))
+	require.Equal(t, 1, f.count("up"))
+	require.Equal(t, 1, f.count("test"))
 }

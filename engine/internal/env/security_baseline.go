@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -63,9 +65,6 @@ type BaselineTwinOptions struct {
 	Uncommitted bool
 	// Schema is that the change touches the schema of the database.
 	Schema bool
-	// Limit is how many messages to read back. Zero reads the default window.
-	// Decisions are always read whole.
-	Limit int
 }
 
 // BaselineTwin is what a base environment emitted, for the side_effect family to
@@ -77,9 +76,13 @@ type BaselineTwin struct {
 	// captured message log, the two sources side_effect classifies.
 	Decisions []local.Decision
 	Messages  []local.Message
+	// RefusedBefore are the hosts it asked for that no rule mentions, when it can
+	// speak for the time before this change. Empty when it cannot.
+	RefusedBefore []string
 	// Workflows are the results of the workflows, so that a retry on one side
 	// only is seen before the two are compared.
-	Workflows []WorkflowResult
+	Workflows   []WorkflowResult
+	VisitorOnly bool
 	// Services is what became of the base's own services under the same drive,
 	// so a crash that was there before is not blamed on the change.
 	Services servicehealth.Reading
@@ -92,6 +95,11 @@ type BaselineTwin struct {
 	// nothing. It gets those of the change, so what a new setting causes is seen on
 	// both sides and is not older than the change.
 	Settings string
+	// Others is what one user could open of another's. See others.go.
+	Others *OthersReport
+	// OthersDecisions are all decisions once more, after that pass. Decisions
+	// stays what the workflows caused, because that is counted.
+	OthersDecisions []local.Decision
 	// Records is what the database held when the base had started, before anything
 	// used it. Nil when nobody could count.
 	Records *insights.Records
@@ -117,12 +125,6 @@ type BaselineTwin struct {
 	HeldForPages bool
 }
 
-// baselineDefaultLimit is the decision and message window read back from the
-// base twin when the caller names none. It matches securityLogLimit on the CLI
-// side and the egress summary's own limit, so the base sees the same window of
-// its run the candidate's report summarises.
-const baselineDefaultLimit = 500
-
 // BaselineTwin brings a second environment up from the base revision, pinned to
 // the candidate's golden, drives it with the same exploration and workflows the
 // candidate ran, and returns its captured effects for the side_effect family to
@@ -144,7 +146,7 @@ const baselineDefaultLimit = 500
 // undercounts the base, because that reads as effects the change added when it
 // did not.
 func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOptions) (result *BaselineTwin, rerr error) {
-	if opts.Golden == "" {
+	if opts.Golden == "" && o.opts.Manifest.HasPostgres() {
 		// Without the candidate's golden the two sides would branch different
 		// databases, so refuse rather than build a comparison of two unrelated
 		// row sets. A programming error in the caller, not a state a run reaches.
@@ -220,31 +222,41 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 
 	var queries insights.Work
 	var queriesErr error
+	baseIs(ctx, rev)
 	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath, func(drive func()) {
 		queries, queriesErr = baseline.CountQueries(ctx, drive)
 	})
 
 	services.Look(ctx, servicehealth.Repeated)
 
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = baselineDefaultLimit
-	}
-	// Every decision, because the candidate's are all read too. Cutting only
+	// Every decision and message, because the candidate's are all read too. Cutting only
 	// this side short would count the rest as calls the change added.
 	decisions, dReadErr := baseline.Decisions(ctx, -1)
-	messages, mReadErr := baseline.Messages(ctx, limit)
+	messages, mReadErr := baseline.Messages(ctx, -1)
 	if measureErr := baselineMeasured(driveErr, dReadErr, mReadErr); measureErr != nil {
 		return result, measureErr
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
+	result.VisitorOnly = baseline.people.VisitorOnly()
 	result.Services = services.Reading()
 	result.Queries, result.QueriesErr = queries, queriesErr
+	// It ran with this change's manifest and data. Where the change touches those,
+	// what it asked for says nothing about the time before.
+	if refused := egress.Summarise(decisions).Surprises; len(refused) > 0 {
+		if from, why := o.sameSetup(ctx); why == "" && from == rev {
+			result.RefusedBefore = refused
+		}
+	}
+	result.betweenUsers(ctx, baseline, opts.RunnerPath)
 	// The short comparison can borrow this copy only after the side-effect
 	// counts are final. The check that supplied the visits owns cleanup.
+	release := func() []Leftover { defer cleanTree(); return remove() }
 	if v, ok := ctx.Value(visitsKey{}).(*PageVisits); ok && len(workflows) > 0 && baseEnv.Golden == opts.Golden {
 		v.base, v.workflows = baseEnv.URL, workflows
-		v.release = func() []Leftover { defer cleanTree(); return remove() }
+		v.release, release = release, nil
+		result.HeldForPages = true
+	}
+	if HoldForPages(ctx, baseline, release) {
 		result.HeldForPages = true
 	}
 	return result, nil
@@ -254,6 +266,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 type baselineDriver interface {
 	Explore(context.Context, ExploreOptions) (*explore.Report, error)
 	AccessProbe(context.Context, AccessProbeOptions) (*explore.Report, error)
+	pageReader
 	Test(context.Context, TestOptions) (*TestReport, error)
 }
 
@@ -271,6 +284,9 @@ type baselineDriver interface {
 func driveBaseline(
 	ctx context.Context, d baselineDriver, m *schema.Manifest, runner string, count func(drive func()),
 ) ([]WorkflowResult, error) {
+	if err := ReadPagesOfBase(ctx, d, runner); err != nil {
+		return nil, err
+	}
 	if m.Explore != nil && m.Explore.Enabled && len(m.Explore.Goals) > 0 {
 		got, err := d.Explore(ctx, ExploreOptions{RunnerPath: runner})
 		if err == nil {
@@ -285,9 +301,13 @@ func driveBaseline(
 		if err == nil {
 			err = PassRan(explorationsOf(got))
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, personas.ErrNoUsersTable) {
 			return nil, fmt.Errorf("the access probe: %w", err)
 		}
+	}
+	// The pages and probes above can still have made calls.
+	if len(m.Workflows)+len(m.TerminalWorkflows)+len(m.Invariants) == 0 {
+		return nil, nil
 	}
 	var rep *TestReport
 	var err error

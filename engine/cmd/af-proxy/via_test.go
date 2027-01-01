@@ -94,3 +94,19 @@ func TestConnect_AnAllowedTunnelSaysHowItArrived(t *testing.T) {
 	require.Equal(t, "proxy", rec.Via)
 	require.True(t, rec.HostOnly)
 }
+
+func TestRefusalIncludesPeer(t *testing.T) {
+	s := newSidecar(t, &schema.Egress{Default: schema.ModeBlock})
+	for _, method := range []string{"GET", "CONNECT"} {
+		req := httptest.NewRequest(method, "http://packages.example.test/", nil)
+		req.Host = "packages.example.test"
+		req.RemoteAddr = "10.8.0.3:12345"
+		req.Header.Set("X-Forwarded-For", "10.8.0.4")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		d := s.waitFor(t, func(r record) bool { return r.Method == method })
+		require.Equal(t, "10.8.0.3", d.Peer)
+		require.Equal(t, "packages.example.test", d.Host)
+	}
+}

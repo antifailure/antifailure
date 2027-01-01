@@ -13,16 +13,28 @@ package masking
 // deferEdge is one foreign key, single column or composite, as the rule sees it.
 type deferEdge struct {
 	name       string // the constraint name
-	child      string // schema.table holding the key
+	holder     string // schema.table holding the key, which can be a partition
+	child      string // schema.table whose plan writes the rows of the holder
 	childCols  []string
-	parent     string // schema.table the key references
+	parent     string // schema.table whose plan writes the rows the key references
 	parentCols []string
-	onUpdate   string // the update action letter: a no action, r restrict, c cascade, n set null, d set default
+	onUpdate   string   // the update action letter: a no action, r restrict, c cascade, n set null, d set default
+	onDelete   string   // the delete action letter
+	movedBy    []string // foreignKey.movedBy
+	fk         *foreignKey
 }
+
+// loose, off and unseen are what the database says about the key, see foreignKey.
+func (e deferEdge) loose() bool  { return e.fk != nil && e.fk.loose() }
+func (e deferEdge) off() bool    { return e.fk != nil && e.fk.off }
+func (e deferEdge) unseen() bool { return e.fk != nil && e.fk.unseen }
+
+// follows reports whether the database changes the rows behind the key itself.
+func (e deferEdge) follows() bool { return e.onUpdate == "c" || e.onUpdate == "n" || e.onUpdate == "d" }
 
 // key identifies the edge. Constraint names are unique per table, so the child
 // and the name are enough.
-func (e deferEdge) key() string { return e.child + "." + e.name }
+func (e deferEdge) key() string { return e.holder + "." + e.name }
 
 // deferrableEdges returns the keys that may be masked together with their tables,
 // keyed by deferEdge.key. rewrites is every column the run writes, as
@@ -116,8 +128,16 @@ func hasColumn(cols []string, want string) bool {
 // edge is the rule's view of a key the executor read from pg_constraint.
 func (f foreignKey) edge() deferEdge {
 	return deferEdge{
-		name: f.name, child: f.child(), childCols: f.childCols,
-		parent: f.parent(), parentCols: f.parentCols, onUpdate: f.onUpdate,
+		name: f.name, holder: f.child(), child: f.childPlan(), childCols: f.childCols,
+		parent: f.parentPlan(), parentCols: f.parentCols, onUpdate: f.onUpdate, onDelete: f.onDelete, movedBy: f.movedBy, fk: &f,
+	}
+}
+
+// edge is the rule's view of a key the catalog has at the table called parent.
+func (r Reference) edge(parent string) deferEdge {
+	return deferEdge{
+		name: r.Constraint, holder: r.Child, child: r.childPlan(), childCols: r.ChildColumns,
+		parent: parent, parentCols: r.ParentColumns, onUpdate: r.OnUpdate, onDelete: r.OnDelete, movedBy: r.fk.movedBy, fk: &r.fk,
 	}
 }
 
@@ -222,13 +242,11 @@ func plannedEdges(out []Assignment) []deferEdge {
 	}
 	for _, name := range order {
 		t := tables[name]
-		for _, ref := range t.ReferencedBy {
-			add(deferEdge{name: ref.Constraint, child: ref.Child, childCols: ref.ChildColumns,
-				parent: name, parentCols: ref.ParentColumns, onUpdate: ref.OnUpdate})
+		for _, ref := range t.pointingHere() {
+			add(ref.edge(name))
 		}
 		for _, ref := range t.References {
-			add(deferEdge{name: ref.Constraint, child: name, childCols: ref.ChildColumns,
-				parent: ref.Parent, parentCols: ref.ParentColumns, onUpdate: ref.OnUpdate})
+			add(ref.edge(ref.Parent))
 		}
 	}
 	return edges
@@ -255,14 +273,15 @@ func alignDefaultChildLinks(out []Assignment) []Assignment {
 		p := &out[i]
 		// A parent refused only for its keys still takes its link: the refusal is
 		// cleared later, and the child must already match it then.
-		if !candidate(*p) || p.Link == "" {
+		// Shape links were settled over the whole group, including chains.
+		if !candidate(*p) || p.Link == "" || p.Transform == shapeRemap {
 			continue
 		}
-		for _, ref := range p.Table.ReferencedBy {
+		for _, ref := range p.Table.pointingHere() {
 			if len(ref.ParentColumns) != 1 || len(ref.ChildColumns) != 1 || ref.ParentColumns[0] != p.Column.Name {
 				continue
 			}
-			j, ok := at[ref.Child][ref.ChildColumns[0]]
+			j, ok := at[ref.childPlan()][ref.ChildColumns[0]]
 			if !ok {
 				continue
 			}
@@ -307,6 +326,11 @@ func adoptParentTransforms(out []Assignment) []Assignment {
 			}
 			p := out[i]
 			if !candidate(p) || p.Transform == "" || p.Transform == c.Transform {
+				continue
+			}
+			// A generic text key cannot overrule a more private decision
+			// on the child. Leave the mismatch for the plan to refuse.
+			if p.Transform == shapeRemap || p.shapeRestricted && !c.unknown {
 				continue
 			}
 			adopt(c, p)

@@ -374,8 +374,8 @@ func describeService(s schema.Service, r provider.RunningService) string {
 
 func database(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityDatabase}
-	if obs.Manifest.Database == nil {
-		d.NotApplicable = "antifailure.yaml lists no database"
+	if obs.Manifest.Database == nil || !obs.Manifest.HasPostgres() {
+		d.NotApplicable = "this app runs without a Postgres copy"
 		return d
 	}
 	d.Components = append(d.Components, dataComponent(obs), provenanceComponent(obs))

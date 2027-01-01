@@ -304,3 +304,19 @@ func TestDatabasePaneTakesVerifiedFromTheEvent(t *testing.T) {
 		t.Error("a golden reported as unverified should not show as verified")
 	}
 }
+
+func TestDatabasePaneEmptyScan(t *testing.T) {
+	for _, typ := range []events.Type{events.MaskVerified, events.GoldenReady} {
+		for columns, why := range map[int]string{0: "no text columns", 1: "no rows sampled"} {
+			m := hud.New("env1", 160, 50)
+			m.Apply(ev(1, typ, map[string]any{"version": "gv_1", "verified": true, "columns": columns, "rows_sampled": int64(0)}))
+			if got := m.Render(hud.PaneDatabase); !strings.Contains(got, why) || strings.Contains(got, "gv_1  verified") {
+				t.Fatalf("%s: expected %s in %s", typ, why, got)
+			}
+			m.Apply(ev(2, events.GoldenReady, map[string]any{"version": "gv_2", "verified": true, "columns": 2, "rows_sampled": 4}))
+			if got := m.Render(hud.PaneDatabase); strings.Contains(got, why) {
+				t.Fatal(got)
+			}
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,6 +172,16 @@ func (v *validator) services(m *schema.Manifest) {
 				"Check the spelling, or remove the key to use the repository root.")
 		}
 
+		if declaredAt(v.doc, base+".create_if_empty") {
+			if !m.HasPostgres() {
+				v.add(base+".create_if_empty", "Remove create_if_empty when database.provider is none.", "")
+			} else if strings.TrimSpace(s.CreateIfEmpty) == "" || strings.TrimSpace(s.Migrate) == "" || s.IsHTTPCron() {
+				v.add(base+".create_if_empty", "Creating tables needs a database and a migration.", "Set create_if_empty and migrate on the service that owns the tables.")
+			}
+		}
+		if s.CreateIfEmpty != "" && strings.TrimSpace(s.CreateIfEmpty) == strings.TrimSpace(s.Migrate) {
+			v.add(base+".create_if_empty", "The create command also runs as the migration.", "Keep the create command only in create_if_empty.")
+		}
 		if s.Method != "" && s.Kind != schema.ServiceCron {
 			v.add(base+".method",
 				fmt.Sprintf("Service %q is not a cron service and declares a method.", s.Name),
@@ -447,11 +458,22 @@ func (v *validator) env(base string, s *schema.Service) {
 				fmt.Sprintf("The variable %q has a literal value shaped like a credential.", e.Name),
 				"antifailure.yaml is committed. Remove the value and let the secrets subsystem supply it.")
 		}
-		if e.Value != "" && e.From != "" {
+		if e.PublicURL {
+			if e.Name == "DATABASE_URL" {
+				v.add(p+".name", "DATABASE_URL belongs to the app database.", "Choose a different name for the public URL.")
+			}
+			if s.Kind != schema.ServiceWeb || s.Port == 0 {
+				v.add(p+".public_url", "Only a web service has a public URL.", "Set a web port or remove public_url.")
+			}
+			if declaredAt(v.doc, p+".value") || declaredAt(v.doc, p+".from") || e.Sandbox || e.Scope != "" {
+				v.add(p+".public_url", "A public URL cannot also have a value, source or secret settings.", "Keep only name and public_url.")
+			}
+		}
+		if declaredAt(v.doc, p+".value") && declaredAt(v.doc, p+".from") {
 			v.add(p, fmt.Sprintf("The variable %q sets both value and from.", e.Name),
 				"Use one or the other.")
 		}
-		if e.Sandbox && e.Value != "" {
+		if e.Sandbox && e.HasValue() {
 			v.add(p, fmt.Sprintf("The variable %q is marked sandbox and has a literal value.", e.Name),
 				"A sandbox credential comes from the secrets subsystem so that it can be checked against the live key formats.")
 		}
@@ -492,7 +514,7 @@ func (v *validator) envScopes(m *schema.Manifest) {
 					"The one scope is service, which makes the value this service's own. Leave scope out for a value every service shares.")
 				continue
 			}
-			if e.Value != "" {
+			if e.HasValue() {
 				v.add(p+".scope",
 					fmt.Sprintf("The variable %q is scoped to %s and has a literal value.", e.Name, s.Name),
 					"A literal is written under this service already, so it is this service's own. Scope is for a value looked up from a secret source; remove one or the other.")
@@ -615,6 +637,16 @@ func findCycle(graph map[string][]string) []string {
 func (v *validator) database(m *schema.Manifest) {
 	d := m.Database
 	if d == nil {
+		return
+	}
+	if !m.HasPostgres() {
+		if db := nodeAt(v.doc, "database"); db != nil {
+			for _, key := range topLevelKeys(db) {
+				if key != "provider" {
+					v.add("database."+key, "Remove database."+key+" when database.provider is none.", "")
+				}
+			}
+		}
 		return
 	}
 	if d.SourceURLEnv != "" && d.Seed != "" {
@@ -794,6 +826,10 @@ func (v *validator) datastores(m *schema.Manifest) {
 		d := m.Datastores[i]
 		p := fmt.Sprintf("datastores[%d]", i)
 
+		if !m.HasPostgres() && d.Name == schema.PrimaryDatastore {
+			v.add(p+".name", "There is no primary datastore when database.provider is none.", "")
+			continue
+		}
 		if d.Name == "" {
 			v.add(p+".name", "The datastore has no name.",
 				"Name it after what the store holds, for example events or cache. Other services reach it by that name.")
@@ -835,6 +871,10 @@ func (v *validator) datastores(m *schema.Manifest) {
 			continue
 		}
 		p := fmt.Sprintf("datastores[%d].from", i)
+		if !m.HasPostgres() && d.From == schema.PrimaryDatastore {
+			v.add(p, "A store cannot read from primary when database.provider is none.", "")
+			continue
+		}
 		if d.From == d.Name {
 			v.add(p, fmt.Sprintf("The datastore %q is derived from itself.", d.Name),
 				"A derived store is rebuilt from another one after that one is ready. Name the store it reads.")
@@ -1466,6 +1506,9 @@ func (v *validator) auth(m *schema.Manifest) {
 
 	switch a.Adapter {
 	case schema.AuthSeed:
+		if !m.HasPostgres() {
+			v.add("auth.adapter", "The seed adapter needs a database, but database.provider is none.", "")
+		}
 		if strings.TrimSpace(a.Seed) == "" {
 			v.add("auth.seed",
 				"The seed adapter is selected and no command is configured.",
@@ -1520,11 +1563,26 @@ func (v *validator) auth(m *schema.Manifest) {
 			"Put the variable's NAME here and the credential in that variable.")
 	}
 
-	for i, name := range a.Sessions {
-		if strings.Count(name, ".") > 1 || strings.TrimSpace(name) == "" {
-			v.add(fmt.Sprintf("auth.sessions[%d]", i),
-				fmt.Sprintf("%q is not a table name.", name),
-				"Write it as table or schema.table.")
+	for key, names := range map[string][]string{"sessions": a.Sessions, "keep_sessions": a.KeepSessions} {
+		for i, name := range names {
+			if strings.Count(name, ".") > 1 || strings.TrimSpace(name) == "" {
+				v.add(fmt.Sprintf("auth.%s[%d]", key, i),
+					fmt.Sprintf("%q is not a table name.", name),
+					"Write it as table or schema.table.")
+			}
+		}
+	}
+	full := func(name string) string {
+		if strings.Contains(name, ".") {
+			return name
+		}
+		return "public." + name
+	}
+	for i, name := range a.KeepSessions {
+		if slices.ContainsFunc(a.Sessions, func(s string) bool { return full(s) == full(name) }) {
+			v.add(fmt.Sprintf("auth.keep_sessions[%d]", i),
+				fmt.Sprintf("%q is in auth.sessions as well.", name),
+				"One empties the table and the other keeps it. Remove it from one of them.")
 		}
 	}
 
@@ -2128,6 +2186,10 @@ func (v *validator) diversity(m *schema.Manifest) {
 }
 
 func (v *validator) invariants(m *schema.Manifest) {
+	if !m.HasPostgres() && len(m.Invariants) > 0 {
+		v.add("invariants", "SQL invariants need a database, but database.provider is none.", "")
+		return
+	}
 	names := map[string]bool{}
 	for i := range m.Invariants {
 		inv := &m.Invariants[i]
@@ -2311,6 +2373,9 @@ func (v *validator) oracle(m *schema.Manifest) {
 	}
 
 	if o.Database != nil {
+		if !m.HasPostgres() && deref(o.Database.Enabled) {
+			v.add("oracle.database.enabled", "The oracle cannot compare databases when database.provider is none.", "")
+		}
 		for i, t := range append(append([]string(nil), o.Database.Tables...), o.Database.Exclude...) {
 			if strings.Count(t, ".") > 1 {
 				key := "oracle.database.tables"
@@ -2339,7 +2404,7 @@ func jsonContentType(headers map[string]string) bool {
 // ui checks the one part of the block a shape cannot: a duration that parses
 // and is worth starting a browser for.
 func (v *validator) ui(m *schema.Manifest) {
-	if m.UI == nil {
+	if m.UI == nil || m.UI.Duration == "" {
 		return
 	}
 	if d, err := ParseDuration(m.UI.Duration); err != nil || d <= 0 {
@@ -3587,6 +3652,93 @@ func looksLikeCredentialValue(v string) bool {
 	return false
 }
 
+// addressWithPassword is an address that carries a user and a password, with the
+// password as the group.
+var addressWithPassword = regexp.MustCompile(`://[^\s/@:'"]*:([^\s/@'"]+)@`)
+
+// assignedWord is NAME=value or --name=value, optionWord is --name value, with the
+// name and the value as the groups. They are two patterns because a bare word takes
+// no value: in "mysql --password=x" the name is password and not mysql.
+var (
+	assignedWord = regexp.MustCompile(`(?:^|[\s;&|?('"])-{0,2}([A-Za-z][A-Za-z0-9_-]*)\s*=\s*["']?([^\s"';&|]+)`)
+	optionWord   = regexp.MustCompile(`(?:^|[\s;&|('"])--([A-Za-z][A-Za-z0-9_-]*)\s+["']?([^\s"';&|-][^\s"';&|]*)`)
+)
+
+// shortSecret is a password or a key that a well known program takes without a name
+// that says so: mysql -psecret, curl -u user:secret, a header of curl, and the
+// options of redis-cli, sqlcmd and supabase.
+var shortSecret = []*regexp.Regexp{
+	regexp.MustCompile(`\b(?:mysql|mariadb)(?:-?(?:dump|admin|import))?\s(?:[^|;&]*?\s)?-p["']?[^\s"'$]`),
+	regexp.MustCompile(`\bcurl\s(?:[^|;&]*?\s)?(?:-u|--user)[\s=]*["']?[^\s"':]+:[^\s"'$]`),
+	regexp.MustCompile(`(?i)\b(?:authorization:\s*(?:bearer|basic)|(?:api-key|token):)\s+[^\s"'$]`),
+	regexp.MustCompile(`\b(?:redis-cli\s(?:[^|;&]*?\s)?-a|sqlcmd\s(?:[^|;&]*?\s)?-P|supabase\s(?:[^|;&]*?\s)?-p)\s*["']?[^\s"'$-]`),
+}
+
+// fetchedSecret asks a store for a secret by its name, which is no secret.
+var fetchedSecret = regexp.MustCompile(`\$\((?:gcloud secrets|aws secretsmanager|aws ssm|vault|op)\s[^()]*\)`)
+
+// holdsSecret reports whether a value given to this name in a command is a secret.
+func holdsSecret(name, value string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "-", "_"))
+	value = strings.TrimRight(value, ",)")
+	if value == "" || strings.ContainsAny(value[:1], "$`-") || strings.HasSuffix(name, "_file") || strings.HasPrefix(name, "no_") {
+		return false
+	}
+	switch strings.ToLower(value) {
+	case "true", "false", "null":
+		return false
+	}
+	if strings.HasSuffix(name, "credentials") && strings.ContainsAny(value, "/.") {
+		return false // the path of a file
+	}
+	for _, end := range []string{"password", "_pass", "_pwd"} {
+		if strings.HasSuffix(name, end) {
+			return true
+		}
+	}
+	if _, err := strconv.Atoi(value); err == nil {
+		return false
+	}
+	return looksLikeSecretName(name) || strings.HasSuffix(name, "_master_key") || strings.HasSuffix(name, "_signature")
+}
+
+// CommandHoldsCredential reports whether a shell command carries a password or a key
+// in its text. A variable, as in $PASSWORD, is no secret. It knows the common ways to
+// write one, and not every way.
+//
+// It is for a command that somebody is about to save. The validator does not ask it:
+// a project that already has postgres:postgres@localhost in its command has to load.
+func CommandHoldsCredential(command string) bool {
+	command = fetchedSecret.ReplaceAllString(command, "$$FETCHED")
+	if len(livekey.Scan(command, "the command")) > 0 {
+		return true
+	}
+	for _, m := range addressWithPassword.FindAllStringSubmatch(command, -1) {
+		if !strings.HasPrefix(m[1], "$") {
+			return true
+		}
+	}
+	for _, pattern := range []*regexp.Regexp{assignedWord, optionWord} {
+		for _, m := range pattern.FindAllStringSubmatch(command, -1) {
+			if holdsSecret(m[1], m[2]) {
+				return true
+			}
+		}
+	}
+	for _, pattern := range shortSecret {
+		if pattern.MatchString(command) {
+			return true
+		}
+	}
+	for _, word := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|()", r) }) {
+		// An address was looked at above, where a variable for the password counts.
+		if !strings.Contains(word, "://") && looksLikeCredentialValue(word) {
+			return true
+		}
+	}
+	return false
+}
+
 // validateReadOnlySQL rejects a statement that could write.
 //
 // This is belt and braces: invariants also run inside a read only transaction,
@@ -3969,6 +4121,9 @@ func (v *validator) chaos(m *schema.Manifest) {
 					"Name a service from the services block. A fault can only reach a container this app copy created.")
 			}
 		default:
+			if !m.HasPostgres() {
+				v.add(base+".target", "A fault cannot target the database when database.provider is none.", "")
+			}
 			if strings.TrimSpace(f.Service) != "" {
 				v.add(base+".service",
 					fmt.Sprintf("The fault names the service %q and its target is %s.", f.Service, f.Target),
@@ -4242,7 +4397,7 @@ func SecretEnvNames(m *schema.Manifest) []string {
 	}
 	for _, s := range m.Services {
 		for _, v := range s.Env {
-			if v.Value == "" || v.Sandbox {
+			if !v.HasValue() && !v.PublicURL || v.Sandbox {
 				add(v.Name)
 			}
 			add(v.From)

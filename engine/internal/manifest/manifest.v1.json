@@ -210,7 +210,7 @@
           "items": {
             "$ref": "#/$defs/envVar"
           },
-          "description": "Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave."
+          "description": "Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address."
         },
         "replicas": {
           "type": "integer",
@@ -234,6 +234,11 @@
           ],
           "default": "GET",
           "description": "For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise."
+        },
+        "create_if_empty": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Run this command before migrate only when the app copy has no user tables. Requires migrate and a database."
         },
         "migrate": {
           "type": "string",
@@ -314,7 +319,7 @@
     },
     "envVar": {
       "title": "Environment variable",
-      "description": "One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.",
+      "description": "One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -340,6 +345,11 @@
           "type": "string",
           "maxLength": 2048,
           "description": "A literal value for a variable that is configuration rather than a secret, such as a feature flag or a public URL. A value that looks like a credential is rejected."
+        },
+        "public_url": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port."
         },
         "from": {
           "type": "string",
@@ -391,10 +401,11 @@
             "aurora",
             "cloudsql",
             "azurepg",
-            "rds"
+            "rds",
+            "none"
           ],
           "default": "docker",
-          "description": "Which provider creates branches. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. `cloudsql` fast clones a Google Cloud SQL for PostgreSQL instance and `azurepg` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. `azurepg` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. `rds` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte."
+          "description": "Which provider creates branches. none is for an app without Postgres, for example one that keeps its data in a SQLite file: it runs as it is, and no database is copied, masked or migrated for it. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. `cloudsql` fast clones a Google Cloud SQL for PostgreSQL instance and `azurepg` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. `azurepg` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. `rds` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte."
         },
         "version": {
           "type": "integer",
@@ -639,7 +650,7 @@
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$",
           "maxLength": 128,
-          "description": "The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried."
+          "description": "The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried."
         }
       }
     },
@@ -1701,8 +1712,7 @@
         "duration": {
           "type": "string",
           "pattern": "^[0-9]+(s|m)$",
-          "default": "3m",
-          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner."
+          "description": "The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit."
         },
         "ignore": {
           "type": "array",
@@ -2238,7 +2248,7 @@
             "fail"
           ],
           "default": "warn",
-          "description": "Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size."
+          "description": "Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size."
         },
         "plan_regression": {
           "type": "string",
@@ -2382,7 +2392,7 @@
             "fail"
           ],
           "default": "warn",
-          "description": "A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so."
+          "description": "A finding from the static code reviewer, the model-backed lane that reads the lines the change adds and removes and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so."
         },
         "chaos_failure": {
           "type": "string",
@@ -2780,6 +2790,15 @@
             "maxLength": 128
           },
           "description": "Extra tables holding sessions or tokens, emptied so that no real session survives into a branch. Masking does not touch them, because a session token is not personal data by any rule a scanner applies."
+        },
+        "keep_sessions": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them."
         },
         "password": {
           "$ref": "#/$defs/passwordRules"
