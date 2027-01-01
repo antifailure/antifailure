@@ -31,7 +31,7 @@ import { tell } from './others.ts';
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages' | 'opened' | 'fault' | 'errors' | 'ask'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages' | 'opened' | 'fault' | 'errors' | 'ask' | 'watchDialogs'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -806,11 +806,30 @@ async function attemptOnce(
       : deterministic);
 
   const history: Action[] = [];
+  let finishAction: (() => string | undefined) | undefined;
+  let priorError: string | undefined;
+  function blocked(snapshot: Snapshot, dialog: string | undefined): AttemptResult | undefined {
+    if (!dialog || (snapshot.status ?? 0) >= 400 || judgeAll(workflow.expect, snapshot.text) === 'met') return;
+    if (priorError && priorError === failureSentence(snapshot.text)) return;
+    return {
+      cause: 'dialog-blocked',
+      detail: `The last step opened a ${dialog} dialog. The runner dismissed it and could not verify the result.`,
+      taken,
+    };
+  }
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
+    const dialog = finishAction?.();
     const action = await planner.next(workflow, snapshot, history);
+    if (action.kind === 'done' || action.kind === 'stuck') {
+      const stopped = blocked(snapshot, dialog);
+      if (stopped) return stopped;
+    } else {
+      priorError = failureSentence(snapshot.text);
+      finishAction = action.kind === 'goto' ? undefined : session.watchDialogs?.();
+    }
     history.push(action);
     switch (action.kind) {
       case 'done':
@@ -840,7 +859,8 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
+  return blocked(snapshot, finishAction?.())
+    ?? stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
 }
 
 /** unlessLost is the judgement, unless what was expected is missing only because the

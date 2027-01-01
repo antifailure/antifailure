@@ -175,7 +175,7 @@ func runWorkflows(
 	run := report.Run{Declared: len(p.Manifest.Workflows)}
 	for _, w := range rep.Results {
 		run.Workflows = append(run.Workflows, report.Workflow{
-			Name: w.Workflow, Verdict: w.Outcome.Verdict, Detail: w.Outcome.Detail,
+			Name: w.Workflow, Verdict: w.Outcome.Verdict, Cause: w.Outcome.Cause, Detail: w.Outcome.Detail,
 		})
 	}
 	// The checks are judged by the same verdict as the workflows, which is what
@@ -199,6 +199,9 @@ func runWorkflows(
 		findings = append(findings, *f)
 	}
 	if f := failingCheckFinding(run, p.Gate); f != nil {
+		findings = append(findings, *f)
+	}
+	if f := run.DialogFinding(p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
 	if f := unevaluatedFinding(run, p.Gate); f != nil {

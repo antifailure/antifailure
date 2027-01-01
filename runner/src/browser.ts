@@ -7,7 +7,7 @@
 
 import { limitCalls, unlessSilent } from './ui/limit.ts';
 import {
-  chromium, devices, type Browser, type BrowserContext, type Page as PWPage,
+  chromium, devices, type Browser, type BrowserContext, type Dialog, type Page as PWPage,
 } from 'playwright';
 import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
@@ -515,6 +515,26 @@ export class Session {
     this.#page = page;
     this.#artifacts = artifacts;
     this.#viewport = viewport;
+  }
+
+  /** Watch only the action on this document. A question on a page we
+   *  subsequently left did not prevent that action from taking us there. */
+  watchDialogs(): () => string | undefined {
+    const page = this.#page;
+    const document = this.#document;
+    const url = page.url();
+    let question: string | undefined;
+    const dismiss = (dialog: Dialog) => {
+      const kind = dialog.type();
+      if (kind === 'confirm' || kind === 'prompt') question = kind;
+      // Match Playwright's default and never retain the page's message.
+      void dialog.dismiss().catch(() => {});
+    };
+    page.on('dialog', dismiss);
+    return () => {
+      page.off('dialog', dismiss);
+      return document === this.#document && url === page.url() ? question : undefined;
+    };
   }
 
   /** open starts a browser with recording on.

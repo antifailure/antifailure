@@ -613,7 +613,7 @@ func runPhases(
 				}
 			}
 		}
-		add(unverified, unevaluatedFinding(*run, gate))
+		add(unverified, run.DialogFinding(gate), unevaluatedFinding(*run, gate))
 		run.Findings = append(run.Findings, egressFindings(run.Egress, gate, outside)...)
 		add(maskingFinding(run.Verification, gate), loadFinding(run.Load, gate), cleanupFinding(run.Cleanup, gate))
 		// The security families' findings, computed above while the environment was

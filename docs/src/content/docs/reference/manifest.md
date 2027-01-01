@@ -751,7 +751,7 @@ refused at the line rather than treated as the weakest one.
 | `workflows_unverified` | `fail` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
 | `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
-| `unevaluated` | `fail` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
+| `unevaluated` | `fail` | An invariant that could not be evaluated, a check that could not run, or a task whose last step was blocked by a browser dialog counts against the change at this level. |
 | `must_happen` | `warn` | An invariant with `must_happen` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | `invariant_healed` | `warn` | An invariant was broken for a while during the workflows and held again after them. One with `always` fails instead, whatever this says. |
 | `review` | `warn` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |

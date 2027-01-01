@@ -549,3 +549,30 @@ func (r Run) unfinishedWorkflows() []gap {
 	}
 	return out
 }
+
+// DialogFinding keeps a passing task from hiding another that needed an
+// answer to a browser question. The question itself may contain private data.
+func (r Run) DialogFinding(p Policy) *Finding {
+	if p.Unevaluated == LevelIgnore {
+		return nil
+	}
+	var first string
+	count := 0
+	for _, w := range r.Workflows {
+		if w.Verdict == VerdictBlocked && w.Cause == "dialog-blocked" {
+			if count == 0 {
+				first = w.Name
+			}
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	return &Finding{
+		Rule: "unevaluated", Level: p.Unevaluated, Where: first, Count: count,
+		Title:  "A browser dialog stopped a task.",
+		Detail: "The runner dismissed a question on the last step and could not verify the result.",
+		Fix:    "Give the task a path that does not need a browser dialog, or set policy.unevaluated to warn to accept the gap.",
+	}
+}

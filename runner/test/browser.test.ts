@@ -1721,3 +1721,49 @@ test('an evidence path is joined in the platform separator, not with a forward s
     '/work/app/.antifailure/artifacts/env/flow-1.png',
   );
 });
+
+test('a dismissed last-step question outweighs a planner claiming success', { timeout: 120_000 }, async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<button onclick="confirm('private message')">Delete</button>
+      <button onclick="prompt('private message')">Rename</button>
+      <button onclick="confirm('leave'); location.href='/next'">Leave</button>
+      <button onclick="alert('notice')">Notice</button>
+      <button onclick="confirm('notice'); this.textContent='Operation completed successfully'">Proven</button>
+      <button>Continue</button>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const results = await run({
+      baseURL: `http://127.0.0.1:${address.port}`,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-dialog-')), attempts: 1, personas: nobody,
+      workflows: ['Delete', 'Rename', 'Leave', 'Notice', 'Earlier', 'Proven'].map((name) => ({
+        name, description: name, expect: ['The operation completed successfully.'],
+        maxSteps: name === 'Rename' ? 1 : 3,
+      })),
+      planner: {
+        async next({ name }, _snapshot, history) {
+          const control = (name === 'Earlier' ? ['Delete', 'Continue'] : [name])[history.length];
+          return control ? { kind: 'click', control: new RegExp(control), why: 'try' }
+            : { kind: 'done', why: 'the model says it worked' };
+        },
+        async read() { return { judgement: 'met', answers: [] }; },
+      },
+    });
+    assert.equal(results.length, 6);
+    for (const { workflow, outcome } of results) {
+      if (workflow === 'Delete' || workflow === 'Rename') {
+        assert.equal(outcome.verdict, 'blocked', outcome.detail);
+        assert.equal(outcome.cause, 'dialog-blocked');
+        assert.match(outcome.detail, workflow === 'Delete' ? /confirm/ : /prompt/);
+        assert.doesNotMatch(outcome.detail, /private message/);
+      } else {
+        assert.equal(outcome.verdict, 'pass', workflow + ': ' + outcome.detail);
+      }
+    }
+  } finally {
+    server.close();
+  }
+});
