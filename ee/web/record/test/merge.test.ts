@@ -333,6 +333,21 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     })
   }
 
+  it('stops counting a reviewer who pushed before the approved commit returned', async () => {
+    await hold()
+    assert.equal((await approve(admin)).status, 200)
+    assert.equal(check().conclusion, 'success')
+    assert.equal(await deliver('synchronize', { sha: '7'.repeat(40), sender: await githubId(admin) }), 200)
+    assert.equal(await deliver('synchronize', { sender: 9001 }), 200)
+    await publish()
+    assert.equal(check().conclusion, 'action_required')
+    const history = await (await request(record())).json() as { pullRequest: { approvals: { counts: boolean }[] } }
+    assert.equal(history.pullRequest.approvals[0]!.counts, false)
+    await denied(admin, 403, pushed)
+    assert.equal((await approve(owner)).status, 200)
+    assert.equal(check().conclusion, 'success')
+  })
+
   it('refuses the sender of a push that arrives after its commit was replaced', async () => {
     await hold()
     const old = head
@@ -603,6 +618,22 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.equal(check().conclusion, 'action_required')
   })
 
+  it('publishes a newer hold after the sibling with the latest success closes', async () => {
+    await hold()
+    const secondId = await secondPassed()
+    assert.equal((await approve()).status, 200)
+    assert.equal((await request('/enterprise/changes/' + secondId + '/approve', admin, 'POST',
+      { headSha: head, baseRef: 'main', attempt: 1 })).status, 200)
+    const latest = check()
+    assert.equal(latest.conclusion, 'success')
+    const newest = (await runs()).find(run => run.id === latest.id)!
+    const number = newest.pr === id ? 1 : 12
+    assert.equal(await deliver('closed', { number }), 200)
+    assert.equal(await deliver('edited', { number: number === 1 ? 12 : 1, base: 'release' }), 200)
+    assert.equal(check().conclusion, 'action_required')
+    assert.notEqual(check().id, latest.id)
+  })
+
   it('counts both failed releases and the sweeper retries each check', async () => {
     await hold()
     const first = check()
@@ -633,12 +664,13 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
       assert.equal((await approve()).status, 200)
       assert.equal(first.conclusion, 'success')
       assert.equal(await deliver('opened', { number: 12 }), 200)
-      assert.equal(first.conclusion, 'action_required')
-      assert.match(first.output.summary, /#12/)
+      const held = (await runs()).find(run => run.pr === id)!
+      assert.equal(held.conclusion, 'action_required')
+      assert.match(held.output.summary, /#12/)
       assert.equal(await deliver(action, { number: 12, sha: action === 'synchronize' ? 'a'.repeat(40) : head }), 200)
       // GitHub counts the newest run, and the other request left one behind.
       assert.equal(check().conclusion, 'success')
-      assert.notEqual(check().id, first.id)
+      assert.notEqual(check().id, held.id)
     })
   }
 

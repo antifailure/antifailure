@@ -2092,8 +2092,7 @@ interface PublishState {
   repository: string
   installationId: number | null
   teardown: TeardownState
-  /** A held check on a commit that another pull request has as well. */
-  releaseWithNewRun?: boolean
+  wasHeld?: boolean
 }
 
 type PublishTarget = 'held' | 'recheck' | { headSha: string; attempt: number; baseRef: string }
@@ -2215,7 +2214,7 @@ export async function publish(
     if (typeof pr.head_sha === 'string') state.pullRequest.head_sha = pr.head_sha
     state.generation.check_run_id = typeof current.check_run_id === 'string' ? current.check_run_id : null
     const previous = typeof current.approval_hold === 'string' ? current.approval_hold : null
-    if (previous && await sharesCommit(db, state)) state.releaseWithNewRun = true
+    state.wasHeld = previous !== null
     return sendResult(deps, login, state, db, typeof target === 'string' ? previous : undefined)
   })
   if (!target) {
@@ -2442,10 +2441,10 @@ async function publishCheck(
     )
   }
 
-  // GitHub counts the newest run of a name on a commit. That one can belong to
-  // another pull request, closed since and still waiting, so an update of an
-  // older run would leave the commit blocked for good.
-  if (checkRunId === null || (hold === null && state.releaseWithNewRun)) {
+  // A closed sibling can own the newest run on GitHub. Both holding and
+  // releasing a shared commit must supersede that run.
+  const changedHold = state.wasHeld !== undefined && state.wasHeld !== (hold !== null)
+  if (checkRunId === null || (changedHold && db && await sharesCommit(db, state))) {
     checkRunId = await deps.api.createCheckRun(installationId, state.repository, payload)
   } else {
     await deps.api.updateCheckRun(installationId, state.repository, checkRunId, payload)

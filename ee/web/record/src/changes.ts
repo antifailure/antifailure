@@ -59,11 +59,15 @@ const tables = sql`
 
 /**
  * Whether approval `a` counts for a rule that asks for this role: the person is
- * still a member, is not suspended, and has the role now.
+ * still independent, is not suspended, and has the role now.
  */
 export const countsFor = (role: ReturnType<typeof sql>) => sql`EXISTS (
   SELECT 1 FROM members m JOIN users u ON u.id = m.user_id
+  JOIN pull_requests reviewed ON reviewed.org_id = a.org_id AND reviewed.id = a.pull_request_id
   WHERE m.org_id = a.org_id AND m.user_id = a.approved_by AND u.suspended_at IS NULL
+    AND u.github_id IS NOT NULL AND u.github_id IS DISTINCT FROM reviewed.author_github_id
+    AND u.github_id IS DISTINCT FROM reviewed.head_pusher_github_id
+    AND NOT coalesce(u.github_id = ANY(reviewed.pusher_github_ids), false)
     AND array_position(ARRAY['member','admin','owner'], m.role::text)
       >= array_position(ARRAY['member','admin','owner'], ${role}::text))`
 
