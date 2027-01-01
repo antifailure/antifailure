@@ -6,6 +6,7 @@ Each case creates a fresh local project, web service and Postgres database.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -71,6 +72,7 @@ class FeaturePaths(unittest.TestCase):
             expected.extend(["theme-submit", "theme-confirm", "theme-recover"])
             writes["theme-persisted"] = True
         self.assertEqual([task["workflow"] for task in tasks], expected)
+        self.verify_order(report, tasks, logs)
         self.assertEqual({row["name"]: row["happened"] for row in report["mustHappen"]}, writes)
         self.assertEqual(tasks[0]["outcome"]["verdict"], "fail" if mode == "offline" else "pass")
         self.assertTrue(all(task["outcome"]["verdict"] == "pass" for task in tasks[1:]))
@@ -89,6 +91,31 @@ class FeaturePaths(unittest.TestCase):
         if mode == "discard":
             self.assertIn("GET /profile/saved HTTP", logs)
             self.assertTrue(any("saved data" in step["why"] for step in report["decisions"]))
+
+    def verify_order(self, report, tasks, logs):
+        # Only the independent follow-ups use ?check=1. The redirect before
+        # them tells us which page the browser visited and whether it failed.
+        requests = re.findall(r"GET /(profile|theme)/(retry|saved)([?]check=1)? HTTP/\S+\s+(\d+)", logs)
+        order = [(feature, view) for feature, view, check, _ in requests if check]
+        reasons = [step for step in report["decisions"] if step["action"].startswith("Start task ")]
+        independent = [(i, task) for i, task in enumerate(tasks, 1)
+                       if not task["workflow"].endswith("-submit")]
+        self.assertEqual(len(reasons), len(independent))
+        self.assertEqual(len(order), len(independent))
+        for (position, task), (feature, view), step in zip(independent, order, reasons):
+            follow_up = "recover" if view == "retry" else "confirm"
+            self.assertEqual(task["workflow"], f"{feature}-{follow_up}")
+            number = report["results"].index(task) + 1
+            self.assertEqual(step["action"], f"Start task {number} in position {position}")
+            _, visited, _, status = next(r for r in requests if r[0] == feature and not r[2])
+            if view != visited:
+                rank, why = 4, "project order"
+            elif status == "503":
+                rank, why = 0, "server error"
+            else:
+                rank, why = 2, "visited"
+            self.assertEqual(task["scheduling"], {"start": position, "rank": rank})
+            self.assertIn(why, step["why"])
 
     def test_settings(self):
         for scope in ("feature:profile", "app", "change"):
