@@ -247,7 +247,10 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	if r == nil || !validBrowser(r.PathEvents) || out.pathStart < 1 || out.pathStart > len(run.Decisions) || len(r.Results) == 0 {
 		return f, fmt.Errorf("missing or unsupported decisions; use the matching runner and at most 2048 events")
 	}
-	if len(r.ObservedBrowser) > 0 && !validBrowser(r.ObservedBrowser) {
+	if len(r.ObservedBrowser) == 0 {
+		return f, fmt.Errorf("missing observed browser order; use the matching runner")
+	}
+	if !validBrowser(r.ObservedBrowser) {
 		return f, fmt.Errorf("invalid observed browser events")
 	}
 	f = decisionFile{Version: 2, ObservedBrowser: r.ObservedBrowser, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Browser: r.PathEvents, Follow: run.Decisions[out.pathStart:], Verdict: decisionVerdict(run)}

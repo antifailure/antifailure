@@ -27,6 +27,9 @@ func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 			MustHappen: []env.MustHappenResult{{Name: private, Happened: true, Rows: [][]string{{private}}}}},
 		Checks: []check.Result{{Name: private, Verdict: "pass"}},
 	}
+	_, legacyErr := decisionRecord(out, 1)
+	require.ErrorContains(t, legacyErr, "missing observed browser order")
+	out.Test.ObservedBrowser = out.Test.PathEvents
 	record := func() decisionFile {
 		f, err := decisionRecord(out, 1)
 		require.NoError(t, err)
@@ -100,6 +103,7 @@ func TestDecisionFileAlternativeReply(t *testing.T) {
 		{Action: "Run tasks without data rules"},
 		{Action: "Task 1 alternative 1: HTTP 200", Why: "the task offered another named view"},
 	}}, Test: &env.TestReport{Results: []env.WorkflowResult{w}, PathEvents: []string{"task " + pathID("guide") + " attempt 1", "done expectation-met"}}}
+	out.Test.ObservedBrowser = out.Test.PathEvents
 	record := func() decisionFile {
 		f, err := decisionRecord(out, 1)
 		require.NoError(t, err)
