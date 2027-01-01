@@ -80,3 +80,10 @@ func TestCopyQueueThirdRoute(t *testing.T) {
 	require.Equal(t, 5, changed.Pending)
 	require.Equal(t, paths[0], *changed.Unverified)
 }
+
+func TestBlockedDelivery(t *testing.T) {
+	results := []check.Result{{Verdict: check.VerdictPass}, {Verdict: check.VerdictBlocked}}
+	require.True(t, blockedDelivery(results))
+	results[1].Verdict = check.VerdictFail
+	require.False(t, blockedDelivery(results))
+}

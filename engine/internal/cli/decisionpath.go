@@ -279,7 +279,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	var pathErr error
 	var copies *copyProgress
 	selection := plan.pathSelection
-	if selection != nil && selection.Collect {
+	if selection != nil && selection.Collect && !blockedDelivery(out.Checks) {
 		copies = &copyProgress{Pending: len(selection.Endings), Next: "Finish service exploration before confirming routes."}
 		if !pending {
 			var key string

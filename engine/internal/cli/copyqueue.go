@@ -115,3 +115,13 @@ func routeFingerprint(ctx context.Context, root string) string {
 	}
 	return tree
 }
+
+// A missing worker is a recorded observation, not more service exploration.
+func blockedDelivery(results []check.Result) bool {
+	for i, result := range results {
+		if i > 0 && result.Verdict == check.VerdictBlocked {
+			return true
+		}
+	}
+	return false
+}
