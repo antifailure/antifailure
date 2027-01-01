@@ -571,6 +571,7 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    readonly reply?: (method: string, url: string, status: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -721,6 +722,9 @@ export class Session {
       if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
     });
     context.on('response', (r) => {
+      if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
+        options.reply(r.request().method(), r.url(), r.status());
+      }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
     page.on('websocket', (ws) => ws.on('socketerror', () => { if (!session.#ours(ws.url())) session.#lacking.add(ws.url()); }));

@@ -10,7 +10,7 @@ export class ActionTree {
     task: Workflow, page: Snapshot, history: readonly Action[], rules: Planner, adviser?: Planner,
   ): Promise<Action> {
     if ((page.status ?? 0) >= 500) {
-      return { kind: 'stuck', why: 'The server returned an error. Stop before sending another request.' };
+      return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error. Stop before sending another request.' };
     }
     const state = createHash('sha256').update(JSON.stringify(page)).digest('hex');
     const index = history.length;
@@ -19,7 +19,7 @@ export class ActionTree {
     const previous = this.#choices[index - 1];
     if (previous?.state === state && previous.control &&
         page.submits.some((name) => previous.control!.test(name))) {
-      return { kind: 'stuck', why: 'The form did not change after submission. Do not send it twice.' };
+      return { kind: 'stuck', reason: 'unchanged-form', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
     const choice = await rules.next(task, page, history);
@@ -27,7 +27,7 @@ export class ActionTree {
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
-      action = { kind: 'click', control: prior.control, why: 'The same page and control appeared on this retry.' };
+      action = { kind: 'click', control: prior.control, reason: 'retry', why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
       action = await adviser.next(task, page, history);
     }
@@ -47,4 +47,48 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     case 'click': return named.length === 1 && action.control.test(named[0]!);
     default: return false;
   }
+}
+
+// Keep comparison data separate from the report, which can quote the page.
+// A saved event can veto a choice, but cannot supply an action or an answer.
+export class DecisionPath {
+  readonly events: string[] = [];
+  readonly #expected: readonly string[] | undefined;
+  different = false;
+
+  constructor(expected?: readonly string[]) {
+    this.#expected = expected;
+  }
+
+  #note(event: string): boolean {
+    if (this.different) return false;
+    if (this.events.length >= 2048) {
+      this.events.push('overflow');
+      this.different = true;
+      return false;
+    }
+    this.events.push(event);
+    this.different = !!this.#expected && this.#expected[this.events.length - 1] !== event;
+    return !this.different;
+  }
+
+  begin(task: Workflow, attempt: number): boolean {
+    return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
+      && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
+  }
+
+  readonly reply = (method: string, url: string, status: number): void => {
+    const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
+    this.#note(`reply ${verb} ${status} ${fingerprint(new URL(url).pathname)}`);
+  };
+
+  choose(action: Action): boolean {
+    const target = action.kind === 'click' ? action.control.source
+      : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
+  }
+}
+
+function fingerprint(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
 }

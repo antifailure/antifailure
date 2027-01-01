@@ -195,7 +195,7 @@ func (o *Orchestrator) watchInvariants(ctx context.Context, opts TestOptions) *i
 	if len(all) == 0 {
 		return nil
 	}
-	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0 && opts.Feature == "", feature: opts.Feature}
+	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0 && opts.Feature == "" && opts.Decisions == nil, feature: opts.Feature}
 	if !w.narrowed {
 		before := opts.Before
 		if before == nil {

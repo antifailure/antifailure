@@ -1,0 +1,282 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/replay"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// The file supplies no commands, addresses, answers or policy. Recompute the
+// choices on this checkout. Only the browser prefix may veto an action.
+type decisionFile struct {
+	Version  int               `json:"version"`
+	Scope    string            `json:"scope"`
+	Attempts int               `json:"attempts"`
+	Start    report.Decision   `json:"start"`
+	Browser  []string          `json:"browser"`
+	Services []string          `json:"services"`
+	State    []string          `json:"state"`
+	Outcomes []string          `json:"outcomes"`
+	Follow   []report.Decision `json:"follow"`
+	Checks   []string          `json:"checks"`
+	Verdict  string            `json:"verdict"`
+}
+
+func pathID(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+const digest = "[a-f0-9]{64}"
+
+var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
+	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
+	"|fill (workflow-answer|known-field|required-field) " + digest +
+	"|check (required-radio|required-option|required-box) " + digest +
+	"|click (submit-form|named-control|progress-control|retry) " + digest +
+	"|done expectation-met|stuck (no-control|server-error|unchanged-form))$")
+
+func validBrowser(events []string) bool {
+	return len(events) > 0 && len(events) <= 2048 && strings.HasPrefix(events[0], "task ") &&
+		!slices.ContainsFunc(events, func(s string) bool { return !browserEvent.MatchString(s) })
+}
+
+func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
+	if fork := forkGate(e); fork.Refused {
+		return refuseFork(fork)
+	}
+	if opts.Branch != "" || len(opts.Only) > 0 || opts.Concurrency > 1 || opts.Attempts < 1 || opts.Attempts > 2 {
+		return replayError(fmt.Errorf("use the current checkout, --scope, one task at a time and one or two attempts"))
+	}
+	path, err := manifest.Find(e.WorkDir)
+	if err != nil {
+		return err
+	}
+	m, err := manifest.Load(path)
+	if err != nil {
+		return err
+	}
+	plan, err := decisionPlan(m, opts)
+	if err != nil {
+		return replayError(err)
+	}
+	var expected decisionFile
+	guard := &env.DecisionPath{}
+	if read != "" {
+		body, err := readReplayFile(read)
+		if err != nil {
+			return replayError(err)
+		}
+		if replay.Decode(body, &expected) != nil || expected.Version != 1 || !validBrowser(expected.Browser) || !report.Known(expected.Verdict) {
+			return replayError(fmt.Errorf("invalid or incomplete decision file"))
+		}
+		if expected.Scope != pathID(opts.Scope) || expected.Attempts != opts.Attempts {
+			return replayError(fmt.Errorf("scope or attempt count differs from the saved run"))
+		}
+		guard.Expected = expected.Browser
+	}
+	root := repoRoot(path)
+	offline := func(string) string { return "" }
+	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
+	if err != nil {
+		return err
+	}
+	target := liveTarget{Orchestrator: o, getenv: offline, workingTree: true}
+	if opts.Scope == "change" {
+		profile, _ := target.Change(ctx, env.ChangeOptions{Getenv: offline})
+		plan.Priority = planForChange(m, os.DirFS(root), profile).Priority
+	}
+	out := driveDecisions(ctx, e, target, m, plan, opts, guard)
+	if err := couldNotCheck(out); err != nil {
+		return err
+	}
+	got, err := decisionRecord(out, opts.Attempts)
+	if err != nil {
+		return replayError(err)
+	}
+	result := "Saved decisions"
+	if read != "" {
+		if diff := expected.difference(got); diff != "" {
+			return replayError(fmt.Errorf("first difference: %s", diff))
+		}
+		result = "Decisions match"
+	} else if err := got.write(save); err != nil {
+		return replayError(err)
+	}
+	if e.Out.Format == FormatJSON {
+		if err := e.Out.JSON(map[string]any{"comparison": result, "verdict": got.Verdict, "events": len(got.Browser)}); err != nil {
+			return err
+		}
+	} else {
+		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+	}
+	if err := testVerdict(out.Test, nil, false); err != nil {
+		return err
+	}
+	return ciExit(out.Run)
+}
+
+func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
+	p, err := scopePlan(m, opts)
+	if err != nil {
+		return p, err
+	}
+	if m.Runtime == nil || m.Runtime.Provider != schema.RuntimeLocal || len(m.Runtime.Targets) > 0 || m.Infrastructure != nil ||
+		m.Database != nil && (m.Database.Provider != schema.DBDocker && m.Database.Provider != schema.DBNone || m.Database.Seed != "" || m.Database.SourceURLEnv != "") {
+		return p, fmt.Errorf("decision runs require a local copy without a source database or external infrastructure")
+	}
+	for _, d := range m.Datastores {
+		if d.Name != schema.PrimaryDatastore || d.SourceURLEnv != "" || d.Provider != string(schema.DBDocker) {
+			return p, fmt.Errorf("only local Postgres without a source is supported")
+		}
+	}
+	if m.Egress == nil || m.Egress.Default != schema.ModeBlock || m.Egress.AllowIPv6 || slices.ContainsFunc(m.Egress.Rules, func(r schema.EgressRule) bool {
+		return r.Mode != schema.ModeBlock && r.Mode != schema.ModeMock
+	}) {
+		return p, fmt.Errorf("set egress to block by default and use only blocked or mocked services")
+	}
+	if len(m.TerminalWorkflows) > 0 || len(m.Workflows) > 32 || m.Diversity != nil {
+		return p, fmt.Errorf("use at most 32 browser tasks without terminal tasks or agent diversity")
+	}
+	var names []string
+	for _, w := range m.Workflows {
+		if p.Feature != "" && !env.InFeature(w.Name, p.Feature) {
+			continue
+		}
+		if w.Surface != schema.SurfaceWeb || w.Budget != nil && w.Budget.Steps > 64 {
+			return p, fmt.Errorf("use browser tasks of at most 64 steps")
+		}
+		names = append(names, w.Name)
+	}
+	if len(names) == 0 {
+		return p, fmt.Errorf("no browser tasks in this scope")
+	}
+	for _, c := range m.Checks {
+		if p.Feature != "" && !env.InFeature(c.Name, p.Feature) {
+			continue
+		}
+		if c.Service == "" {
+			return p, fmt.Errorf("decision runs cannot run commands on the host; use service checks")
+		}
+		names = append(names, c.Name)
+	}
+	// Named runs do not start traffic, exploration or unrelated probes, or
+	// replace the last merge answer. Still judge all writes in the scope.
+	return checkPlan{Scope: opts.Scope, Feature: p.Feature, App: true, Only: names, Checks: names}, nil
+}
+
+func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manifest, p checkPlan, opts CheckOptions, guard *env.DecisionPath) *checked {
+	const budget = 5 * time.Minute
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	return runChangeCheck(ctx, e, o, m, checkOptions{command: "af test", plan: p, runner: opts.Runner, timeout: budget, decisions: guard,
+		throwaway: true, fresh: true, noCache: true, oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
+}
+
+func decisionRecord(out *checked, attempts int) (decisionFile, error) {
+	r := out.Test
+	run := out.Run
+	var f decisionFile
+	if run.Cleanup == nil || run.Cleanup.Error != "" || len(run.Cleanup.Pending) > 0 {
+		return f, fmt.Errorf("could not confirm removal of the app copy")
+	}
+	if r == nil || !validBrowser(r.PathEvents) || len(run.Decisions) == 0 || len(r.Results) == 0 {
+		return f, fmt.Errorf("missing or unsupported decisions; use the matching runner and at most 2048 events")
+	}
+	f = decisionFile{Version: 1, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[0], Browser: r.PathEvents, Follow: run.Decisions[1:], Verdict: run.Verdict()}
+	for _, s := range out.pathServices {
+		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(s.Method+" "+s.Host+" "+s.Path), s.Status, !s.Allowed, s.Error != ""))
+	}
+	for _, w := range r.Results {
+		if !report.Known(w.Outcome.Verdict) {
+			return f, fmt.Errorf("unknown task result")
+		}
+		f.Outcomes = append(f.Outcomes, pathID(w.Workflow)+" "+w.Outcome.Verdict+" "+pathID(w.Outcome.Cause))
+	}
+	for _, v := range r.MustHappen {
+		f.State = append(f.State, fmt.Sprintf("write %s before=%d happened=%t error=%t skipped=%t", pathID(v.Name), v.WasThere, v.Happened, v.Error != "", v.NotJudged != ""))
+	}
+	for _, v := range r.Invariants {
+		f.State = append(f.State, fmt.Sprintf("rule %s held=%t recovered=%t error=%t", pathID(v.Name), v.Held, v.Healed != nil, v.Error != "" || v.WatchError != ""))
+	}
+	for _, c := range out.Checks {
+		if !report.Known(c.Verdict) {
+			return f, fmt.Errorf("unknown service check result")
+		}
+		f.Checks = append(f.Checks, fmt.Sprintf("%s %s %d", pathID(c.Name), c.Verdict, c.ExitCode))
+	}
+	return f, nil
+}
+
+func (f decisionFile) write(path string) error {
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil || len(b) > replay.MaxBytes {
+		return fmt.Errorf("decision file exceeds the size limit")
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("choose a new, writable decision file")
+	}
+	_, err = file.Write(b)
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("could not save decisions")
+	}
+	return nil
+}
+
+func (f decisionFile) difference(g decisionFile) string {
+	if f.Start != g.Start {
+		return "starting action or reason changed"
+	}
+	for _, part := range []struct {
+		name string
+		a, b []string
+	}{
+		{"browser", f.Browser, g.Browser}, {"service reply", f.Services, g.Services}, {"task outcome", f.Outcomes, g.Outcomes}, {"saved data", f.State, g.State},
+	} {
+		if diff := firstEvent(part.name, part.a, part.b); diff != "" {
+			return diff
+		}
+	}
+	if !slices.Equal(f.Follow, g.Follow) {
+		return "follow-up action or reason changed"
+	}
+	if diff := firstEvent("service check", f.Checks, g.Checks); diff != "" {
+		return diff
+	}
+	if f.Verdict != g.Verdict {
+		return "app result changed"
+	}
+	return ""
+}
+
+func firstEvent(name string, a, b []string) string {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			if name == "browser" {
+				show := func(s string) string { return regexp.MustCompile(digest).ReplaceAllString(s, "[target]") }
+				if show(a[i]) != show(b[i]) {
+					return fmt.Sprintf("browser event %d: expected %s, got %s", i+1, show(a[i]), show(b[i]))
+				}
+				return fmt.Sprintf("browser event %d: %s target changed", i+1, strings.Fields(a[i])[0])
+			}
+			return fmt.Sprintf("%s %d changed", name, i+1)
+		}
+	}
+	if len(a) != len(b) {
+		return fmt.Sprintf("%s %d missing or extra", name, min(len(a), len(b))+1)
+	}
+	return ""
+}

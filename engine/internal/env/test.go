@@ -37,8 +37,9 @@ import (
 
 // TestOptions configure a run.
 type TestOptions struct {
-	Priority []string
-	Feature  string
+	Decisions *DecisionPath
+	Priority  []string
+	Feature   string
 	// Only runs just the named workflows. Empty runs all of them.
 	Only []string
 	// Attempts is how many times a workflow is tried before being called
@@ -84,6 +85,7 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
+	PathEvents []string         `json:"pathEvents,omitempty"`
 	Results    []WorkflowResult `json:"results"`
 	Passed     int              `json:"passed"`
 	Failed     int              `json:"failed"`
@@ -405,8 +407,15 @@ func (r TestReport) NothingVerified() bool {
 	return true
 }
 
+// DecisionPath asks for deterministic browser decisions. Expected events
+// can stop a different choice, never tell the browser what to do.
+type DecisionPath struct {
+	Expected []string `json:"expected,omitempty"`
+}
+
 // jobDocument is what the runner reads.
 type jobDocument struct {
+	Decisions *DecisionPath `json:"decisions,omitempty"`
 	BaseURL   string        `json:"base_url"`
 	Artifacts string        `json:"artifacts"`
 	Workflows []workflowDoc `json:"workflows"`
@@ -745,7 +754,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
 		r, err := o.driveRunner(ctx, runnerJob{
-			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+			Decisions: opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
 			Desktop:   o.desktopApp(workflows),
@@ -1111,7 +1120,8 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner string
+	Decisions *DecisionPath
+	Runner    string
 	// EnvID is the environment being driven, when it is not the orchestrator's own.
 	EnvID     string
 	BaseURL   string
@@ -1146,7 +1156,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
-		envID:   job.EnvID,
+		Decisions: job.Decisions, envID: job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,

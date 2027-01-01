@@ -24898,7 +24898,9 @@ af test --only checkout --headed
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
+| ` + "`" + `--replay-decisions` + "`" + ` | - | Compare the same scope on a new local copy with a saved decision file. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
+| ` + "`" + `--save-decisions` + "`" + ` | - | Save web tasks and data checks from a disposable local copy to a new file. |
 | ` + "`" + `--scope` + "`" + ` | ` + "`" + `change` + "`" + ` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### ` + "`" + `af token` + "`" + `
