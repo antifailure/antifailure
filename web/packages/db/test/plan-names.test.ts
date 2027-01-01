@@ -48,7 +48,7 @@ describe('the plan names saved before the form refused them', { skip: (await ava
       await sql`INSERT INTO organizations (slug, name, plan, updated_at)
         VALUES (${randomUUID()}, ${plan}, ${plan}, '2026-01-01')`
     }
-    const body = await readFile(path.join(migrationsDir, '0058_the_plan_that_was_spelled_differently.sql'), 'utf8')
+    const body = await readFile(path.join(migrationsDir, '0059_the_plan_that_was_spelled_differently.sql'), 'utf8')
     await sql.unsafe(`SET ROLE ${owner}`)
     try { await sql.unsafe(body) } finally { await sql.unsafe('RESET ROLE') }
 
