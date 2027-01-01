@@ -43,7 +43,8 @@ export async function exploreControls(
     const result = remaining <= 0 ? blocked('The shared time budget ran out.', 'budget-exhausted') : await drive(choice, remaining);
     const verdict = verdictFor(result.cause);
     controlVerdicts.push(verdict);
-    if (!worst || verdict === 'fail' || verdictFor(worst.cause) === 'pass') {
+    if (!worst || verdict === 'fail' || verdictFor(worst.cause) === 'pass' ||
+        (verdict === 'blocked' && verdictFor(worst.cause) !== 'fail')) {
       worst = { ...result, detail: label + ': ' + result.detail };
     }
     path?.platform(surface, 'result', label, result.cause, result.output);

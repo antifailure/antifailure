@@ -347,6 +347,10 @@ test('a sibling pass cannot erase a failure and no choice runs past the shared b
   });
   assert.equal(result.outcome.cause, 'expectation-not-met');
   assert.deepEqual(result.controlVerdicts, ['fail', 'pass']);
+  const incomplete = await exploreControls('example', labels, Date.now() + 5000, undefined,
+    async choice => ({ cause: choice.ordinal === 1 ? 'page-unreadable' : 'environment-incomplete', detail: '', output: '' }));
+  assert.deepEqual(incomplete.controlVerdicts, ['unverified', 'blocked']);
+  assert.equal(incomplete.outcome.cause, 'environment-incomplete');
   assert.doesNotMatch(path.events.join(' '), /Delivery|Pickup|private/);
   for (const invalid of [labels, ['Pickup', 'Pickup'], Array.from('123456789')]) {
     const stopped = await exploreControls('example', invalid, invalid === labels ? 0 : Date.now() + 5000,
