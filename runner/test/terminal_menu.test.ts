@@ -329,3 +329,15 @@ test('a clock does not hide stable nested choices', async () => {
   `);
   assert.deepEqual(result.controlVerdicts, ['pass', 'pass'], result.outcome.detail);
 });
+
+test('a live nested menu must finish resolving duplicate keys before input', async () => {
+  const result = await secondPrompt(String.raw`
+    console.log('\x1b[2J\x1b[H2. Standard\n2. Express');
+    setInterval(() => process.stdout.write('\r' + Date.now()), 60);
+    setTimeout(() => {
+      console.log('\x1b[2J\x1b[H2. Standard\n3. Express');
+      process.stdin.once('data', () => { console.log('\nSaved'); process.exit(); });
+    }, 1000);
+  `);
+  assert.deepEqual(result.controlVerdicts, ['pass', 'pass'], result.outcome.detail);
+});

@@ -986,7 +986,7 @@ async function driveOnAScreen(
         }
         stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS;
         readyForChoice = stableMenu && (silent || entries.some(entry => remaining.has(entry.label)) ||
-          opening?.next?.resolve(entries) !== undefined);
+          (opening?.next !== undefined && menuChoice(entries, remaining, opening.next) !== undefined));
       }
       if (stableMenu || (silent && judgedFor !== lastDataAt)) {
         judgedFor = lastDataAt;
