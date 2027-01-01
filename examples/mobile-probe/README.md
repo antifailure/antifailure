@@ -146,9 +146,31 @@ matching receipts and 15 changed receipts. A missed change, a false alarm
 or a different receipt than the one the example deliberately shows fails
 the test. A missing Appium server blocks the check before any press.
 
-Use a local Appium server only. Its logs can contain screen text. The test
-prints case IDs and results, not button labels or receipts. It saves no
-screenshots, recordings or paths to disk.
+To replay after discovery exits, use two separate commands instead. Keep
+the file in a private local directory outside the checkout:
+
+```sh
+shop_dir=$(mktemp -d)
+SHOP_SAVE="$shop_dir/paths.json" node --test test/android-discovery.ts
+SHOP_REPLAY="$shop_dir/paths.json" node --test test/android-discovery.ts
+rm -r "$shop_dir"
+```
+
+Save checks all five working receipts before creating a new file. It never
+overwrites an existing file. Replay reads that file without learning a new
+baseline. If the starting screen changes, including the button order, the
+test stops before pressing a button. To check this, remove one button in
+the example, rebuild and reinstall the app, then repeat just the replay
+command before deleting the file. Uninstall the old probe first because
+each build uses a new signing key.
+
+The file contains a version and SHA-256 fingerprints of the starting
+screen, buttons and receipts. These are not encryption: someone who knows
+the example can guess the values. Use only this disposable shop. Run Appium
+on loopback without saving its output, which can include screen text:
+`appium server --address 127.0.0.1 --port 4723 >/dev/null 2>&1`.
+The test prints case IDs and results, not button labels or receipts. It
+takes no screenshots or video.
 
 | Check | Written Android tests | Automatic discovery in this example |
 | --- | --- | --- |
@@ -159,5 +181,5 @@ screenshots, recordings or paths to disk.
 | Replay it | Run the same case from a fresh shop and flag changes. | Find the saved button by name after restarting the shop. |
 
 Only the example test discovers buttons. The Android driver still runs
-written workflows. This does not test journeys with multiple steps, replay
-across separate runs or what the shop saved in a database.
+written workflows. This does not test journeys with multiple steps or what
+the shop saved in a database.
