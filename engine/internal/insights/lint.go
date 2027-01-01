@@ -743,6 +743,8 @@ const (
 type timeoutValue struct {
 	state timeoutState
 	why   string
+	// written is a value that the migration set itself.
+	written bool
 }
 
 // sentence opens a finding about a lock this value does not cover.
@@ -971,10 +973,10 @@ func (s *sessionTimeout) setLiteral(local bool, text, at string) {
 		return
 	}
 	if strings.Trim(number, "0.") == "" {
-		s.set(local, timeoutValue{state: timeoutOff, why: at + " sets it to 0, which turns it off"})
+		s.set(local, timeoutValue{state: timeoutOff, written: true, why: at + " sets it to 0, which turns it off"})
 		return
 	}
-	s.set(local, timeoutValue{state: timeoutOn})
+	s.set(local, timeoutValue{state: timeoutOn, written: true})
 }
 
 // callArguments splits the arguments of a call whose opening parenthesis has

@@ -147,6 +147,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
 		{"pg_locks was not read for up to 420ms at a time, so a lock may have been held", "../insights/rehearsal.go", "pg_locks was not read for up to "},
+		{"production stops a statement after 15s, and only schema changes could be timed one by one. The migration command spent 40.0s on", "../insights/productionlimit.go", "production stops a statement after %s, and only schema changes could be timed one by one. "},
 		{"no lock was seen in 7 reads of pg_locks while these migrations ran", "../insights/rehearsal.go", "no lock was seen in %d %s of pg_locks while "},
 		{"The number of pending files was unknown.", "../gate/migration.go", "The number of pending files was unknown."},
 		{"Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran.", "../insights/migrations.go", "Without SQL migration files, we could not count pending files"},

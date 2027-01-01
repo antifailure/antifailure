@@ -147,6 +147,11 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+No transform gives an integer primary key a new number. Keep the key, and
+every column that points at it, with `preserve`. The number says nothing about
+the person on its own, but anyone who can read production can look it up there.
+For a key of type `uuid`, `uuid_remap` writes a new one.
+
 When a value is a JSON object or list, `phone`, `string_fpe` and `postcode` change the
 text and the numbers inside it, and it stays valid JSON. `null`, `true` and `false` stay.
 A text inside gets the replacement it has in a column of its own, with one exception: with

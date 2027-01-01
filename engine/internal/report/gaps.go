@@ -144,6 +144,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^\d+ old migrations? (was|were) left out: `), "the base branch ships them, and the ones the change adds were tested"},
 	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^pg_locks was not read for up to \S+ at a time, so a lock may `), "the gate keeps this note only for a time shorter than the project's limit for a lock, so no lock over it fits in there unseen"},
+	{regexp.MustCompile(`^production stops a statement after \S+, and only schema changes could be timed one by one\. `), "the schema changes were compared with the limit, and this says how long the rest took"},
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},

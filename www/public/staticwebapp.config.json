@@ -30,6 +30,206 @@
       }
     },
     {
+      "route": "/docs/compare",
+      "redirect": "/compare",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare.md",
+      "redirect": "/compare.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/coderabbit",
+      "redirect": "/compare/coderabbit",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/coderabbit.md",
+      "redirect": "/compare/coderabbit.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/greptile",
+      "redirect": "/compare/greptile",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/greptile.md",
+      "redirect": "/compare/greptile.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/momentic",
+      "redirect": "/compare/momentic",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/momentic.md",
+      "redirect": "/compare/momentic.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/qa-wolf",
+      "redirect": "/compare/qa-wolf",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/qa-wolf.md",
+      "redirect": "/compare/qa-wolf.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/meticulous",
+      "redirect": "/compare/meticulous",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/meticulous.md",
+      "redirect": "/compare/meticulous.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/mabl",
+      "redirect": "/compare/mabl",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/mabl.md",
+      "redirect": "/compare/mabl.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/autosana",
+      "redirect": "/compare/autosana",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/autosana.md",
+      "redirect": "/compare/autosana.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/playwright",
+      "redirect": "/compare/playwright",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/playwright.md",
+      "redirect": "/compare/playwright.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/cypress",
+      "redirect": "/compare/cypress",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/cypress.md",
+      "redirect": "/compare/cypress.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/selenium",
+      "redirect": "/compare/selenium",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/selenium.md",
+      "redirect": "/compare/selenium.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/puppeteer",
+      "redirect": "/compare/puppeteer",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/puppeteer.md",
+      "redirect": "/compare/puppeteer.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/k6",
+      "redirect": "/compare/k6",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/k6.md",
+      "redirect": "/compare/k6.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/neon",
+      "redirect": "/compare/neon",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/neon.md",
+      "redirect": "/compare/neon.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/signadot",
+      "redirect": "/compare/signadot",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/signadot.md",
+      "redirect": "/compare/signadot.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/tonic",
+      "redirect": "/compare/tonic",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/tonic.md",
+      "redirect": "/compare/tonic.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/localstack",
+      "redirect": "/compare/localstack",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/localstack.md",
+      "redirect": "/compare/localstack.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/testcontainers",
+      "redirect": "/compare/testcontainers",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/testcontainers.md",
+      "redirect": "/compare/testcontainers.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/snyk",
+      "redirect": "/compare/snyk",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/snyk.md",
+      "redirect": "/compare/snyk.md",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/gitguardian",
+      "redirect": "/compare/gitguardian",
+      "statusCode": 301
+    },
+    {
+      "route": "/docs/compare/gitguardian.md",
+      "redirect": "/compare/gitguardian.md",
+      "statusCode": 301
+    },
+    {
       "route": "/product/twins",
       "redirect": "/product",
       "statusCode": 301
@@ -105,13 +305,8 @@
       "statusCode": 301
     },
     {
-      "route": "/signup",
-      "redirect": "/request-demo",
-      "statusCode": 301
-    },
-    {
       "route": "/sign-up",
-      "redirect": "/request-demo",
+      "redirect": "/signup",
       "statusCode": 301
     },
     {

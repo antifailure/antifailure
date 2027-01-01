@@ -116,6 +116,7 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 // where Split and Postgres disagree about the end of a statement the file fails
 // and the hidden half does not run.
 func (f *fileTx) one(ctx context.Context, sql string) error {
+	f.limits.running()
 	_, err := f.conn.PgConn().ExecParams(ctx, sql, nil, nil, nil, nil).Close()
 	if err != nil {
 		return f.limits.failure(ctx, err)

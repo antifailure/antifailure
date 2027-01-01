@@ -733,7 +733,6 @@ func (r Run) Headline() string {
 	for _, w := range r.Workflows {
 		counts[read(w.Verdict)]++
 	}
-	warns := len(r.warnings())
 	verdict := r.Verdict()
 	// A drafted manifest's workflows are guesses about what the application
 	// does, and a run of them that reached no verdict has verified nothing
@@ -762,16 +761,24 @@ func (r Run) Headline() string {
 				return prose(worst.Title)
 			}
 		}
-		if counts[VerdictFail] == 0 {
+		// The checks are named beside the tasks. "1 task failed" above six failed
+		// checks is how people missed the six.
+		var failed []string
+		if n := counts[VerdictFail]; n > 0 {
+			failed = append(failed, plural(n, "task", "tasks"))
+		}
+		if n := r.blockingChecks(); n > 0 {
+			failed = append(failed, plural(n, "check", "checks"))
+		}
+		if len(failed) == 0 {
 			return fmt.Sprintf("Every task passed and %s did not hold.",
 				plural(r.InvariantsViolated(), "data rule", "data rules"))
 		}
 		if v := r.InvariantsViolated(); v > 0 {
 			return fmt.Sprintf("%s failed, and %s did not hold.",
-				plural(counts[VerdictFail], "task", "tasks"),
-				plural(v, "data rule", "data rules"))
+				andList(failed), plural(v, "data rule", "data rules"))
 		}
-		return fmt.Sprintf("%s failed.", plural(counts[VerdictFail], "task", "tasks"))
+		return andList(failed) + " failed."
 	case VerdictFlaky:
 		return fmt.Sprintf("%s passed only sometimes.",
 			plural(counts[VerdictFlaky], "task", "tasks"))
@@ -779,11 +786,12 @@ func (r Run) Headline() string {
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
-			return fmt.Sprintf("No tasks ran, with %s.",
-				plural(warns, "warning", "warnings"))
+			return "No tasks ran" + r.withWarnings()
 		}
-		return fmt.Sprintf("Nothing failed, with %s.",
-			plural(warns, "warning", "warnings"))
+		if n := r.allowedChecks(); n > 0 {
+			return checksAllowed(n) + r.withWarnings()
+		}
+		return "Nothing failed" + r.withWarnings()
 	case VerdictBlocked:
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."
@@ -825,6 +833,7 @@ func (r Run) passHeadline() string {
 		return prose(r.NothingToCheck)
 	}
 	passed := r.checksWith(VerdictPass)
+	failed := r.checksWith(VerdictFail)
 	cached := r.cachedPasses()
 	var lead string
 	var rest []string
@@ -839,14 +848,15 @@ func (r Run) passHeadline() string {
 	} else {
 		// Checks alone verified the application, which is what the stand in
 		// rule above exists for. A single check is not "All 1 checks".
-		failed := r.checksWith(VerdictFail)
 		switch {
 		case passed == 0 && failed > 0:
 			// Every check failed and the policy ignores the rule, so the verdict is
 			// a pass and the headline must not claim the checks passed.
-			lead = fmt.Sprintf("%s failed, and policy.check_failed does not count them", plural(failed, "check", "checks"))
+			lead = checksAllowed(failed)
 		case passed == 0 && r.InterfaceInspected:
 			lead = "The interface was checked"
+		case failed > 0:
+			lead = plural(passed, "check", "checks") + " passed" + cachedClause(cached)
 		case passed == 1:
 			lead = "The check passed"
 		default:
@@ -858,6 +868,11 @@ func (r Run) passHeadline() string {
 	// count is written to stay honest if that ever changes.
 	if n := r.invariantsHeld(); n > 0 {
 		rest = append(rest, fmt.Sprintf("%s held", plural(n, "data rule", "data rules")))
+	}
+	// Last, because it ends in a clause of its own. A project that ignores the
+	// rule has accepted the failure, and has not turned it into a pass.
+	if failed > 0 && (passed > 0 || len(r.Workflows) > 0) {
+		rest = append(rest, checksAllowed(failed))
 	}
 	switch len(rest) {
 	case 0:
@@ -896,13 +911,19 @@ func cachedClause(cached int) string {
 // check that could not be run is a gap in the tooling and must not read as a
 // result about the change.
 func (r Run) checksBlockedHeadline() string {
-	blocked := r.checksWith(VerdictBlocked)
+	var parts []string
 	if passed := r.checksWith(VerdictPass); passed > 0 && len(r.Workflows) == 0 {
-		return fmt.Sprintf("%s passed, and %s could not be run. Nothing here counts against the change.",
-			plural(passed, "check", "checks"), plural(blocked, "check", "checks"))
+		parts = append(parts, plural(passed, "check", "checks")+" passed")
 	}
-	return fmt.Sprintf("%s could not be run. Nothing here counts against the change.",
-		plural(blocked, "check", "checks"))
+	if n := r.allowedChecks(); n > 0 {
+		parts = append(parts, checksAllowed(n))
+	}
+	parts = append(parts, plural(r.checksWith(VerdictBlocked), "check", "checks")+" could not be run")
+	line := strings.Join(parts, ", ")
+	if last := len(parts) - 1; last > 0 {
+		line = strings.Join(parts[:last], ", ") + ", and " + parts[last]
+	}
+	return line + ". Nothing here counts against the change."
 }
 
 // InvariantsViolated counts the invariants shown to be broken.
@@ -1249,10 +1270,15 @@ const DraftedSentence = "**No antifailure.yaml in this repository.** This run us
 // EmptySourceSentence is the block that precedes the workflow table when the
 // golden held no production data. The same words the engine prints during
 // `af up`, so a reader who saw it in a terminal recognises it here.
-const EmptySourceSentence = "**This ran on an empty database.** `database.source_url_env` names " +
-	"nothing, so the migrations built the schema and no production data was copied. " +
-	"Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
-	"to the repository."
+const EmptySourceSentence = "**This ran on an empty database.** `antifailure.yaml` names no production database " +
+	"and no seed command, so the migrations built the schema and it has no rows. " +
+	"There are three ways to get rows. " +
+	"(1) Set `database.seed` to a command that creates and fills the tables. " +
+	"(2) Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
+	"to the repository. " +
+	"(3) On your machine, use the masked copy that a teammate publishes: set " +
+	"`database.golden.storage` and `storage_url`, name that variable without giving it a value, " +
+	"and run `af golden pull`. A CI runner needs the same pull before the check."
 
 // Marker identifies this comment so an update replaces it.
 //
