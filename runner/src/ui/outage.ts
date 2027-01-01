@@ -125,12 +125,11 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
         const f = await o.open(); forms.push({ name: c.name, role: c.as, p: f }); hears(f.pw);
         await f.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(f.pw);
         if ((await woken(f.pw, { name: c.name, role: c.as }, o.seed)).on) continue;
-        // A button can stay off because this machine lost what its page asked for.
-        if (all.some((l) => l.lost)) throw new Lost();
         off.push(`The form with "${c.name}" on ${s.url} was not sent during the outage, because it stays disabled with what the agents type.`);
         forms.pop(); await f.close();
       }
       if (all.some((l) => l.lost)) throw new Lost();
+      // Only now, because a button can stay off when this machine lost what its page asked for.
       missing.push(...off);
       return { s, healthy, well, forms };
     } catch (e) {
