@@ -339,7 +339,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			return r.finish(s, outcome{blocked: err.Error()}, start)
 		}
 	}
-	checkpoint := r.checkpoint(s, files, plan.DecisionRun)
+	var checkpoint *checkpoint
+	if plan.Path == nil || plan.Path.Expected == nil {
+		checkpoint = r.checkpoint(s, files, plan.DecisionRun)
+	}
 	if checkpoint != nil && plan.retain != nil {
 		plan.retain(checkpoint)
 	}
@@ -430,6 +433,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			var why string
 			history, why = observe(raw.output, b)
 			if why != "" {
+				if plan.Path != nil && plan.Path.Expected != nil && strings.HasPrefix(why, "copy changed at step ") {
+					plan.Path.Difference = why
+				}
 				// The copy could not confirm its ancestry. Never use that
 				// frontier again, even if we exhaust the batch below.
 				checkpoint.clear()
@@ -501,6 +507,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				distinct[action] = true
 			}
 			frontier = b.expand(frontier, history, next)
+		}
+		if plan.Path != nil {
+			frontier = plan.Path.visit(b, history[len(b.path)], deliveries, res.Timeline[len(res.Timeline)-1], current.Verdict, completed, frontier)
 		}
 		if !restored && len(frontier) > 0 {
 			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)

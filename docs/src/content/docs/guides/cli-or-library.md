@@ -391,6 +391,27 @@ keep separate checkpoints. A changed recording starts a new comparison.
 Use `-o json` to see completed paths, new calls, restored prefixes,
 interruptions and pending branches for each journey under `journeys`.
 
+To reproduce one completed path while other branches are still pending,
+select one local journey check. Add a second, new file to the recording
+command. Use the same full recording path to pick up an existing checkpoint.
+
+```sh
+af test --scope app --save-decisions ../run.json --save-journey ../path.json
+af test --scope app --replay-journey ../path.json
+```
+
+The first command saves the first completed failure, or the first completed
+pass if no path failed. Add `--journey-number 3` to choose the third ending
+instead. An interrupted command or a blocked path does not count. Pending
+work still prevents a full recording and a successful exit.
+
+The second command starts at the root (step 0) and follows only that path
+on fresh copies. It stops at the first changed observation. A matching
+failure still exits 8. This checks one path, not the whole app, and neither
+uses nor changes the checkpoint. Use only trusted local adapters with
+synthetic data. The file contains action names, fingerprints and the path
+result, not the adapter command or its output.
+
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
 `--replay` to compare a new build with the saved decisions. A repeated

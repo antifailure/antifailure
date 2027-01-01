@@ -1,0 +1,94 @@
+package check
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// CompletedPath describes one ending, never the unexplored queue.
+type CompletedPath struct {
+	Actions      []string `json:"actions"`
+	Observations []string `json:"observations"`
+	Verdict      string   `json:"pathVerdict"`
+}
+
+func (p CompletedPath) Valid() bool {
+	if len(p.Observations) != len(p.Actions)+1 || len(p.Observations) > maxPrefixes ||
+		!(p.Verdict == VerdictFail || p.Verdict == VerdictPass && len(p.Actions) > 0) {
+		return false
+	}
+	for _, a := range p.Actions {
+		if !slices.Contains(orderedActions, a) {
+			return false
+		}
+	}
+	for _, d := range p.Observations {
+		if len(d) != 64 || strings.Trim(d, "0123456789abcdef") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// PathSelection is scoped to one local adapter. Without an explicit number
+// retain the first failure, falling back to the first completed path.
+type PathSelection struct {
+	Number       int
+	Expected     *CompletedPath
+	Saved        *CompletedPath
+	Difference   string
+	Matched      bool
+	fingerprints map[string]string
+}
+
+func (p *PathSelection) visit(b branch, o observation, deliveries []uint16, step Step, verdict string, completed int, frontier []branch) []branch {
+	// Include the raw validated offers (even those filtered by the rules),
+	// delivery slots and the engine's reason, not just the terminal verdict.
+	data, _ := json.Marshal([]any{o, deliveries, step})
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	depth := len(b.path)
+	if want := p.Expected; want != nil {
+		if depth >= len(want.Observations) || digest != want.Observations[depth] {
+			p.Difference = fmt.Sprintf("observation at step %d changed", depth)
+			return nil
+		}
+		if depth == len(want.Actions) {
+			p.Matched = verdict == want.Verdict
+			if !p.Matched {
+				p.Difference = "path ending changed"
+			}
+			return nil
+		}
+		// Only dispatch a child the engine just generated, never file contents.
+		for _, child := range frontier {
+			if child.path[depth] == want.Actions[depth] {
+				return []branch{child}
+			}
+		}
+		p.Difference = fmt.Sprintf("action at step %d unavailable", depth+1)
+		return nil
+	}
+	if p.fingerprints == nil {
+		p.fingerprints = map[string]string{}
+	}
+	p.fingerprints[strings.Join(b.path, " ")] = digest
+	if verdict != VerdictFail && (verdict != VerdictPass || depth == 0) {
+		return frontier
+	}
+	if p.Number > 0 {
+		if completed != p.Number {
+			return frontier
+		}
+	} else if p.Saved != nil && (p.Saved.Verdict == VerdictFail || verdict != VerdictFail) {
+		return frontier
+	}
+	path := &CompletedPath{Actions: b.path, Verdict: verdict}
+	for i := range depth + 1 {
+		path.Observations = append(path.Observations, p.fingerprints[strings.Join(b.path[:i], " ")])
+	}
+	p.Saved = path
+	return frontier
+}
