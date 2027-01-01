@@ -51,6 +51,7 @@ cp package-lock.json node_modules/db
 			p.write("web/apps/api/package.json", "{}")
 			p.write("web/package-lock.json", lock)
 			p.write("sdk/typescript/package.json", "{}")
+			p.write("sdk/uninstalled/package.json", local)
 			p.write("sdk/typescript/package-lock.json", lock)
 			switch name {
 			case "missing digest":

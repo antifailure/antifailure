@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,12 +53,12 @@ func (o *Orchestrator) oldPackages(ctx context.Context, from, tree, command, bin
 	}
 	for _, file := range strings.Split(strings.TrimSuffix(found, "\x00"), "\x00") {
 		name, ok := strings.CutPrefix(file, from+":")
-		root, _, child := strings.Cut(name, "/")
-		if !ok || !child {
+		root := slashpath.Dir(name)
+		if !ok || root == "." {
 			return local
 		}
 		for dir := range roots {
-			if dir == root || strings.HasPrefix(dir, root+"/") {
+			if dir == root || strings.HasPrefix(dir, root+"/") || strings.HasPrefix(root, dir+"/") {
 				return local
 			}
 		}
