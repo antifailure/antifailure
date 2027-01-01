@@ -16,7 +16,9 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -169,6 +171,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		Redact:          o.opts.Redactor.Blob,
 		Service:         serviceExecer{o: o},
 		Container:       &containedExecer{o: o},
+		Env:             o.checkEnv(),
 		Refused:         manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:         o.noCache,
 		InstallPackages: InCI(os.Getenv),
@@ -178,6 +181,26 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		r.CacheDir, r.RepoID, r.CacheKey = dir, repoID, key
 	}
 	return r
+}
+
+// checkEnv is the name of the environment, for a check that runs af. A check is
+// started without the CI system's variables, so where those gave the environment
+// its name, an af inside would look for another one.
+//
+// Where git gives the name, which is on GitHub Actions and on a workstation, there is
+// nothing to say. The name goes with the checkout it is for, because an af can also
+// work in a repository of its own there. The base branch is not given: nothing ties
+// it to a checkout, and such an af would look for it in its own repository.
+func (o *Orchestrator) checkEnv() []string {
+	git, err := projectgit.Branch(o.opts.Root)
+	if err != nil {
+		return nil
+	}
+	name := codehost.ReadIn(o.getenv, o.opts.Root).EnvironmentBranch(git)
+	if name == git || name != o.opts.Branch {
+		return nil
+	}
+	return []string{codehost.BranchEnv + "=" + name, codehost.BranchCheckoutEnv + "=" + codehost.Checkout(o.opts.Root)}
 }
 
 // ciMarkers are the variables that say a run is a continuous integration job. Any
@@ -203,7 +226,7 @@ func cacheReadsEnabled(getenv func(string) string) bool {
 	if InCI(getenv) {
 		return false
 	}
-	if getenv("GITHUB_BASE_REF") != "" {
+	if getenv("GITHUB_BASE_REF") != "" || codehost.Read(getenv).Base != "" {
 		return false
 	}
 	switch getenv("GITHUB_EVENT_NAME") {

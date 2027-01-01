@@ -236,7 +236,8 @@ No tool has an argument that can:
 - choose which runner program to start
 
 Unknown arguments are refused. Every tool works on the branch checked out where
-the server started. `teardown_environment` takes a `branch`, but only to confirm
+the server started. In a CI job that can be
+[the name of a pull request](/docs/concepts/journal#when-two-checkouts-share-a-name). `teardown_environment` takes a `branch`, but only to confirm
 that one, and any other name is refused.
 
 In a pull request job for a fork that `github.fork_policy` does not allow, every
