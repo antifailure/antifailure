@@ -109,3 +109,13 @@ func TestRootServiceCannotOwnSharedMigration(t *testing.T) {
 		require.True(t, fresh["send"], file)
 	}
 }
+
+func TestManifestInputCannotNarrowRefresh(t *testing.T) {
+	m := &schema.Manifest{
+		Services: []schema.Service{{Name: "api", Path: "api"}, {Name: "worker", Path: "worker"}},
+		Checks:   []schema.Check{{Name: "lint", Service: "api", Inputs: []string{"antifailure.yaml"}}, {Name: "send", Service: "worker", Inputs: []string{"worker/**"}}},
+	}
+	p := change.Analyze(change.Options{Manifest: m, Files: []change.File{{Path: "antifailure.yaml"}}})
+	_, fresh := checkImpact(p, m, "")
+	require.True(t, fresh["send"])
+}
