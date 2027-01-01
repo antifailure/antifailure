@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs GitGuardian
 description: GitGuardian finds leaked keys and passwords in your code and its history. Antifailure tests each change on a temporary copy of your app.
-sidebar:
-  label: GitGuardian
-  order: 18
 ---
 
-**The short answer.** GitGuardian finds leaked keys and passwords. It looks in your code,
+GitGuardian finds leaked keys and passwords. It looks in your code,
 in every old version of it, and in tools such as Slack and Jira. It goes much deeper there
 than Antifailure, which has a small key check. Antifailure makes a temporary copy of your
 app and its data, and tests each change there.
@@ -24,11 +21,17 @@ app and its data, and tests each change there.
 | Traffic | Not in its docs | Sends traffic and shows which pages get slower |
 | Price | Free for up to 25 developers, then a price on request | Free and open source on your own machines |
 
-## Why choose Antifailure over GitGuardian
+## Choose GitGuardian if
 
-- It uses your app, and shows if a change breaks something your customers do.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- One report covers the app, the database and new leaked keys.
+- You want to find leaked keys and passwords. It goes much deeper there.
+- You need your full git history checked, or tools such as Slack and Jira.
+- You need more than 500 kinds of keys covered.
+
+## Choose Antifailure if
+
+- You want to know if a change breaks something your customers do.
+- You want to see which database changes lock a table or slow a query.
+- You want one report on the app, the database and new leaked keys.
 
 ## Use both
 

@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Autosana
 description: Autosana tests phone apps and websites in plain English. Antifailure also builds the copy of your app, with safe data, that the tests run on.
-sidebar:
-  label: Autosana
-  order: 13
 ---
 
-**The short answer.** Autosana tests phone apps and websites. You write the test in plain
+Autosana tests phone apps and websites. You write the test in plain
 English, and an AI agent does the steps. You give it a phone app or a web address.
 Antifailure also builds the place to test: a temporary copy of your app and its data. It
 then tests your pages, your database changes and your speed there.
@@ -24,11 +21,17 @@ then tests your pages, your database changes and your speed there.
 | Traffic | Its own site says it is not a load testing tool | Sends traffic and shows which pages get slower |
 | Price | Free to start, then you pay for what you use | Free and open source on your own machines |
 
-## Why choose Antifailure over Autosana
+## Choose Autosana if
 
-- It tests a web app together with the database behind it.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- You test Android apps, or phone apps on real phones.
+- You need more browsers than Chromium.
+- You already have a test environment and want tests in plain English on it.
+
+## Choose Antifailure if
+
+- You want to test a web app together with the database behind it.
+- You want to see which database changes lock a table or slow a query.
+- You want a new copy of the app for each change, deleted afterwards.
 
 ## Use both
 

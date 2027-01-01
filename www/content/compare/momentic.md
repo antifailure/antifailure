@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Momentic
 description: Momentic tests web, phone and Mac apps with AI. Antifailure also builds the copy of your app, with safe data, that the tests run on.
-sidebar:
-  label: Momentic
-  order: 3
 ---
 
-**The short answer.** Momentic tests an app that is already running. You write the steps in
+Momentic tests an app that is already running. You write the steps in
 plain English, or let its AI tester, Mo, look for bugs by itself. Antifailure also builds the
 place to test: a temporary copy of your app and its data. It then tests your pages, your
 database changes and your speed there.
@@ -24,11 +21,17 @@ database changes and your speed there.
 | Traffic | Not in its docs | Sends traffic and shows which pages get slower |
 | Price | Free plan with $50 of use a month. The next plan is $500 a month | Free and open source on your own machines |
 
-## Why choose Antifailure over Momentic
+## Choose Momentic if
 
-- It makes a new copy of your app for each change, so nobody shares an old test environment.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- Your data can stay on your own machines.
+- You already have a test environment, and want tests in plain English on it.
+- You test Android apps.
+- You want an AI tester that looks for bugs in a hosted service.
+
+## Choose Antifailure if
+
+- You want a new copy of the app for each change, deleted afterwards.
+- You want to see which database changes lock a table or slow a query.
+- You want to run everything on your own machines.
 
 ## Use both
 

@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Cypress
 description: Cypress runs browser tests against an app that you start. Antifailure also builds the copy of your app and data, and can run your Cypress tests there.
-sidebar:
-  label: Cypress
-  order: 11
 ---
 
-**The short answer.** Cypress runs browser tests against an app that you have already
+Cypress runs browser tests against an app that you have already
 started. You write them in code, or as steps in plain English. Antifailure also builds the
 place to test: a temporary copy of your app and its data. It then tests your pages, your
 database changes and your speed there. It can run your Cypress tests too.
@@ -24,11 +21,17 @@ database changes and your speed there. It can run your Cypress tests too.
 | Traffic | Its docs say it is not built for speed tests | Sends traffic and shows which pages get slower |
 | Price | The app is free and open source. Its cloud has free and paid plans | Free and open source on your own machines |
 
-## Why choose Antifailure over Cypress
+## Choose Cypress if
 
-- You do not have to build and refill a test database by hand.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- Each change gets its own copy of the app, which is deleted afterwards.
+- You want to write exact browser tests in JavaScript or TypeScript.
+- You need Edge or Firefox.
+- Your app does not use a Postgres database.
+
+## Choose Antifailure if
+
+- You do not want to build and refill a test database by hand.
+- You want to see which database changes lock a table or slow a query.
+- You want a new copy of the app for each change, deleted afterwards.
 
 ## Use both
 

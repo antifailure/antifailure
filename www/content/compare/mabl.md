@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs mabl
 description: mabl tests web pages, phone apps and APIs that are already running. Antifailure also builds the copy of your app, with safe data, to test on.
-sidebar:
-  label: mabl
-  order: 12
 ---
 
-**The short answer.** mabl is a hosted tool for testing web pages, phone apps and APIs. An
+mabl is a hosted tool for testing web pages, phone apps and APIs. An
 API is how two programs talk to each other. You give mabl the address of an app that is
 already running. Antifailure also builds the place to test: a temporary copy of your app
 and its data. It then tests your pages, your database changes and your speed there.
@@ -24,11 +21,17 @@ and its data. It then tests your pages, your database changes and your speed the
 | Traffic | Load tests that reuse your browser and API tests | Sends traffic shaped like production and shows which pages get slower |
 | Price | A yearly plan with credits for cloud runs. Runs on your computer are free. 14 day trial | Free and open source on your own machines |
 
-## Why choose Antifailure over mabl
+## Choose mabl if
 
-- It makes a new copy of your app for each change, so nobody shares an old test environment.
-- It tests on data that looks real, with personal details replaced.
-- It runs your database changes on the copy and shows which ones will make customers wait.
+- You want to record tests by clicking.
+- You need Android, or browsers such as Firefox and Edge.
+- You want a hosted service that also tests your APIs.
+
+## Choose Antifailure if
+
+- You want a new copy of the app for each change, deleted afterwards.
+- You want to test on a copy of your real data, with personal details replaced.
+- You want to see which database changes lock a table or slow a query.
 
 ## Use both
 

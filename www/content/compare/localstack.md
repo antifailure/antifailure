@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs LocalStack
 description: LocalStack imitates cloud services such as Amazon S3 on your machine. Antifailure copies your whole app to test it, and can run LocalStack inside.
-sidebar:
-  label: LocalStack
-  order: 19
 ---
 
-**The short answer.** These tools do different jobs, and they work well together.
+These tools do different jobs, and they work well together.
 LocalStack imitates cloud services, such as Amazon S3, on your own machine. Antifailure
 makes a temporary copy of your app and its data, and tests each change there. It can run
 LocalStack inside that copy.
@@ -24,11 +21,17 @@ LocalStack inside that copy.
 | Account | Needed, also on the free plan | Not needed |
 | Price | Free for non-commercial use. Paid plans for business use | Free and open source on your own machines |
 
-## Why choose Antifailure over LocalStack
+## Choose LocalStack if
 
-- It tests your whole app on each change, with its pages and its data.
-- It makes a safe copy of your real Postgres data.
-- It runs your database changes on the copy and shows which ones will make customers wait.
+- You need Amazon services on your own machine. It covers far more of them.
+- You use Snowflake.
+- You do not need a test of the whole app.
+
+## Choose Antifailure if
+
+- You want your whole app tested on each change, with its pages and its data.
+- You want to test on a copy of your real data, with personal details replaced.
+- You want to see which database changes lock a table or slow a query.
 
 ## Use both
 

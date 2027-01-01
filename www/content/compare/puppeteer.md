@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Puppeteer
 description: Puppeteer is a code library that controls a browser. Antifailure makes a copy of your app, with safe data, and tests each change on it for you.
-sidebar:
-  label: Puppeteer
-  order: 16
 ---
 
-**The short answer.** Puppeteer is a free code library from the Chrome team. You write
+Puppeteer is a free code library from the Chrome team. You write
 JavaScript, and it controls a Chrome or Firefox browser. Antifailure is a testing tool.
 It makes a temporary copy of your app and its data. It tests your change there and tells
 you what broke.
@@ -24,11 +21,17 @@ you what broke.
 | Database changes | Not in its docs | Shows which ones lock a table or slow a query |
 | Price | Free and open source | Free and open source on your own machines |
 
-## Why choose Antifailure over Puppeteer
+## Choose Puppeteer if
 
-- You describe a task in plain English, and do not write a script for each page.
-- It makes a new copy of your app for each change, so nobody shares an old test environment.
-- It runs your database changes on the copy and shows which ones will make customers wait.
+- You want to control a browser from your own JavaScript.
+- You need it for other work than testing.
+- You need Firefox.
+
+## Choose Antifailure if
+
+- You want to describe a task in plain English, without a script for each page.
+- You want a new copy of the app for each change, deleted afterwards.
+- You want to see which database changes lock a table or slow a query.
 
 ## Use both
 

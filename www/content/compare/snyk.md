@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Snyk
 description: Snyk looks for security problems in your code and packages. Antifailure tests each change on a temporary copy of your app, with safe data.
-sidebar:
-  label: Snyk
-  order: 17
 ---
 
-**The short answer.** Snyk looks for security problems in your code, your packages and
+Snyk looks for security problems in your code, your packages and
 your setup files. It covers many more languages than Antifailure, and it keeps watching
 after you merge. Antifailure makes a temporary copy of your app and its data. It then
 tests whether the app still works after your change.
@@ -24,11 +21,17 @@ tests whether the app still works after your change.
 | Traffic | Not in its docs | Sends traffic and shows which pages get slower |
 | Price | Free plan with a monthly limit on tests, then paid plans | Free and open source on your own machines |
 
-## Why choose Antifailure over Snyk
+## Choose Snyk if
 
-- It uses your app, and shows if a change breaks something your customers do.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- It tests on a copy of your real data, with personal details replaced.
+- You mainly want to find security problems. It covers many more languages.
+- You want your packages watched every day, also after you merge.
+- You need containers and setup files checked for security.
+
+## Choose Antifailure if
+
+- You want to know if a change breaks something your customers do.
+- You want to see which database changes lock a table or slow a query.
+- You want to test on a copy of your real data, with personal details replaced.
 
 ## Use both
 

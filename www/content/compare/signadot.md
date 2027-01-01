@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Signadot
 description: Signadot tests the services you changed inside your Kubernetes cluster. Antifailure tests a separate copy of your app and its data for each change.
-sidebar:
-  label: Signadot
-  order: 8
 ---
 
-**The short answer.** Signadot tests a change inside your Kubernetes cluster, the group
+Signadot tests a change inside your Kubernetes cluster, the group
 of machines that runs your services. It starts the services you changed and shares the
 rest with a test environment you already have. It calls this a sandbox. Antifailure makes
 a separate copy of your app and its main database for each change. It tests that copy,
@@ -25,12 +22,17 @@ then deletes it.
 | Traffic | Runs k6 load tests that you write | Sends traffic and shows which pages get slower |
 | Price | Free plan with 50 sandboxes a month. Business is $250 a month | Free and open source on your own machines |
 
-## Why choose Antifailure over Signadot
+## Choose Signadot if
 
-- You do not need Kubernetes. [Docker on your machine](/docs/getting-started/quickstart) is
-  enough.
-- Each change gets a separate database, with personal details replaced.
-- It shows which [database changes](/docs/concepts/insights) will make customers wait.
+- You have many services in Kubernetes, and a copy of all of them would be too much.
+- You want each change tested beside your shared environment.
+- You already have Playwright, Cypress or k6 tests to run there.
+
+## Choose Antifailure if
+
+- You do not use Kubernetes. [Docker on your machine](/docs/getting-started/quickstart) is enough.
+- You want a separate database for each change, with personal details replaced.
+- You want to see which [database changes](/docs/concepts/insights) will make customers wait.
 
 ## Where this comes from
 

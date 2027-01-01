@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Tonic
 description: Tonic makes safe test data for many kinds of database. Antifailure makes a safe copy of your Postgres data, then tests your whole app on it.
-sidebar:
-  label: Tonic
-  order: 9
 ---
 
-**The short answer.** Tonic makes safe test data. It can replace the personal details in a
+Tonic makes safe test data. It can replace the personal details in a
 copy of your real data, or make up new data. Antifailure also replaces personal details,
 as one step of a test. It starts a temporary copy of your app on that data. It then tests
 your pages, your database changes and your speed.
@@ -24,12 +21,17 @@ your pages, your database changes and your speed.
 | Database changes | Tells you when the tables in your source data change | Shows which ones lock a table or slow a query |
 | Price | Fabricate has a free plan, then $29 a month. Structural has a custom price | Free and open source on your own machines |
 
-## Why choose Antifailure over Tonic
+## Choose Tonic if
 
-- It makes [safe data](/docs/concepts/masking), and then tests your app with it.
-- It tests each change on a new copy, and puts the result on the pull request.
-- It runs your Postgres database changes on the copy and shows which ones will make
-  customers wait.
+- You only need safe test data, and have your own tests.
+- Your data is in Oracle, SQL Server, MongoDB or Snowflake.
+- You want made-up data from a description.
+
+## Choose Antifailure if
+
+- You want your app tested on the [safe data](/docs/concepts/masking), and not only the data.
+- You want a result for each change on the pull request.
+- You want your Postgres database changes run on a copy.
 
 ## Use both
 

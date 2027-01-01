@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Playwright
 description: Playwright runs browser tests that you write in code. Antifailure also builds a safe copy of your app and data, and can run those tests there.
-sidebar:
-  label: Playwright
-  order: 10
 ---
 
-**The short answer.** Playwright is a tool for writing browser tests in code. It works in
+Playwright is a tool for writing browser tests in code. It works in
 three browser families. Antifailure builds the place to test: a temporary copy of your app
 and its data. It then tests your pages, your database changes and your speed there. It
 uses Playwright to drive its own browser, and it can run your Playwright tests too.
@@ -24,11 +21,17 @@ uses Playwright to drive its own browser, and it can run your Playwright tests t
 | Traffic | Not in its docs | Sends traffic and shows which pages get slower |
 | Price | Free and open source | Free and open source on your own machines |
 
-## Why choose Antifailure over Playwright
+## Choose Playwright if
 
-- It makes a new copy of your app for each change, so nobody shares an old test environment.
-- It shows what a [database change](/docs/concepts/insights) does before customers feel it.
-- It checks your pages before anyone has written a test for them.
+- You want to write exact browser tests in code.
+- You need Firefox or WebKit, the engine inside Safari.
+- Your app does not use a Postgres database.
+
+## Choose Antifailure if
+
+- You want a new copy of the app for each change, deleted afterwards.
+- You want to see what a [database change](/docs/concepts/insights) does before customers feel it.
+- You want pages checked before anyone has written a test for them.
 
 ## Use both
 

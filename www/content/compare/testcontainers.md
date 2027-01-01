@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Testcontainers
 description: Testcontainers starts real databases and other tools for the tests you write in code. Antifailure tests a copy of your whole app, with safe data.
-sidebar:
-  label: Testcontainers
-  order: 20
 ---
 
-**The short answer.** Testcontainers is a free library that you add to your test code. It
+Testcontainers is a free library that you add to your test code. It
 starts the real tools a test needs, such as a database, and removes them when the test
 ends. Antifailure makes a temporary copy of your whole app and its data for each change.
 It then tests your pages, your database changes and your speed there.
@@ -24,11 +21,17 @@ It then tests your pages, your database changes and your speed there.
 | Where it runs | Where Docker runs, or on Testcontainers Cloud | On your machine with Docker, in GitHub Actions, or on Kubernetes |
 | Price | Free and open source. Paid Docker plans include minutes on Testcontainers Cloud | Free and open source on your own machines |
 
-## Why choose Antifailure over Testcontainers
+## Choose Testcontainers if
 
-- It tests the whole app, with little or no test code to write.
-- It tests on [a safe copy of your real data](/docs/concepts/masking).
-- It shows which database changes will make customers wait.
+- You want small tests in your own code, with a real database.
+- You write tests in Java, Go, .NET, Node.js or Python.
+- You need a tool started for one test, and not the whole app.
+
+## Choose Antifailure if
+
+- You want the whole app tested, with little or no test code to write.
+- You want to test on [a safe copy of your real data](/docs/concepts/masking).
+- You want to see which database changes will make customers wait.
 
 ## Use both
 

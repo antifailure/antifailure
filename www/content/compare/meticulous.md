@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Meticulous
 description: Meticulous plays recorded visits back and shows what changed on the page. Antifailure tests your pages, server and database on a safe copy.
-sidebar:
-  label: Meticulous
-  order: 7
 ---
 
-**The short answer.** Meticulous records people using your app. When the code changes, it
+Meticulous records people using your app. When the code changes, it
 plays those visits back and shows you what looks different. Antifailure makes a temporary
 copy of your app and its data. It then tests your pages, your database changes and your
 speed there.
@@ -23,11 +20,17 @@ speed there.
 | Database changes | Not in its docs | Shows which ones lock a table or slow a query |
 | Traffic | Not in its docs. A beta check flags pages that load more code or make more requests | Sends traffic and shows which pages get slower |
 
-## Why choose Antifailure over Meticulous
+## Choose Meticulous if
 
-- Your own server and a copy of your database run during the test.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- Your data can stay on your own machines.
+- You want to see how a change alters the look of your pages.
+- You do not want to write any tests. They come from recorded visits.
+- You do not want to run anything yourself. It runs on its own servers.
+
+## Choose Antifailure if
+
+- You want your own server and a copy of your database to run during the test.
+- You want to see which database changes lock a table or slow a query.
+- You want to run everything on your own machines.
 
 ## Use both
 
