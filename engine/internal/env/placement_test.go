@@ -52,6 +52,21 @@ func target(name, region string, provider schema.RuntimeProvider) schema.Runtime
 	}
 }
 
+func TestPlacement_OnlyLocalTargetsUseTheCheckoutName(t *testing.T) {
+	r := &schema.Runtime{
+		Targets: []schema.RuntimeTarget{
+			target("cluster", "us", schema.RuntimeKubernetes),
+			target("desktop", "eu", schema.RuntimeLocal),
+		},
+		Requires: map[string]string{schema.RegionTag: "eu"},
+	}
+	opts := checkoutAt(t, t.TempDir()).opts
+	opts.Manifest.Runtime = r
+	require.Equal(t, LocalEnvID(opts.Root, "shop", "main"), opts.EnvironmentID())
+	r.Requires[schema.RegionTag] = "us"
+	require.Equal(t, EnvID("shop", "main"), opts.EnvironmentID())
+}
+
 func TestPlacement_PutsTheEnvironmentOnTheTargetThatMeetsTheRequirement(t *testing.T) {
 	t.Parallel()
 	// The second target is the one that matches, so a placement that simply

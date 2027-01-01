@@ -400,13 +400,28 @@ func (opts Options) EnvironmentID() string {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if r := m.Runtime; r != nil && (len(r.Targets) > 0 || (r.Provider != "" && r.Provider != schema.RuntimeLocal)) {
-		return EnvID(m.Name, opts.Branch)
-	}
-	if ciRepository(getenv) != "" {
-		return EnvID(m.Name, opts.Branch)
-	}
 	legacy := EnvID(m.Name, opts.Branch)
+	if ciRepository(getenv) != "" {
+		return legacy
+	}
+	if r := m.Runtime; r != nil {
+		kind := r.Provider
+		if len(r.Targets) > 0 {
+			if opts.Clock == nil {
+				opts.Clock = clock.New()
+			}
+			target, err := (&Orchestrator{opts: opts, envID: legacy}).plannedTarget()
+			if err != nil {
+				return legacy
+			}
+			if target.Provider != "" {
+				kind = target.Provider
+			}
+		}
+		if kind != "" && kind != schema.RuntimeLocal {
+			return legacy
+		}
+	}
 	if opts.ownsLegacyCopy(legacy) {
 		return legacy
 	}
@@ -1310,6 +1325,13 @@ func (o *Orchestrator) placement(ctx context.Context) (schema.RuntimeTarget, err
 			"feature", edition.FeatureMultiRuntime)
 	}
 
+	return o.plannedTarget()
+}
+
+// Naming needs the same target before the runtime is opened. Only placement
+// authorizes its use.
+func (o *Orchestrator) plannedTarget() (schema.RuntimeTarget, error) {
+	cfg := o.opts.Manifest.Runtime
 	runtimes := make([]scheduler.Runtime, 0, len(cfg.Targets))
 	for _, t := range cfg.Targets {
 		runtimes = append(runtimes, scheduler.Runtime{
