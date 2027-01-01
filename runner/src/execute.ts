@@ -874,7 +874,7 @@ async function attemptOnce(
   // A selected alternative authorizes one button, not form completion,
   // a different control suggested by the planner, or a second click.
   if (approved) {
-    const before = await session.snapshot();
+    const before = await session.snapshot(true);
     const visible = before.controls.filter(label => !before.ambiguous?.includes(label)).map(label => ({ label }));
     const choice = approved.resolve(visible) && goalChoice(approved.label, before, []);
     if (job.path && !job.path.screen(before)) {
@@ -883,6 +883,12 @@ async function attemptOnce(
     if ((before.status ?? 0) >= 400) return finalJudgement(workflow, before, '', taken);
     if (judgeAll(workflow.expect, before.text) === 'met') {
       return { cause: 'environment-incomplete', detail: 'The opening page already shows the required result.', taken };
+    }
+    for (const label of [workflow.control ?? '', ...workflow.alternativeControls ?? []]) {
+      const candidate = goalChoice(label, before, []);
+      if (candidate?.kind !== 'click' || !await page.uniqueButton?.(candidate.control)) {
+        return { cause: 'environment-incomplete', detail: 'Each approved choice needs one visible enabled button.', taken };
+      }
     }
     if (choice?.kind !== 'click' || new URL(before.url).origin !== new URL(job.baseURL).origin) {
       job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Missing approved button.' });

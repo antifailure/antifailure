@@ -1207,6 +1207,10 @@ export class Session {
         const names = await found.evaluate(buttonsBeside).catch(() => []);
         return names.some((name) => control.test(name));
       },
+      async uniqueButton(control: RegExp) {
+        const button = pw.getByRole('button', { name: control, disabled: false });
+        return await button.count() === 1 && await button.isVisible();
+      },
       async click(control: RegExp, linkOnly = false, buttonOnly = false) {
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
@@ -1336,7 +1340,7 @@ export class Session {
   }
 
   /** snapshot describes the page in the terms a decision is made in. */
-  async snapshot(): Promise<Snapshot> {
+  async snapshot(openingButtons = false): Promise<Snapshot> {
     const pw = this.#page;
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
@@ -1474,7 +1478,7 @@ export class Session {
       }
       // From entries, because a control may be called "__proto__".
       return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+    }, openingButtons ? PRESSABLE + ', input[type="button"]' : PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known

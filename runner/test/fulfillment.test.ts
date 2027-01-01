@@ -46,7 +46,7 @@ test('Chromium presses only the approved button and judges its receipt on replay
       res.end(`<button>Pickup</button><button>Delivery</button><button>Cancel</button>${extra}
         <script>
           document.onclick = event => {
-            const choice = event.target.textContent;
+            const choice = event.target.value || event.target.textContent;
             const old = localStorage.order || document.cookie || "clean";
             localStorage.order = choice;
             document.cookie = "order=" + choice + "; Max-Age=600";
@@ -106,7 +106,11 @@ test('Chromium presses only the approved button and judges its receipt on replay
   assert.equal((await check()).verdict, 'blocked');
   extra = '<button disabled>Express</button>';
   assert.equal((await check(undefined, 'Pickup', 'Express')).verdict, 'blocked');
+  extra = '<a href="/Express">Express</a>';
+  assert.equal((await check(undefined, 'Pickup', 'Express')).verdict, 'blocked');
+  extra = '<input type="button" value="Express">';
+  assert.deepEqual((await check(undefined, 'Pickup', 'Express')).choices, ['pass', 'pass']);
   const pickup = '/Pickup/clean order=Pickup\n';
   const delivery = '/Delivery/clean order=Delivery\n';
-  assert.equal(readFileSync(orders, 'utf8'), (pickup + delivery).repeat(2) + delivery + pickup + (pickup + delivery).repeat(2));
+  assert.equal(readFileSync(orders, 'utf8'), (pickup + delivery).repeat(2) + delivery + pickup + (pickup + delivery).repeat(2) + pickup + '/Express/clean order=Express\n');
 });
