@@ -154,6 +154,10 @@ From `runner/`, run `node --test test/terminal-baseline.test.ts` after `npm ci`.
 Each check starts a fresh shop, presses a numbered key and checks the receipt.
 The shop prints the result near the right edge, past column 80 on the wide
 screen. The tests check the width the shop saw and the action it received.
+At 80 columns, each case is compared with its previous round. If the verdict
+or reason changes, the test names both rounds and both results. A return to
+the original result counts as another change. The wide screen is checked
+separately because the size is different.
 
 | What to check | Written terminal tests | Automatic terminal discovery |
 | --- | --- | --- |
