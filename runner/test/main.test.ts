@@ -487,11 +487,11 @@ test('saved decisions replay only a currently approved link across fresh ports',
   }));
   const label = '<a href="/seats">View seats</a>';
   const approvals = JSON.stringify({ capacity: [{ name: target, path: '/seats' }] });
-  const run = async (html: string, setting?: string, expected?: string[], receipt?: string) => {
+  const run = async (html: string, setting?: string, expected?: string[], receipt?: string, openingStatus = 200) => {
     const visits: string[] = [];
     const host = await listen(createServer((req, res) => {
       visits.push(req.url!);
-      res.writeHead(req.url === '/' || receipt ? 200 : 503, { 'Content-Type': 'text/html' });
+      res.writeHead(req.url === '/' ? openingStatus : receipt ? 200 : 503, { 'Content-Type': 'text/html' });
       res.end(req.url === '/' ? html + '<a href="/other">Other</a>' : (receipt ?? 'Unavailable'));
     }));
     const { stdout, stderr } = await runMain({
@@ -508,6 +508,10 @@ test('saved decisions replay only a currently approved link across fresh ports',
   };
   const ordinary = await run(label);
   assert.deepEqual(ordinary.visits, ['/']);
+  assert.equal(calls, 0);
+  const unavailable = await run(label, approvals, undefined, undefined, 503);
+  assert.equal(unavailable.outcome.cause, 'application-error');
+  assert.deepEqual(unavailable.visits, ['/']);
   assert.equal(calls, 0);
   const saved = await run(label, approvals);
   assert.equal(calls, 1);
