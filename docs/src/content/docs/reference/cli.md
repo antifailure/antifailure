@@ -2575,11 +2575,14 @@ af test --only checkout --headed
 | `--ci` | `false` | Run in CI mode, which always uses a new database. |
 | `--concurrency` | `0` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | `--headed` | `false` | Show the browser window. |
+| `--journey-number` | `0` | Choose a completed path by number, starting at 1, with --save-journey. |
 | `--no-cache` | `false` | Run every check again, even when nothing it reads has changed. |
 | `--only` | - | Run only these tasks, by name. |
 | `--replay-decisions` | - | Compare the same scope on a new local copy with a saved decision file. |
+| `--replay-journey` | - | Compare one completed path on fresh copies without continuing the full run. |
 | `--runner` | - | Path to the runner's entry point. |
 | `--save-decisions` | - | Save web tasks and data checks from a disposable local copy to a new file. |
+| `--save-journey` | - | Alongside --save-decisions, save one completed path to a separate file, preferring a failure. |
 | `--scope` | `change` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### `af token`

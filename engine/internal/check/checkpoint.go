@@ -37,7 +37,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, plan Plan) *checkpoint {
 	if !r.ReadCache || !r.cacheOn() || s.Image != "" || r.envRefusal(s) != "" || !rebuild && (r.NoCache || len(s.Inputs) == 0 || s.Service != "") {
 		return nil
 	}
-	key := cacheKey(s, files, "journey-turns-v4", r.envPrints(s))
+	key := cacheKey(s, files, "journey-turns-v5", r.envPrints(s))
 	name := s.Name
 	if plan.DecisionRun != "" {
 		name = "decision:" + plan.DecisionRun + ":" + name

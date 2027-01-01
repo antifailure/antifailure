@@ -94,7 +94,7 @@ func (f decisionFile) validPath(commands bool) bool {
 	return (f.Version == 1 || f.Version == 2) && validBrowser(f.Browser) && len(f.Outcomes) > 0
 }
 
-func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
+func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string, journey journeyOptions) error {
 	if fork := forkGate(e); fork.Refused {
 		return refuseFork(fork)
 	}
@@ -136,7 +136,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		guard.Expected = expected.Browser
 		baseline = pathID(string(body))
 	}
-	if !opts.NoCache && !opts.Fresh {
+	if journey.read == "" && !opts.NoCache && !opts.Fresh {
 		// Never share work between an ordinary check, a recording and a replay.
 		file := save
 		if read != "" {
@@ -153,6 +153,22 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
 	if err != nil {
 		return err
+	}
+	var adapter string
+	if journey.save != "" || journey.read != "" {
+		adapter, err = selectedAdapter(m, plan)
+		if err != nil {
+			return replayError(err)
+		}
+		if journey.read != "" {
+			return replayJourney(ctx, e, o, adapter, opts.Scope, journey.read)
+		}
+		a, err := filepath.Abs(save)
+		b, other := filepath.Abs(journey.save)
+		if err != nil || other != nil || a == b {
+			return replayError(fmt.Errorf("choose separate files for a journey and full decisions"))
+		}
+		plan.pathSelection = &check.PathSelection{Number: journey.number}
 	}
 	target := liveTarget{Orchestrator: o, getenv: offline, workingTree: true}
 	if opts.Scope == "change" {
@@ -203,6 +219,20 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	} else if err := got.write(save); err != nil {
 		return replayError(err)
 	}
+	var pathNote string
+	if selection := plan.pathSelection; selection != nil {
+		if pending && selection.Saved == nil {
+			pathNote = "No path saved: the selected journey has not completed"
+		} else if selection.Saved == nil || !selection.Saved.Valid() {
+			return replayError(fmt.Errorf("no such completed path to save"))
+		} else {
+			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if err := writeDecisionFile(journey.save, record); err != nil {
+				return replayError(err)
+			}
+			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
+		}
+	}
 	events := len(got.Browser)
 	if m.ChecksOnly() {
 		events = len(got.Follow)
@@ -226,6 +256,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if pathNote != "" {
+			summary["savedJourney"] = pathNote
+		}
 		if len(journeys) > 0 {
 			summary["journeys"] = journeys
 		}
@@ -247,6 +280,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			result = "Comparison unverified: " + incomplete
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		if pathNote != "" {
+			e.Out.Printf("%s.\n", pathNote)
+		}
 		for i, c := range journeys {
 			e.Out.Printf("Journey %d: %s, %d restored, %d rebuilt on this copy.\n", i+1, c.Summary(), c.Restored, c.Rebuilt)
 			if c.Next != "" {
@@ -559,6 +595,10 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 }
 
 func (f decisionFile) write(path string) error {
+	return writeDecisionFile(path, f)
+}
+
+func writeDecisionFile(path string, f any) error {
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil || len(b) > replay.MaxBytes {
 		return fmt.Errorf("decision file exceeds the size limit")
