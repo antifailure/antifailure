@@ -267,8 +267,9 @@ export class DeterministicPlanner implements Planner {
 
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
+    pendingPress = false,
   ): Promise<Action> {
-    if (meetsAll(workflow.expect, snapshot.text)) {
+    if (!pendingPress && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', why: found(workflow.expect) };
     }
 

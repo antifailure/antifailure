@@ -142,4 +142,7 @@ test('Android presses the named button once even when the shop stays on screen',
   assert.deepEqual(single.clicks, [android.locator('Add another').value]);
   const both = await phone(t, android, shop, after, 'Add another then Place order');
   assert.deepEqual(both.clicks, ['Add another', 'Place order'].map(label => android.locator(label).value));
+
+  const visible = await phone(t, android, shop, after, 'Add another', '"Place order"');
+  assert.deepEqual(visible.clicks, [android.locator('Add another').value]);
 });

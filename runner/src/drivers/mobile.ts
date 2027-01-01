@@ -259,7 +259,9 @@ async function runOneMobile(
           choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
-      const action = await planner.next(workflow, choices, history);
+      const action = choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+        ? await planner.next(workflow, choices, history, true)
+        : await planner.next(workflow, choices, history);
       history.push(action);
 
       if (action.kind === 'done') {
