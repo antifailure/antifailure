@@ -196,7 +196,7 @@ func (e *Exploration) Incomplete() bool {
 // completeResult reports whether one goal ran, reached a page and kept the trace
 // that proves it.
 func completeResult(x explore.Exploration) bool {
-	return x.Outcome.Verdict == VerdictPass && len(x.Visited) > 0 && x.Evidence.Trace != ""
+	return (x.Goal == "" || x.Reached) && x.Outcome.Verdict == VerdictPass && len(x.Visited) > 0 && x.Evidence.Trace != ""
 }
 
 // Workflow is one agent result.

@@ -104,7 +104,7 @@ type followUp struct {
 
 func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	var next followUp
-	if r == nil && !stopped {
+	if r == nil && !stopped && !t.run.Exploration.Incomplete() {
 		return next
 	}
 	if r != nil {
@@ -115,6 +115,8 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	switch {
 	case stopped:
 		why = "the task runner stopped"
+	case t.run.Exploration.Incomplete():
+		why = "the browser could not confirm every exploration goal"
 	case r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || slices.ContainsFunc(r.MustHappen, env.MustHappenResult.Never):
 		why = "the saved data did not match a rule"
 	case r.InvariantsBlocked() > 0:

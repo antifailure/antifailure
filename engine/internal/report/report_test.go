@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -391,4 +392,15 @@ func TestJSON_CarriesDraftedAndEmptySource(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &decoded))
 	require.Equal(t, false, decoded["drafted"])
 	require.Equal(t, false, decoded["empty_source"])
+}
+
+func TestExplicitGoalRequiresEvidence(t *testing.T) {
+	x := explore.Exploration{Name: "receipt", Goal: "expected receipt", Visited: []string{"/done"}}
+	x.Evidence.Trace = "trace"
+	x.Outcome.Verdict = report.VerdictPass
+	r := report.Exploration{Declared: []string{x.Name}, Results: []explore.Exploration{x}}
+	require.True(t, r.Incomplete())
+	require.Equal(t, report.VerdictBlocked, (&report.Run{Exploration: &r, Workflows: []report.Workflow{{Name: "other", Verdict: report.VerdictPass}}}).Verdict())
+	r.Results[0].Reached = true
+	require.False(t, r.Incomplete())
 }
