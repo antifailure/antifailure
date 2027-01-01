@@ -479,7 +479,7 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
         <button type="button" aria-label="Open the menu">&#9776;</button>
       </header>
       <h1>Members</h1>
-      <form id="profile"><label>Email<input name="early"></label></form>
+      <form id="profile"><input type="hidden" name="id"><label>Email<input name="early"></label></form>
       <form id="123456789" novalidate><label>Email<input name="chosen"></label><button>Apply</button></form>
       <form><div role="checkbox" aria-label="Agree" aria-checked="false"
           onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">First</div></form>
