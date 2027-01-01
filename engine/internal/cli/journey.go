@@ -14,12 +14,22 @@ import (
 )
 
 // A filename or directory can prioritize a journey but never exclude a consumer.
-func affectedJourneys(profile *change.Profile, checks []schema.Check) []string {
+func affectedJourneys(profile *change.Profile, manifest *schema.Manifest) []string {
 	if profile == nil || profile.Truncated {
 		return nil
 	}
 	parts := map[string]bool{}
+	paths := map[string]bool{}
+	affected := map[string]bool{}
+	var queue []string
+	consumers := map[string][]string{}
+	for _, svc := range manifest.Services {
+		for _, dep := range svc.DependsOn {
+			consumers[dep] = append(consumers[dep], svc.Name)
+		}
+	}
 	add := func(file string) {
+		paths[file] = true
 		for _, part := range strings.Split(file, "/") {
 			stem, _, _ := strings.Cut(path.Base(part), ".")
 			parts[stem] = true
@@ -27,18 +37,40 @@ func affectedJourneys(profile *change.Profile, checks []schema.Check) []string {
 	}
 	for _, fact := range profile.Facts {
 		add(fact.Path)
+		if fact.Surface == change.SurfaceService && fact.Subject != "" {
+			queue = append(queue, fact.Subject)
+		}
 	}
 	for _, file := range profile.Unclassified {
 		add(file)
 	}
+	for len(queue) > 0 {
+		service := queue[0]
+		queue = queue[1:]
+		if !affected[service] {
+			affected[service] = true
+			queue = append(queue, consumers[service]...)
+		}
+	}
 	var names []string
-	for _, c := range checks {
+	for _, c := range manifest.Checks {
 		feature, _, _ := strings.Cut(c.Name, "-")
-		if parts[feature] {
+		if parts[feature] || affected[c.Service] || changedInput(c.Inputs, paths) {
 			names = append(names, c.Name)
 		}
 	}
 	return names
+}
+
+func changedInput(patterns []string, paths map[string]bool) bool {
+	for _, pattern := range patterns {
+		for file := range paths {
+			if matches, _ := check.InputMatches(pattern, file); matches {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (t runTree) executeChecks(ctx context.Context, o copyTarget, opts env.ChangeOptions, byChange bool) ([]check.Result, error) {
@@ -50,12 +82,12 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, opts env.Chang
 	if independent && byChange && t.plan.Checks == nil {
 		profile, err := o.Change(ctx, opts)
 		if err == nil {
-			plan.Priority = affectedJourneys(profile, checks)
+			plan.Priority = affectedJourneys(profile, t.manifest)
 		}
 		if len(plan.Priority) == 0 {
 			t.choose("Run all journeys", "the diff cannot isolate the affected consumers")
 		} else {
-			t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change matches these features and other journeys may consume their results")
+			t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change reaches these features, inputs or dependent services and other journeys may consume their results")
 		}
 	}
 	remaining := map[string]bool{}

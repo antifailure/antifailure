@@ -185,12 +185,22 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 	start := r.now()
 	ctx, cancel := context.WithTimeout(parent, s.Timeout)
 	defer cancel()
-	if s.ExpectExit != 0 || len(s.Inputs) > 0 {
-		return r.finish(s, outcome{blocked: "journeys require zero exit status and no cache inputs"}, start)
+	if s.ExpectExit != 0 {
+		return r.finish(s, outcome{blocked: "journeys require zero exit status"}, start)
 	}
 	res := r.finish(s, outcome{}, start)
 	res.Verdict = VerdictPass
 	res.Detail = ""
+	var files []inputFile
+	if len(s.Inputs) > 0 {
+		var err error
+		files, err = inputFiles(r.Root, s.Inputs)
+		if err != nil {
+			return r.finish(s, outcome{blocked: err.Error()}, start)
+		}
+	}
+	checkpoint := r.checkpoint(s, files)
+	resumed := 0
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
 	distinct := map[string]bool{}
@@ -202,45 +212,51 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
-		if started >= maxPrefixes || ctx.Err() != nil {
+		if started+resumed >= maxPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
 		b := frontier[0]
 		frontier = frontier[1:]
-		request := s
-		request.journeyPrefix = true
-		request.Args = append(slices.Clone(s.Args), b.path...)
-		started++
-		raw := r.runOne(ctx, request)
-		if parent.Err() != nil {
-			interrupted++
-			gap("journey cancelled")
-			break
-		}
-		if ctx.Err() != nil {
-			raw = outcome{timedOut: true}
-		}
-		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
-			interrupted++
-			// Preserve normal command semantics without reporting adapter output.
-			raw.output, raw.seam, raw.setupNote = "", "", ""
-			failure := r.finish(s, raw, start)
-			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
-				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
+		history, restored := checkpoint.restore(resumed+started, b)
+		if restored {
+			resumed++
+		} else {
+			request := s
+			request.journeyPrefix = true
+			request.Args = append(slices.Clone(s.Args), b.path...)
+			started++
+			raw := r.runOne(ctx, request)
+			if parent.Err() != nil {
+				interrupted++
+				gap("journey cancelled")
+				break
 			}
-			if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
-				gap("the adapter could not run")
-			} else {
-				gap(failure.Detail)
+			if ctx.Err() != nil {
+				raw = outcome{timedOut: true}
 			}
-			continue
-		}
-		history, why := observe(raw.output, b)
-		if why != "" {
-			interrupted++
-			gap(why)
-			continue
+			if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+				interrupted++
+				// Preserve normal command semantics without reporting adapter output.
+				raw.output, raw.seam, raw.setupNote = "", "", ""
+				failure := r.finish(s, raw, start)
+				if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+					res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
+				}
+				if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+					gap("the adapter could not run")
+				} else {
+					gap(failure.Detail)
+				}
+				continue
+			}
+			var why string
+			history, why = observe(raw.output, b)
+			if why != "" {
+				interrupted++
+				gap(why)
+				continue
+			}
 		}
 		current := history[len(b.path)]
 		label := "Start copy"
@@ -257,6 +273,10 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			evidence = "simulation, " + evidence
 		}
 		res.Timeline = append(res.Timeline, Step{label, evidence})
+		if current.Verdict != "" {
+			checkpoint.clear()
+			checkpoint = nil
+		}
 		switch current.Verdict {
 		case VerdictBlocked:
 			interrupted++
@@ -282,6 +302,9 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 				continue
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
+			if !restored && interrupted == 0 {
+				checkpoint.expand(current)
+			}
 			skipped += len(current.Offers) - len(next)
 			for _, action := range next {
 				generated++
@@ -289,6 +312,13 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
 		}
+	}
+	if resumed > 0 {
+		res.CacheNote = fmt.Sprintf("Resumed %d branching decisions. Each new copy rechecks its own prefix.", resumed)
+		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
+	}
+	if ctx.Err() == nil {
+		checkpoint.clear()
 	}
 	res.Duration = r.now().Sub(start)
 	res.Timeline = append(res.Timeline, Step{"Finish journey", fmt.Sprintf("%d completed paths, %d distinct actions, %d prefixes generated, %d started, %d interrupted, %d alternatives skipped by rules, %d pending", completed, len(distinct), generated, started, interrupted, skipped, len(frontier))})

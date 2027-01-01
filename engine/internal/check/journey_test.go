@@ -137,3 +137,64 @@ func TestJourneyStateAffectsReplay(t *testing.T) {
 	original.State["private"] = 1
 	require.False(t, original.valid())
 }
+
+func TestJourneyResume(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	root := t.TempDir()
+	script := `echo call >> calls
+case "$2" in
+ "") echo '[{"facts":["ready"],"offers":["wait"]}]' ;;
+ wait) if test -f pause; then exec sleep 8; fi
+ if test -f changed; then
+ echo '[{"facts":["accepted"],"offers":["wait"]},{"facts":["single"],"verdict":"pass"}]'
+ else
+ echo '[{"facts":["ready"],"offers":["wait"]},{"facts":["duplicate"],"verdict":"fail"}]'
+ fi ;;
+esac`
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0600))
+	}
+	write("adapter", script)
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
+	for _, mode := range []string{"resume", "changed", "input", "fresh", "tampered"} {
+		t.Run(mode, func(t *testing.T) {
+			write("pause", "")
+			r.NoCache = false
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			require.Equal(t, VerdictBlocked, r.Run(ctx, []Spec{s})[0].Verdict)
+			require.NoError(t, os.Remove(filepath.Join(root, "pause")))
+			write("calls", "")
+			switch mode {
+			case "changed":
+				write("changed", "")
+			case "input":
+				write("adapter", script+"\n")
+			case "fresh":
+				r.NoCache = true
+			case "tampered":
+				require.NoError(t, os.WriteFile(entryPath(filepath.Join(r.CacheDir, "journey-v1"), s.Name), []byte("{}"), 0600))
+			}
+			fresh := Runner{Root: root, CacheDir: r.CacheDir, CacheKey: r.CacheKey, RepoID: r.RepoID, ReadCache: true, NoCache: r.NoCache}
+			got := fresh.Run(t.Context(), []Spec{s})[0]
+			if mode == "changed" {
+				require.Equal(t, VerdictBlocked, got.Verdict)
+				require.Contains(t, got.Detail, "copy changed at step 0")
+				require.NoError(t, os.Remove(filepath.Join(root, "changed")))
+			} else {
+				require.Equal(t, VerdictFail, got.Verdict)
+			}
+			calls, err := os.ReadFile(filepath.Join(root, "calls"))
+			require.NoError(t, err)
+			if mode == "resume" || mode == "changed" {
+				require.Equal(t, "call\n", string(calls))
+				require.Contains(t, got.CacheNote, "Resumed 1")
+			} else {
+				require.Equal(t, "call\ncall\n", string(calls))
+			}
+		})
+	}
+}

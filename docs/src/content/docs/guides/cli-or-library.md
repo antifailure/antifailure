@@ -291,12 +291,15 @@ cloud account or running application is needed.
 
 In a project of independent journey checks, a changed file such as
 `gateway.tf` moves checks like `gateway-orders` ahead of the other checks.
+A changed file that matches a check's `inputs` also moves it forward.
+If the diff identifies a changed service, the engine follows `depends_on`
+to its consumers and prioritizes their service checks in manifest order.
 The engine still runs the other checks because they may use the same data.
 A name match says nothing about what the cloud would do with that file.
 App scope uses manifest order. Feature scope selects the named group.
 
 The last argument `--af-journey-v1` opts a check into this protocol. Use
-zero as the expected exit status and leave out cache inputs. The engine
+zero as the expected exit status. The engine
 adds action names after the marker. The adapter must rebuild the starting
 state, perform those actions in order and print one JSON array. Include
 the starting observation and one observation for each action. For example,
@@ -312,6 +315,16 @@ or `blocked` instead of offers. Use `blocked` when evidence is missing.
 For the allowed words and selection rules see `engine/internal/check/journey.go`.
 A run stops after 64 calls per check or at its timeout. The timeline
 counts completed paths separately from the calls that built them.
+
+To resume a local host check, list its adapter, settings and synthetic
+data in `inputs`. For example, use `inputs: [adapter.py, settings.json]`
+for the queue. After an interruption, repeat the same command in the
+same checkout. The private check cache holds the initial choices up to
+the first final result. The engine checks the declared inputs and rebuilds
+the next path in a fresh process. Each new path must confirm all earlier
+observations on that path. A difference blocks the path. A final result
+always needs a fresh run. Use `--no-cache` to start from the beginning.
+Without inputs or with cache reads off, every call runs again.
 
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
