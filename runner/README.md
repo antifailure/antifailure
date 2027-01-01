@@ -155,13 +155,23 @@ Each check starts a fresh shop, presses a numbered key and checks the receipt.
 The shop prints the result near the right edge, past column 80 on the wide
 screen. The tests check the width the shop saw and the action it received.
 
+Run `node --test test/terminal-discovery.test.ts` to try the same shop without
+supplying keys. The runner reads the numbered menu and saves the screen text
+and size as JSON. Each choice starts a fresh shop. If the screen has changed,
+the runner sends nothing and reports the check as blocked.
+
+Discovery is for isolated test apps only. Test code chooses the app, the
+allowed labels and the expected results. A saved menu cannot supply a command,
+arguments or free text to type. This does not explore a shell or turn on
+discovery for commands in your manifest.
+
 | What to check | Written terminal tests | Automatic terminal discovery |
 | --- | --- | --- |
-| Find actions | Check the menu label and press its assigned key. | Untested. The test supplies the key. |
-| Try alternatives | Each run tries one choice. No fallback is tested. | Untested. |
-| Detect a problem | Check the displayed result, not the stored order. | Untested. |
-| Explain it | Compare the expected text with the receipt in the failure report. | Untested. |
-| Replay it | Repeat each case three times at 80 columns and once at 160. Check the reported size and key. | Untested. |
+| Find actions | Check the menu label and press its assigned key. | Read one digit per approved label. Reject missing, extra or duplicate choices. |
+| Try alternatives | Each run tries one choice. No fallback is tested. | Try all five choices separately. No nested menus. |
+| Detect a problem | Check the displayed result, not the stored order. | Check the receipt against the supplied result. Discovery cannot infer the right total. |
+| Explain it | Compare the expected text with the receipt in the failure report. | Name the choice and show the expected and actual receipt. |
+| Replay it | Repeat each case three times at 80 columns and once at 160. Check the reported size and key. | Replay the saved menu three times at 80 columns. Discover and replay a separate menu at 160. |
 
 A missing command should block the check. On Unix, check that the command
 is installed, executable and on the test program's PATH, or give its path
