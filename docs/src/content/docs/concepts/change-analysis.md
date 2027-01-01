@@ -115,11 +115,11 @@ So an infrastructure change now brings the environment up and drives the
 application inside it, and the added lines are read for what they actually say.
 
 ```
-4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
+4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 5 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
   run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
-  skip  invariants   nothing this change touches is exercised by it
+  run   invariants   the selected tasks run with the declared data rules
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
   gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
   run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
