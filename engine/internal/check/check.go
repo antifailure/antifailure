@@ -252,6 +252,7 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 type Plan struct {
 	// DecisionRun separates unfinished recordings and comparisons from ordinary checks.
 	DecisionRun string
+	Path        *PathSelection
 	retain      func(*checkpoint)
 	// Writes maps a service check to whether the selected tasks made
 	// all its feature's expected writes. Absence means unknown.

@@ -12025,6 +12025,27 @@ keep separate checkpoints. A changed recording starts a new comparison.
 Use ` + "`" + `-o json` + "`" + ` to see completed paths, new calls, restored prefixes,
 interruptions and pending branches for each journey under ` + "`" + `journeys` + "`" + `.
 
+To reproduce one completed path while other branches are still pending,
+select one local journey check. Add a second, new file to the recording
+command. Use the same full recording path to pick up an existing checkpoint.
+
+` + "`" + "`" + "`" + `sh
+af test --scope app --save-decisions ../run.json --save-journey ../path.json
+af test --scope app --replay-journey ../path.json
+` + "`" + "`" + "`" + `
+
+The first command saves the first completed failure, or the first completed
+pass if no path failed. Add ` + "`" + `--journey-number 3` + "`" + ` to choose the third ending
+instead. An interrupted command or a blocked path does not count. Pending
+work still prevents a full recording and a successful exit.
+
+The second command starts at the root (step 0) and follows only that path
+on fresh copies. It stops at the first changed observation. A matching
+failure still exits 8. This checks one path, not the whole app, and neither
+uses nor changes the checkpoint. Use only trusted local adapters with
+synthetic data. The file contains action names, fingerprints and the path
+result, not the adapter command or its output.
+
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
 ` + "`" + `--replay` + "`" + ` to compare a new build with the saved decisions. A repeated
@@ -25337,11 +25358,14 @@ af test --only checkout --headed
 | ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode, which always uses a new database. |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
+| ` + "`" + `--journey-number` + "`" + ` | ` + "`" + `0` + "`" + ` | Choose a completed path by number, starting at 1, with --save-journey. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
 | ` + "`" + `--replay-decisions` + "`" + ` | - | Compare the same scope on a new local copy with a saved decision file. |
+| ` + "`" + `--replay-journey` + "`" + ` | - | Compare one completed path on fresh copies without continuing the full run. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 | ` + "`" + `--save-decisions` + "`" + ` | - | Save web tasks and data checks from a disposable local copy to a new file. |
+| ` + "`" + `--save-journey` + "`" + ` | - | Alongside --save-decisions, save one completed path to a separate file, preferring a failure. |
 | ` + "`" + `--scope` + "`" + ` | ` + "`" + `change` + "`" + ` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### ` + "`" + `af token` + "`" + `
