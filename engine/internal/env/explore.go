@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/controlplane"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -357,7 +359,10 @@ func (o *Orchestrator) runnerEnvironment(ctx context.Context, workflow bool) []s
 		return env
 	}
 	if cfg == nil {
-		if origin, token := o.ControlPlane(); workflow && origin != "" && token != "" {
+		if !workflow {
+			return env
+		}
+		if origin, token := o.workflowAccount(ctx); origin != "" && token != "" {
 			o.opts.Redactor.Register(token)
 			return append(env, "AF_WORKFLOW_ORIGIN="+origin, "AF_WORKFLOW_TOKEN="+token)
 		}
@@ -367,6 +372,42 @@ func (o *Orchestrator) runnerEnvironment(ctx context.Context, workflow bool) []s
 	// on the way to AF-AGT-003 can carry it into an error message.
 	o.opts.Redactor.Register(cfg.Key.Reveal())
 	return append(env, cfg.Environment()...)
+}
+
+// Match the event sink's identity order. Replay never exchanges a GitHub identity.
+func (o *Orchestrator) workflowAccount(ctx context.Context) (string, string) {
+	getenv := o.opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if getenv("AF_MODEL_CASSETTE") != "" && getenv("AF_MODEL_CASSETTE_MODE") != "record" {
+		return "", ""
+	}
+	lookup := func(name string) (string, bool) {
+		value := getenv(name)
+		return value, value != ""
+	}
+	origin := strings.TrimSpace(getenv("AF_CONTROL_PLANE_URL"))
+	if token := controlplane.TokenFromEnvironment(lookup); token != "" {
+		if origin == "" {
+			origin = controlplane.DefaultBaseURL
+		}
+		return origin, token
+	}
+	if saved, token := o.ControlPlane(); token != "" {
+		return saved, token
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", ""
+	}
+	token, err := controlplane.TokenFromWorkflowIdentity(ctx, controlplane.WorkflowIdentityOptions{
+		Lookup: lookup, BaseURL: origin,
+	})
+	if err != nil {
+		return "", ""
+	}
+	return origin, token
 }
 
 // invokeRunner runs the runner over the document boundary and returns what it
