@@ -403,7 +403,7 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
-var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
+var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(?:, job=([0-9]{1,5}))?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
 
 // Older journey traces used the same observation without the source label.
 // Keep the transport, effect counts and event fingerprints significant.
@@ -443,10 +443,20 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
 		}
-		if before.Action == after.Action && strings.HasSuffix(after.Action, ": inspect-worker") {
+		worker := strings.HasSuffix(after.Action, ": inspect-worker") || strings.HasSuffix(after.Action, " / inspect-worker")
+		if before.Action == after.Action && worker {
 			oldFact, newFact := workerFact.FindStringSubmatch(before.Why), workerFact.FindStringSubmatch(after.Why)
-			if oldFact != nil && newFact != nil && oldFact[1] != newFact[1] {
-				return fmt.Sprintf("worker observation at follow-up %d: expected %s, got %s", i+1, oldFact[1], newFact[1])
+			if oldFact != nil && newFact != nil {
+				var details []string
+				if oldFact[1] != newFact[1] {
+					details = append(details, fmt.Sprintf("expected %s, got %s", oldFact[1], newFact[1]))
+				}
+				if oldFact[2] != "" && newFact[2] != "" && oldFact[2] != newFact[2] {
+					details = append(details, fmt.Sprintf("adapter-reported worker count (job) expected %s, got %s", oldFact[2], newFact[2]))
+				}
+				if len(details) > 0 {
+					return fmt.Sprintf("worker observation at follow-up %d: %s", i+1, strings.Join(details, ". "))
+				}
 			}
 		}
 		return fmt.Sprintf("follow-up %d action or reason changed", i+1)

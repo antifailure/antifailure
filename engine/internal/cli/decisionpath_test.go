@@ -139,10 +139,25 @@ func TestWorkerObservationReplay(t *testing.T) {
 		require.NotEmpty(t, before.difference(file(prefix+"adapter-reported effects, single, job=2 (pass)")))
 	}
 	got := file("duplicate, job=2 (fail)")
-	require.Equal(t, "worker observation at follow-up 1: expected single, got duplicate", file("single, job=1 (pass)").difference(got))
+	require.Equal(t, "worker observation at follow-up 1: expected single, got duplicate. adapter-reported worker count (job) expected 1, got 2", file("single, job=1 (pass)").difference(got))
 	require.Contains(t, file("adapter-reported effects, single, job=1 (pass)").difference(file("adapter-reported effects, duplicate, job=2 (fail)")), "expected single, got duplicate")
 	require.NotContains(t, file("private@example.test").difference(got), "private")
 	require.Empty(t, got.difference(got))
+}
+
+func TestRetriedWorkerCountReplay(t *testing.T) {
+	trace := func(fact string) decisionFile {
+		return decisionFile{Follow: []report.Decision{
+			{Action: "order: retry"},
+			{Action: "order: retry / inspect-worker", Why: "adapter-reported effects, " + fact + ", posts=2, retries=1, rows=1 (fail)"},
+		}}
+	}
+	before := trace("duplicate, job=2")
+	missing := before.difference(trace("missing, job=0"))
+	require.Contains(t, missing, "follow-up 2: expected duplicate, got missing")
+	require.Contains(t, missing, "expected 2, got 0")
+	require.Contains(t, before.difference(trace("duplicate, job=4")), "expected 2, got 4")
+	require.NotContains(t, trace("duplicate, job=private").difference(before), "private")
 }
 
 func TestDecisionVerdictBlockedInspection(t *testing.T) {
