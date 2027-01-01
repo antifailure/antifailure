@@ -459,18 +459,19 @@ export async function writeSubscription(
       current_period_end = excluded.current_period_end,
       cancel_at_period_end = excluded.cancel_at_period_end,
       canceled_at = excluded.canceled_at,
-      last_event_at = excluded.last_event_at,
+      last_event_at = greatest(subscriptions.last_event_at, excluded.last_event_at),
       created_at = coalesce(${iso(subscription.createdAt ?? null)}::timestamptz, subscriptions.created_at),
       updated_at = ${now}
-    -- The watermark. An event created before the one this row was last written
-    -- from updates nothing, so a late delivery cannot resurrect a cancelled
-    -- subscription or undo an upgrade that has already landed.
-    -- Stripe timestamps are whole seconds. A final status wins a tie,
-    -- and a later snapshot cannot reopen the same ended subscription.
-    WHERE (subscriptions.last_event_at < excluded.last_event_at
-           AND (subscriptions.status NOT IN (${terminal}) OR excluded.status IN (${terminal})))
-       OR (subscriptions.last_event_at = excluded.last_event_at
-           AND subscriptions.status NOT IN (${terminal}) AND excluded.status IN (${terminal}))
+    -- Cancellation can happen during a read and arrive after its local
+    -- timestamp. A terminal status is irreversible for this subscription
+    -- ID only. All other changes still require a newer timestamp.
+    WHERE subscriptions.org_id = excluded.org_id
+      AND subscriptions.stripe_customer_id = excluded.stripe_customer_id
+      AND CASE
+        WHEN subscriptions.status NOT IN (${terminal}) AND excluded.status IN (${terminal}) THEN true
+        WHEN subscriptions.status IN (${terminal}) AND excluded.status NOT IN (${terminal}) THEN false
+        ELSE subscriptions.last_event_at < excluded.last_event_at
+      END
     RETURNING stripe_subscription_id`)
 
   if (rows.length === 0) {

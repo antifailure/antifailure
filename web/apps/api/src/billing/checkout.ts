@@ -398,7 +398,6 @@ async function refuseUnlessOver(c: OrgContext, billing: Billing, session: Stripe
         'moment, or ask an operator to reconcile this organization.',
     )
   }
-  const readStarted = c.clock.now()
   const subscription = await billing.client.getSubscription(session.subscriptionId)
   if (subscription === null) refuse(ALREADY_PAID)
   // Stripe answering about a different subscription than the one asked for is
@@ -408,9 +407,7 @@ async function refuseUnlessOver(c: OrgContext, billing: Billing, session: Stripe
   if (!TERMINAL_STATUSES.includes(subscription.status)) {
     // The purchase stays blocked even if repairing the missing row fails.
     await c.pool.withTenant(c.tenant, async (db) => {
-      if (await recoverCheckout(
-        db, c.clock, billing.config, c.actor.orgId, session, subscription, readStarted, c.analytics,
-      )) {
+      if (await recoverCheckout(db, c.clock, billing.config, c.actor.orgId, session, subscription, c.analytics)) {
         await recomputePlan(db, c.clock, c.actor.orgId, c.analytics)
       }
     }).catch(() => undefined)

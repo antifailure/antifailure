@@ -800,6 +800,23 @@ describe('one payable checkout per organization', {
   })
 
   for (const path of ['retry', 'refresh'] as const) {
+    it(`${path}: a late incomplete event during the lookup cannot revoke confirmed access`, async () => {
+      const { org, owner, customerId } = await returningBuyer('delayed-payment')
+      const page = sessionIdOf((await checkout(owner)).body)!
+      const id = `sub_${randomUUID()}`
+      const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+      provider.listed = []
+      provider.paid(page, id)
+      provider.objects.set(id, active)
+      const incompleteAt = Math.floor(h.clock.now().getTime() / 1000) + 1
+      provider.afterSubscriptionRead = async () => { h.clock.advance(3000) }
+      if (path === 'retry') assert.equal((await checkout(owner)).status, 412)
+      else assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+      assert.equal(await planOf(org), 'team')
+      await deliver('customer.subscription.created', { ...active, status: 'incomplete' }, undefined, incompleteAt)
+      assert.equal(await planOf(org), 'team')
+    })
+
     for (const timing of ['during read', 'after write', 'same second'] as const) {
       it(`${path}: cancellation during recovery wins when delivered ${timing}`, async () => {
         const { org, owner, customerId } = await returningBuyer('cancel-race')
