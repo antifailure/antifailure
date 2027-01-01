@@ -29,6 +29,8 @@ async function open(startPath: string, more: Partial<Job> = {}) {
     if (q.url === '/outside') { r.writeHead(302, { location: other }); r.end(); return; }
     if (q.url === '/input') return page(500, '<input type="button" value="Orders"><a href="/orders">Orders</a>');
     if (q.url === '/continue') return page(500, '<button>Continue</button><a href="/orders">Orders</a>');
+    if (q.url === '/wizard') return page(200, '<a href="/next">Continue</a>');
+    if (q.url === '/next') return page(500, '<a href="/orders" role="button">Continue</a>');
     if (q.url === '/last') return page(500, '<h1>Orders</h1><p>paid</p>');
     if (q.url === '/to-last') return page(200, '<h1>Shop</h1><a href="/last">Orders</a>');
     // A picture, a call that fails and one that is broken off, and a page of somebody else's.
@@ -104,6 +106,22 @@ test('a named link on an error page takes precedence over a generic button', asy
 
 test('a redirect outside the app cannot recover a task on a third-party error page', async () => {
   const { outcome, steps } = await open('/outside');
+  assert.equal(outcome.cause, 'application-error', outcome.detail);
+  assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
+});
+
+test('a second Continue on a different page can be a link styled as a button', async () => {
+  const { outcome, serverErrors } = await open('/wizard', {
+    workflows: [{ name: 'wizard', description: 'Click Continue.', expect: ['"paid"'], startPath: '/wizard' }],
+  });
+  assert.equal(outcome.verdict, 'pass', outcome.detail);
+  assert.deepEqual(serverErrors, [{ page: '/next', status: 500 }]);
+});
+
+test('mentioning a forbidden link does not authorize recovery through it', async () => {
+  const { outcome, steps } = await open('/reports', {
+    workflows: [{ name: 'orders', description: 'Do not open Orders. Click Continue.', expect: ['"paid"'], startPath: '/reports' }],
+  });
   assert.equal(outcome.cause, 'application-error', outcome.detail);
   assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
 });

@@ -468,15 +468,17 @@ export class DeterministicPlanner implements Planner {
  * characters are excluded for the same reason, "OK" and "Go" being words.
  */
 export function namedControls(
-  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>,
+  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>, recovery = false,
 ): string[] {
   const text = workflow.description.toLowerCase();
   const found: { readonly control: string; readonly at: number }[] = [];
   for (const control of snapshot.controls) {
     const label = control.trim();
-    if (label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label)) continue;
+    const generic = label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label);
+    if (generic && !recovery) continue;
     const escaped = label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const at = text.search(new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`));
+    if (generic && !/\b(?:press|click|tap|open|follow)\s*["']?$/i.test(text.slice(0, at + 1))) continue;
     if (at >= 0) found.push({ control, at });
   }
   return found.sort((a, b) => a.at - b.at).map((f) => f.control);
