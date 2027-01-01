@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -19,7 +20,9 @@ type observation struct {
 	Verdict string   `json:"verdict"`
 	// Synthetic slot numbers, never customer identifiers. The adapter owns
 	// their meanings and must keep the mapping stable across fresh copies.
-	State map[string]uint16 `json:"state,omitempty"`
+	State      map[string]uint16 `json:"state,omitempty"`
+	RowEvents  []uint16          `json:"rowEvents"`
+	PostEvents []uint16          `json:"postEvents"`
 }
 
 type branch struct {
@@ -52,7 +55,54 @@ func (o observation) summary() string {
 			parts = append(parts, fmt.Sprintf("%s=%d", field, value))
 		}
 	}
+	for _, effects := range []struct {
+		name   string
+		events []uint16
+	}{{"rowEvents", o.RowEvents}, {"postEvents", o.PostEvents}} {
+		if effects.events != nil {
+			parts = append(parts, fmt.Sprintf("%s=%x", effects.name, sha256.Sum256([]byte(fmt.Sprint(effects.events)))))
+		}
+	}
 	return strings.Join(parts, ", ")
+}
+
+// Event slots are assigned at the source and preserved through delivery.
+// A blocked inspection can still establish a repeated effect.
+func (o observation) once(expected int) (string, string) {
+	if slices.Contains(o.Facts, "duplicate") {
+		return VerdictFail, "Duplicate effect reported"
+	}
+	incomplete := false
+	for _, effect := range []struct {
+		name   string
+		events []uint16
+	}{{"rows", o.RowEvents}, {"posts", o.PostEvents}} {
+		count, known := o.State[effect.name]
+		if known && (int(count) > expected || o.Verdict == VerdictPass && int(count) < expected) {
+			return VerdictFail, fmt.Sprintf("Unexpected count for %s", effect.name)
+		}
+		seen := make(map[uint16]bool)
+		for _, slot := range effect.events {
+			if slot == 0 {
+				incomplete = true
+				continue
+			}
+			if int(slot) > expected {
+				return VerdictFail, "Unexpected event in " + effect.name
+			}
+			if seen[slot] {
+				return VerdictFail, "Repeated event in " + effect.name
+			}
+			seen[slot] = true
+		}
+		if !known || len(effect.events) != expected {
+			incomplete = true
+		}
+	}
+	if o.Verdict == VerdictPass && incomplete {
+		return VerdictBlocked, "Missing event identities or counts"
+	}
+	return o.Verdict, "Inspection " + o.Verdict
 }
 
 func validTokens(values, allowed []string) bool {
@@ -103,7 +153,9 @@ func observe(body string, b branch) ([]observation, string) {
 		}
 		if i < len(b.before) {
 			prev := b.before[i]
-			if !maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
+			if (prev.RowEvents == nil) != (o.RowEvents == nil) || (prev.PostEvents == nil) != (o.PostEvents == nil) ||
+				!slices.Equal(prev.RowEvents, o.RowEvents) || !slices.Equal(prev.PostEvents, o.PostEvents) ||
+				!maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
 				return nil, fmt.Sprintf("copy changed at step %d", i)
 			}
 		}
@@ -319,21 +371,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		evidence := current.summary()
 		if expected > 0 && current.Verdict != "" {
-			rows, saved := current.State["rows"]
-			posts, sent := current.State["posts"]
-			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events", expected)
-			switch {
-			// A third receipt for two events proves excess even when a
-			// later inspection blocks. A partial count cannot prove loss.
-			case slices.Contains(current.Facts, "duplicate") || uint64(rows) > expected || uint64(posts) > expected:
-				current.Verdict = VerdictFail
-			case current.Verdict != VerdictPass:
-				// Preserve the adapter's failure or incomplete inspection.
-			case saved && uint64(rows) != expected || sent && uint64(posts) != expected:
-				current.Verdict = VerdictFail
-			case !saved || !sent:
-				current.Verdict = VerdictBlocked
-			}
+			var why string
+			current.Verdict, why = current.once(int(expected))
+			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
 		}
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"

@@ -331,7 +331,10 @@ func TestDeclaredOncePerEvent(t *testing.T) {
 	}
 	r := Runner{Root: t.TempDir()}
 	for _, tc := range []struct{ fact, state, adapter, want string }{
-		{"ordered", `{"rows":2,"posts":2}`, VerdictPass, VerdictPass},
+		{"ordered", `{"rows":2,"posts":2}`, VerdictPass, VerdictBlocked},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[2,1]`, VerdictPass, VerdictPass},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,1]`, VerdictPass, VerdictFail},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,0]`, VerdictPass, VerdictBlocked},
 		{"ordered", `{"rows":2,"posts":3}`, VerdictPass, VerdictFail},
 		{"duplicate", `{"rows":2,"posts":2}`, VerdictPass, VerdictFail},
 		{"ordered", `{"rows":2}`, VerdictPass, VerdictBlocked},
