@@ -518,6 +518,7 @@ type jobDocument struct {
 type workflowDoc struct {
 	Control        string `json:"control,omitempty"`
 	Alternatives   bool   `json:"alternatives,omitempty"`
+	DiscoverViews  bool   `json:"discoverViews,omitempty"`
 	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
@@ -554,12 +555,13 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	Control string   `json:"control,omitempty"`
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Input   []string `json:"input,omitempty"`
-	Expect  []string `json:"expect"`
+	FollowControls []string `json:"followControls,omitempty"`
+	Control        string   `json:"control,omitempty"`
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args,omitempty"`
+	Input          []string `json:"input,omitempty"`
+	Expect         []string `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -1429,8 +1431,9 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			Control: w.Control,
-			Name:    w.Name, Command: w.Command, Args: w.Args,
+			FollowControls: w.FollowControls,
+			Control:        w.Control,
+			Name:           w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

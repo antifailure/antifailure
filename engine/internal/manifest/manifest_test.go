@@ -1394,6 +1394,14 @@ terminal_workflows:
 	require.Len(t, m.TerminalWorkflows, 1)
 	require.Equal(t, "Open", m.TerminalWorkflows[0].Control)
 	require.NotNil(t, m.TerminalWorkflows[0].Screen)
+	follow := menu + "    follow_controls: [Index, Contents]\n"
+	journey := mustParse(t, minimal+follow)
+	require.Equal(t, []string{"Index", "Contents"}, journey.TerminalWorkflows[0].FollowControls)
+	require.Contains(t, manifest.Explain(journey, 80), "allow 2 later labels")
+	for _, invalid := range []string{strings.Replace(follow, "    control: Open\n", "", 1), strings.Replace(follow, "Index", "Open", 1), strings.Replace(follow, "Index", "Contents", 1)} {
+		_, err := parse(t, minimal+invalid)
+		require.ErrorContains(t, err, "follow_controls")
+	}
 	require.Equal(t, []string{`"Chapter list"`}, m.TerminalWorkflows[0].Expect)
 	require.Contains(t, manifest.Explain(m, 80), "discover menu choice")
 	_, err := parse(t, minimal+menu+"    input: [a]\n")

@@ -132,14 +132,13 @@ change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
 
 Chromium can go back and try another choice. It can also stop as soon as
-the goal words appear. Each platform goal allows one input, even if the
-result falls short. If Pickup and Delivery both matter, give each its own
+the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
 goal and expectation. A matching replay covers only the choices tried.
 
 For two choices in one desktop or phone session, omit `control` and
 name the buttons in order, as in “Review basket then Finalize purchase.”
-Separate tasks start separate sessions. In a terminal, list the keys in
-one task. A runner that recognises Confirm may miss another unnamed
+Separate tasks start separate sessions. In a terminal, use `follow_controls` to allow
+more menu labels after `control`, or list fixed keys in `input`. A runner that recognises Confirm may miss another unnamed
 choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
@@ -172,6 +171,15 @@ Use local Docker, no database or a new local PostgreSQL database, users with
 services are supported. Run checks inside services, not on the host. The
 limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
 for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in `infra/broker.tf`. List that file in
+the worker check's `inputs` and name the worker in `service`. If a sender depends
+on the worker through `depends_on`, changing the setting makes the default
+`af test` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
 
 ## Follow a result
 
