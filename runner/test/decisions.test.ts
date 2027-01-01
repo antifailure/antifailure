@@ -152,3 +152,11 @@ test('a repeated dropdown label cannot stand in for the chosen value', () => {
   save.option('00112233-4455-6677-8899-aabbccddeeff', 'Dark', false);
   assert.equal(new DecisionPath(save.events).option('00112233-4455-6677-8899-aabbccddeefa', 'Dark', false), false);
 });
+
+test('a recovery link records a named click', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 503, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Open Orders.' }, failed, [], rules);
+  const path = new DecisionPath();
+  path.choose(action);
+  assert.match(path.events[0]!, /^click named-control [0-9a-f]{64}$/);
+});
