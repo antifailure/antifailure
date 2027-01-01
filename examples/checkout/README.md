@@ -11,6 +11,11 @@ The demo installs the browser and any missing test dependencies. Chromium clicks
 instead of one” in the output. The test passes only if the checkout report rejects
 that change.
 
+To try it yourself, run `sh examples/checkout/run.sh manual`. Open the printed
+local link and click **Place order** once within three minutes. The page shows
+the confirmation, then the server stops. Check the terminal for the two saved
+orders. **PASS means the test caught the bug. Checkout is still broken.**
+
 Run `sh examples/checkout/run.sh` for the full comparison. The command prints
 the folder where it saves each report. It starts one temporary Postgres server
 and runs these cases five times each, with a new database each time:

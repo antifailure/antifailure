@@ -95,6 +95,12 @@ test('every Go Run field has a reader or a reason to stay out', async () => {
     Compared: 'Branch comparisons belong to check history.',
     Since: 'Historical explanations belong to check history.',
     DocsBase: 'Link configuration is not a result.',
+    DeclaredRules: 'Unfinished identifies each missing database check and why it stopped.',
+    EffectsPassed: 'The table total does not identify individual checks.',
+    EffectsFailed: 'Findings carry missing effects at the configured level.',
+    EffectsUnknown: 'The table total cannot distinguish a skipped check from an error.',
+    ReplayCommand: 'Local commands do not belong in stored facts.',
+    ReplaySummary: 'Replay instructions and free text stay in the rendered report.',
   }
   const fields = new Map<string, string>()
   for (const line of body.split('\n')) {

@@ -52,7 +52,7 @@ export function segments(text: string): Segment[] {
     if (at > last) out.push({ kind: "text", text: text.slice(last, at) });
     const token = m[0];
     if (token.startsWith("**")) {
-      out.push({ kind: "bold", text: token.slice(2, -2) });
+      out.push({ kind: "bold", text: token.slice(2, -2).replace(/`([^`]+)`/g, "$1") });
     } else if (token.startsWith("`")) {
       out.push({ kind: "code", text: token.slice(1, -1) });
     } else if (token.startsWith("<code>")) {
@@ -89,6 +89,21 @@ const isTableRow = (line: string) => line.trimStart().startsWith("|");
 const isRule = (line: string) => /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(line) && line.includes("-");
 const isBullet = (line: string) => /^[-*]\s+/.test(line.trim());
 const isComment = (line: string) => line.trim().startsWith("<!--") && line.trim().endsWith("-->");
+
+// Keep replay steps on separate lines and group only actual tables.
+export function detailParts(lines: string[]): (string | string[])[] {
+  const parts: (string | string[])[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!isTableRow(lines[i]!) || !isRule(lines[i + 1] ?? "")) {
+      parts.push(lines[i]!);
+      continue;
+    }
+    const start = i++;
+    while (i + 1 < lines.length && isTableRow(lines[i + 1]!)) i++;
+    parts.push(lines.slice(start, i + 1));
+  }
+  return parts;
+}
 
 function cells(line: string): string[] {
   return line

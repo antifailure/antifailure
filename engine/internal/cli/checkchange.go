@@ -1208,7 +1208,7 @@ func runPhases(
 // task can still leave bad data, so keep its scrubbed actions then too.
 func appResults(test *env.TestReport) []report.Workflow {
 	workflows := reportWorkflows(test.Results)
-	if test.InvariantsViolated() == 0 {
+	if test.InvariantsViolated() == 0 && !slices.ContainsFunc(test.MustHappen, env.MustHappenResult.Never) {
 		return workflows
 	}
 	for n, w := range workflows {
@@ -1225,14 +1225,31 @@ func appResults(test *env.TestReport) []report.Workflow {
 // A stopped run has no database result to carry the reason. Keep these
 // gaps separate from SQL errors so they do not change the project's policy.
 func (out *checked) explainMissingData(ctx context.Context, m *schema.Manifest, noRunner bool) {
+	if out.Test != nil {
+		for _, effect := range out.Test.MustHappen {
+			switch {
+			case effect.Never():
+				out.Run.EffectsFailed++
+			case effect.Happened:
+				out.Run.EffectsPassed++
+			default:
+				out.Run.EffectsUnknown++
+				if effect.NotJudged != "" {
+					out.Run.Notes = append(out.Run.Notes, "Database check "+effect.Name+" did not run: "+effect.NotJudged+".")
+				}
+			}
+		}
+	}
 	var why string
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		why = "The run ran out of time."
 	case ctx.Err() != nil:
 		why = "The run was cancelled."
-	case out.failedMigration || env.StoppedInMigration(out.UpErr):
+	case out.failedMigration:
 		why = "The database change stopped the app from starting."
+	case env.StoppedInMigration(out.UpErr):
+		why = "Startup stopped while the database change was running."
 	case out.UpErr != nil:
 		why = "The app copy did not start."
 	case noRunner:
@@ -1252,9 +1269,7 @@ func (out *checked) explainMissingData(ctx context.Context, m *schema.Manifest, 
 		}
 	}
 	for _, i := range m.Invariants {
-		if !i.MustHappen {
-			out.Run.DeclaredRules++
-		}
+		out.Run.DeclaredRules++
 		if !seen[i.Name] {
 			out.Run.Unfinished = append(out.Run.Unfinished, report.Unfinished{Check: "Database check " + i.Name + " did not run", Reason: why})
 		}

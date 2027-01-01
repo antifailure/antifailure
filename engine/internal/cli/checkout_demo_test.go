@@ -40,7 +40,7 @@ func TestCheckoutDemo(t *testing.T) {
 	for _, scenario := range []string{"correct", "duplicate", "migration", "cancelled", "page-failed", "database-unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
 			attempts := 5
-			if scenario == "page-failed" || scenario == "database-unavailable" {
+			if scenario == "page-failed" || scenario == "database-unavailable" || os.Getenv("AF_CHECKOUT_MANUAL") == "1" {
 				attempts = 1
 			}
 			for n := 1; n <= attempts; n++ {
@@ -94,6 +94,15 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 			// The test provider has no permanent address or route inventory.
 			r.URL, r.Coverage = "", nil
 			r.ReplayCommand = "sh examples/checkout/run.sh " + scenario
+			if scenario == "duplicate" {
+				require.Len(t, r.Invariants, 1)
+				require.Equal(t, [][]string{{"2"}}, r.Invariants[0].Rows)
+				r.Invariants = []report.Invariant{r.Invariants[0]}
+				r.ReplaySummary = r.Invariants[0].Note
+				r.Invariants[0].Note = "The query returned one summary row for checkout 42. It counted 2 saved orders for that checkout. " +
+					"Run the demo from the antifailure/antifailure repository root with Docker running, Go 1.26 and Node 24 installed. " +
+					"To click yourself, run sh examples/checkout/run.sh manual and open the printed link. PASS means the test caught the bug, not that checkout works."
+			}
 			writeReport(e, r, filepath.Join(dir, "report.md"), filepath.Join(dir, "report.json"))
 		},
 	})
@@ -105,6 +114,9 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 		require.Equal(t, "ready", out.Run.Conclusion.Answer)
 	case "duplicate":
 		require.Error(t, ciEnd(e, out))
+		require.Contains(t, term.String(), "Not ready to merge\n\nCheckout showed success, but the database saved 2 orders instead of one.")
+		require.Contains(t, term.String(), "one summary row for checkout 42")
+		require.NotContains(t, term.String(), "The query returned 1 row.")
 		require.Contains(t, term.String(), "sh examples/checkout/run.sh duplicate")
 		require.NotContains(t, term.String(), "`af ci`")
 		require.NotContains(t, term.String(), "127.0.0.1:1")
@@ -158,6 +170,7 @@ func checkoutCopy(t *testing.T, admin *pgx.Conn, f *fakeCopy, scenario string, c
 		f.during = cancel
 	default:
 		w := f.m.Workflows[0]
+		placed := make(chan struct{}, 1)
 		server := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != w.StartPath {
 				http.NotFound(res, r)
@@ -177,12 +190,26 @@ func checkoutCopy(t *testing.T, admin *pgx.Conn, f *fakeCopy, scenario string, c
 				return
 			}
 			_, _ = fmt.Fprint(res, "<p>Order confirmed</p>")
+			select {
+			case placed <- struct{}{}:
+			default:
+			}
 		}))
 		t.Cleanup(server.Close)
 		f.during = func() {
-			cmd := exec.CommandContext(ctx, "node", "../../../runner/scripts/checkout.mjs", server.URL, w.StartPath, w.Expect[0])
-			output, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(output))
+			if os.Getenv("AF_CHECKOUT_MANUAL") == "1" {
+				t.Logf("Open %s%s and click Place order once within 3 minutes.", server.URL, w.StartPath)
+				select {
+				case <-placed:
+					server.Close()
+				case <-time.After(3 * time.Minute):
+					t.Fatal("No order was placed within 3 minutes.")
+				}
+			} else {
+				cmd := exec.CommandContext(ctx, "node", "../../../runner/scripts/checkout.mjs", server.URL, w.StartPath, w.Expect[0])
+				output, err := cmd.CombinedOutput()
+				require.NoError(t, err, string(output))
+			}
 			result := passing(w.Name)
 			result.Steps = []string{"Open /checkout and press Place order once.", "The page showed Order confirmed."}
 			f.results = []env.WorkflowResult{result}
@@ -192,7 +219,7 @@ func checkoutCopy(t *testing.T, admin *pgx.Conn, f *fakeCopy, scenario string, c
 			rule := &f.asked.Invariants[0]
 			if rule.Violated() {
 				require.Len(t, rule.Rows, 1)
-				rule.Note = fmt.Sprintf("Checkout showed success, but the database saved %s orders instead of one. Run the command below from the antifailure/antifailure repository root with Docker running, Go 1.26 and Node 24 installed.", rule.Rows[0][0])
+				rule.Note = fmt.Sprintf("Checkout showed success, but the database saved %s orders instead of one.", rule.Rows[0][0])
 			}
 		}
 	}

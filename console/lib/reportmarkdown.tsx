@@ -10,7 +10,7 @@
 // console.
 
 import { Fragment, type ReactNode } from "react";
-import { parseReport, segments } from "@/lib/reportblocks";
+import { detailParts, parseReport, segments } from "@/lib/reportblocks";
 
 const codeClass =
   "rounded bg-[color:var(--color-ink)]/[0.06] px-1 py-0.5 font-mono text-[12px] text-ink";
@@ -102,11 +102,15 @@ export function ReportMarkdown({ source }: { source: string }): ReactNode {
                 <Inline text={b.summary} />
               </summary>
               <div className="mt-2 space-y-1 font-mono text-[12px] text-muted">
-                {b.lines.map((l, li) => (
-                  <div key={li}>
-                    <Inline text={l} />
-                  </div>
-                ))}
+                {detailParts(b.lines).map((part, li) =>
+                  Array.isArray(part) ? (
+                    <ReportMarkdown key={li} source={part.join("\n")} />
+                  ) : (
+                    <div key={li}>
+                      <Inline text={part} />
+                    </div>
+                  ),
+                )}
               </div>
             </details>
           );

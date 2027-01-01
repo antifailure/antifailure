@@ -77,7 +77,7 @@ func (r Run) Markdown() string {
 // A task and a rule belong to the same run, not necessarily to each
 // other. The database is read after all the tasks have finished.
 func (r Run) appAndDatabase() string {
-	tasks, rules := max(r.Declared, len(r.Workflows)), max(r.DeclaredRules, len(r.Invariants))
+	tasks, rules := max(r.Declared, len(r.Workflows)), max(r.DeclaredRules, len(r.Invariants)+r.EffectsPassed+r.EffectsFailed+r.EffectsUnknown)
 	if rules == 0 || tasks == 0 {
 		return ""
 	}
@@ -87,7 +87,7 @@ func (r Run) appAndDatabase() string {
 		fmt.Fprintf(&b, "| %s | %d | %d | %d |\n", label, passed, failed, total-passed-failed)
 	}
 	row("App", tasks, len(r.workflowsWith(VerdictPass)), len(r.workflowsWith(VerdictFail)))
-	row("Database", rules, r.invariantsHeld(), r.InvariantsViolated())
+	row("Database", rules, r.invariantsHeld()+r.EffectsPassed, r.InvariantsViolated()+r.EffectsFailed)
 	b.WriteString("\n")
 	return b.String()
 }
@@ -426,7 +426,7 @@ func (r Run) workflowSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
 	b.WriteString("\n")
-	showPassed := r.InvariantsViolated() > 0
+	showPassed := r.InvariantsViolated()+r.EffectsFailed > 0
 	for _, w := range r.Workflows {
 		if len(w.Steps) == 0 || (w.Verdict == VerdictPass && !showPassed) {
 			continue
@@ -481,6 +481,8 @@ func (r Run) violated(i Invariant, since string) string {
 		// check that was given a fair chance from one read once and found wrong.
 		fmt.Fprintf(&b, "**Data rule %s does not hold after %s (%d checks).**",
 			codeSpan(i.Name), FormatWait(i.Waited), i.Attempts)
+	} else if r.ReplaySummary != "" {
+		fmt.Fprintf(&b, "**Failed database check:** %s", codeSpan(i.Name))
 	} else {
 		fmt.Fprintf(&b, "**Data rule %s does not hold.**", codeSpan(i.Name))
 	}
@@ -496,9 +498,7 @@ func (r Run) violated(i Invariant, since string) string {
 		fmt.Fprintf(&b, "The database said: %s\n\n", prose(i.WatchError))
 	}
 	if i.WithheldRows > 0 {
-		if r.ReplayCommand != "" {
-			b.WriteString(i.rowCountSentence() + "\n\n")
-		} else {
+		if r.ReplayCommand == "" {
 			b.WriteString(i.RowSummary() + "\n\n")
 		}
 	} else {
@@ -509,15 +509,11 @@ func (r Run) violated(i Invariant, since string) string {
 
 // RowSummary describes the sample without treating the sample size as a total.
 func (i Invariant) RowSummary() string {
-	return i.rowCountSentence() + " Run `af ci` locally on this commit to see the rows."
-}
-
-func (i Invariant) rowCountSentence() string {
 	count := plural(RowCount(i.Rows, i.WithheldRows), "row", "rows")
 	if i.More {
 		count = "more than " + count
 	}
-	return "The query returned " + count + "."
+	return "The query returned " + count + ". Run `af ci` locally on this commit to see the rows."
 }
 
 // invariantSection is the invariants that held. The others are above the fold.

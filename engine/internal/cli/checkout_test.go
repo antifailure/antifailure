@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -54,4 +55,20 @@ func TestCheckoutCancelledBeforeData(t *testing.T) {
 	require.Contains(t, out.Run.Comment(), "Database check paid did not run: The run was cancelled.")
 	require.Contains(t, out.Run.Comment(), "| Database | 0 | 0 | 1 |")
 	require.True(t, f.didIt("down"))
+}
+
+func TestCheckoutUnconfirmedMigration(t *testing.T) {
+	out := checked{}
+	out.UpErr = aferrors.Coded(aferrors.AFRUN005, "service", "web migration", "code", "timed out")
+	out.explainMissingData(t.Context(), newFakeCopy().m, false)
+	require.Equal(t, "Startup stopped while the database change was running.", out.Run.Unfinished[0].Reason)
+}
+
+func TestCheckoutRequiredEffects(t *testing.T) {
+	f := newFakeCopy()
+	f.asked.Invariants = []env.InvariantResult{{Name: "paid", Held: true}}
+	f.asked.MustHappen = []env.MustHappenResult{{Name: "saved"}, {Name: "charged", Happened: true}, {Name: "sent", NotJudged: "only some workflows ran"}}
+	out, _ := afCI(t, t.Context(), f)
+	require.Contains(t, out.Run.Comment(), "| Database | 2 | 1 | 1 |")
+	require.Contains(t, out.Run.Comment(), "only some workflows ran")
 }
