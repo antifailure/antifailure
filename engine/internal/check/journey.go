@@ -89,15 +89,16 @@ func observe(body string, b branch) ([]observation, string) {
 	if len(body) > 16384 || json.Unmarshal([]byte(body), &history) != nil || len(history) != len(b.path)+1 {
 		return nil, "missing or malformed journey evidence"
 	}
+	var lastTick uint16
 	for i, o := range history {
 		if !o.valid() {
 			return nil, fmt.Sprintf("invalid observation at step %d", i)
 		}
-		if i > 0 {
-			before, known := history[i-1].State["tick"]
-			if known && o.State["tick"] < before {
+		if tick, observed := o.State["tick"]; observed {
+			if tick < lastTick {
 				return nil, fmt.Sprintf("clock moved backwards at step %d", i)
 			}
+			lastTick = tick
 		}
 		if i < len(b.before) {
 			prev := b.before[i]

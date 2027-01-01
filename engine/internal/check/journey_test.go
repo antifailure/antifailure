@@ -292,3 +292,20 @@ func TestServiceJourneyEvidenceOrder(t *testing.T) {
 		require.ElementsMatch(t, []string{"inspect-write", "inspect-worker"}, actions)
 	}
 }
+
+func TestJourneyClockAcrossMissingObservations(t *testing.T) {
+	const first = `[{"facts":["ready"],"offers":["wait"],"state":{"tick":10}},`
+	const gap = `{"facts":["ready"],"offers":["wait"]},`
+	const blocked = `{"facts":["unavailable"],"verdict":"blocked"}]`
+	const reversed = `{"facts":["unavailable"],"state":{"tick":0},"verdict":"blocked"}]`
+	b := branch{path: []string{"wait"}}
+	history, why := observe(first+blocked, b)
+	require.Empty(t, why)
+	require.Equal(t, VerdictBlocked, history[1].Verdict)
+	require.Nil(t, history[1].State)
+	_, why = observe(first+reversed, b)
+	require.Equal(t, "clock moved backwards at step 1", why)
+	b.path = append(b.path, "wait")
+	_, why = observe(first+gap+reversed, b)
+	require.Equal(t, "clock moved backwards at step 2", why)
+}
