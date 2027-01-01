@@ -12083,11 +12083,22 @@ without another delivery. One delivery is required. A different source,
 missing delivery or duplicate fails. An unreadable or ambiguous source,
 stalled queue or remaining work after 64 actions blocks the check.
 
+A worker that starts and exits with an error fails the check. The engine
+reads the view once more to capture any delivery the worker committed.
+A command that cannot start blocks the check.
+
+After an interruption, running ` + "`" + `af test --only order-delivery` + "`" + ` again on
+the same copy starts a new inspection. It can pass if the worker already
+committed the notification. The view cannot recover the earlier exit
+status. Running ` + "`" + `af test --scope app` + "`" + ` again can submit the order a second
+time. Neither command resumes a checkpointed journey.
+
 The decision file stores counts and fingerprints of the slot and the
 PostgreSQL view definitions. Replay follows nested views recorded in
 the PostgreSQL catalog and compares their definitions even when counts
 match. Changes inside functions can escape this comparison. Replay
-rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
+rebuilds the copy and repeats the decisions. Counts alone cannot prove who received a delivery.
+A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
