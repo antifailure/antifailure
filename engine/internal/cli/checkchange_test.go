@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2220,4 +2221,17 @@ func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
 		require.Equal(t, status != 200, next.skipTraffic != "")
 		require.Contains(t, run.Decisions[1].Why, "alternative 1")
 	}
+}
+
+func TestAlternativeReasonIdentifiesViewWithoutAddress(t *testing.T) {
+	reason := func(path string) string {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run}
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
+		tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200, Destination: id}}}, false)
+		require.Equal(t, "the task offered another named view, destination "+id, run.Decisions[0].Why)
+		return run.Decisions[0].Why
+	}
+	require.NotEqual(t, reason("/maps"), reason("/places"))
 }

@@ -114,6 +114,9 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 			if j.Parent > 0 {
 				reason = fmt.Sprintf("alternative %d offered another named view", j.Parent)
 			}
+			if j.Destination != "" {
+				reason += ", destination " + j.Destination
+			}
 			outcome := "no response"
 			if j.Status > 0 {
 				outcome = fmt.Sprintf("HTTP %d", j.Status)
