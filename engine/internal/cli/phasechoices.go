@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -32,12 +33,16 @@ func (t runTree) setup(pgurl bool) bool {
 // missing observations. Only the optional timing comparison can fall away.
 type phaseWork struct {
 	monitor, mask, drive, recordVisits bool
+	explore, compare, access           bool
 	migrate, load, faults              bool
 }
 
 func (t runTree) work(throwaway bool) phaseWork {
 	p := t.plan
 	work := phaseWork{
+		explore:      t.run.Exploration != nil,
+		compare:      p.App && len(p.Only) == 0,
+		access:       p.App && len(p.Only) == 0 && env.HasAccessProbes(t.manifest),
 		monitor:      p.App && len(p.Only) == 0,
 		mask:         p.Masking,
 		drive:        p.App && (!throwaway || t.run.Declared > 0 || len(t.manifest.Invariants) > 0),
@@ -45,6 +50,15 @@ func (t runTree) work(throwaway bool) phaseWork {
 		migrate:      p.Migration,
 		load:         p.Load && !p.AutomaticLoad,
 		faults:       p.Faults,
+	}
+	if work.explore {
+		t.choose("Explore configured goals before checking writes", "the browser may submit a form that changes the data")
+	}
+	if work.migrate {
+		t.choose("Rehearse migrations", "the database needs to accept the selected changes")
+	}
+	if work.faults {
+		t.choose("Reserve fault injection for last", "the earlier measurements need an undisturbed copy")
 	}
 	if work.monitor {
 		t.choose("Watch services during the run", "a successful client response can hide a service restart")
@@ -83,4 +97,28 @@ func (t runTree) afterChecks(next followUp, results []check.Result, stopped bool
 		t.choose("Read query statistics after command checks", reason)
 	}
 	return next
+}
+
+// trafficReason uses observations from the phases that finish after the
+// command batch. Only the optional comparison depends on this decision.
+func (t runTree) trafficReason(next followUp, faults, interfaceFailed bool) string {
+	if next.skipTraffic != "" || !t.plan.AutomaticLoad {
+		return next.skipTraffic
+	}
+	reason := ""
+	switch {
+	case faults:
+		reason = "this run includes faults, which only hit the new copy"
+	case t.run.Migration != nil && t.run.Migration.Interrupted:
+		reason = "the migration rehearsal was interrupted"
+	case interfaceFailed:
+		reason = "the interface check could not finish"
+	case t.run.Verification != nil && t.run.Verification.Unavailable != "":
+		reason = "the starting data could not be verified"
+	default:
+		t.choose("Compare page timings", "the copy is ready for the optional traffic comparison")
+		return ""
+	}
+	t.choose("Skip the optional traffic comparison", reason)
+	return reason
 }

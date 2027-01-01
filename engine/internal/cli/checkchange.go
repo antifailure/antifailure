@@ -914,7 +914,7 @@ func runPhases(
 
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
-	if run.Exploration != nil {
+	if work.explore {
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
@@ -930,7 +930,7 @@ func runPhases(
 	// differential has observations to assess, and it is what turns that
 	// differential from a reader with no producer into a live check. Off entirely
 	// when no fixtures are declared, which is every manifest that has not opted in.
-	if plan.App && whole && env.HasAccessProbes(m) {
+	if work.access {
 		_ = rec.Run("access-probes", func() error {
 			e.Out.Section("Checking who can open which records")
 			accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
@@ -1082,7 +1082,7 @@ func runPhases(
 	// Read the complete decision stream after load, while the sidecar is still
 	// running. A bounded or early snapshot can report a clean run despite outbound
 	// behavior that occurred under load.
-	if plan.App && whole {
+	if work.compare {
 		held := &heldBaseline{changeReader: log, schema: records.schema}
 		if early != nil {
 			held.changeReader = early
@@ -1189,10 +1189,8 @@ func runPhases(
 	}
 	// Use only time left after all configured checks. Faults hit this copy
 	// and not the one it is compared with, so after them its times say nothing.
-	if next.skipTraffic != "" {
-		skipPages(out, next.skipTraffic)
-	} else if plan.AutomaticLoad && faults {
-		skipPages(out, "this run includes faults, which only hit the new copy")
+	if why := tree.trafficReason(next, faults, inspected.err != nil); why != "" {
+		skipPages(out, why)
 	} else if plan.AutomaticLoad {
 		_ = rec.Run("load", func() error {
 			in := env.PageCheck{URL: run.URL, Visits: &visits}
@@ -1205,7 +1203,7 @@ func runPhases(
 	}
 
 	// Include outbound calls from the last checks and the interface copy.
-	if plan.App && whole {
+	if work.compare {
 		ds, _, dErr := log.decisions(ctx)
 		ds = append(ds, inspected.decisions...)
 		if outside != nil {
