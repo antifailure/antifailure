@@ -486,7 +486,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 | --- | --- | --- | --- |
 | `dir` | string | **yes** | Directory of .sql files, relative to the repository root, applied in filename order. A directory of numbered files such as 0042_add_index.sql is also recognised without this key when no tool is; declaring it removes the guess. Max length 512. |
 | `format` | `sql` | no | How the files are read. Only sql exists. Defaults to `sql`. |
-| `table` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried. Max length 128, matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`. |
+| `table` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried. Max length 128, matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`. |
 
 ## Mobile application
 
@@ -588,7 +588,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | `load_regression` | `ignore`, `warn`, `fail` | no | A load threshold from the load block being exceeded. Defaults to `warn`. |
 | `masking` | `ignore`, `warn`, `fail` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to `fail`. |
 | `migration_failed` | `ignore`, `warn`, `fail` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to `fail`. |
-| `migration_lint` | `ignore`, `warn`, `fail` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to `warn`. |
+| `migration_lint` | `ignore`, `warn`, `fail` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to `warn`. |
 | `migration_lock` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | `migration_rewrite` | `ignore`, `warn`, `fail` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to `warn`. |
 | `must_happen` | `ignore`, `warn`, `fail` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to `warn`. |

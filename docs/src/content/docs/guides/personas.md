@@ -61,6 +61,24 @@ provider to `capture` in the [network rules](/docs/concepts/egress).
 A workflow always names a test user. For a public page, use one with `login: none`. No
 account is created for it.
 
+### How a sign in is judged
+
+A field is found by its label, its placeholder, its title or its `name`. A form with a
+label and a button such as *Sign in* or *Continue* is tried before one that only asks
+for an address.
+
+A sign in is refused in two cases:
+
+- The server answered the request that carried the password or the code with a status from
+  400 to 499, and the form is still there after a real wait.
+- The page where the workflow starts leads to the same sign in form again.
+
+In every other case the words on the page decide, such as *Sign out*, *Dashboard* or
+*Invalid password*. When the form is still there although a word says that the user is signed
+in, the report says so. A workflow that starts on the page with the sign in form is judged by
+the words alone, so it can test what a refused sign in looks like. So is one whose user is
+shown a page with a word such as *Sign out* after the button was pressed.
+
 ### `sign_in_path`
 
 The agent looks for a sign in form where the workflow starts, then in the usual places. If
@@ -118,6 +136,16 @@ auth:
       plan: subscription_tier
     timestamps: [created_at, updated_at]
 ```
+
+A new user needs a value in every column that your table requires. When the database refuses
+the user because one is missing, Antifailure fills in what it can tell from the column's name:
+the test user's name for `name` or `username`, `0` for a counter, the current time for
+`created_at` and the like, and `false` for a yes or no. A column such as `is_active` gets
+`true`, so that the user can sign in. Your defaults and triggers come first.
+
+Any other required column stops the run, and the message names it. Examples are a second
+password column, `can_sign_in`, the end of a trial, or the key of a row in another table. Write its value
+under `attributes`, or create the users with a command of your own and `adapter: seed`.
 
 Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
 the generated password fits:

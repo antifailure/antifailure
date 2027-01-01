@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS af_insights_ddl (
   statement  text        NOT NULL,
   started_at timestamptz NOT NULL,
   ended_at   timestamptz,
+  session    text        NOT NULL DEFAULT current_setting('application_name'),
   own_limit  boolean
 );
 CREATE TABLE IF NOT EXISTS af_insights_rewrites (
@@ -75,7 +76,7 @@ LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
   INSERT INTO af_insights_rewrites (table_name, reason, statement)
   VALUES (
-    pg_event_trigger_table_rewrite_oid()::regclass::text,
+    (SELECT relname FROM pg_catalog.pg_class WHERE oid = pg_event_trigger_table_rewrite_oid()),
     pg_event_trigger_table_rewrite_reason(),
     current_query()
   );
@@ -112,6 +113,8 @@ type recordedDDL struct {
 	Statement string
 	MS        float64
 	Finished  bool
+	// Session is the name of the session that sent it.
+	Session string
 	// OwnLimit means that the tool or the migration had set a statement_timeout.
 	OwnLimit bool
 }
@@ -162,7 +165,6 @@ func (c *capture) rewrites(ctx context.Context) []recordedRewrite {
 			return out
 		}
 		r.Reason = rewriteReason(reason)
-		r.Table = bareTable(r.Table)
 		out = append(out, r)
 	}
 	return out
@@ -177,7 +179,7 @@ func (c *capture) ddl(ctx context.Context) []recordedDDL {
 	rows, err := c.conn.Query(ctx, `
 SELECT tag, statement,
        COALESCE(EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000, 0),
-       ended_at IS NOT NULL, COALESCE(own_limit, false)
+       ended_at IS NOT NULL, session, COALESCE(own_limit, false)
 FROM af_insights_ddl
 WHERE statement NOT LIKE '%af_insights_%'
 ORDER BY seq`)
@@ -188,7 +190,7 @@ ORDER BY seq`)
 	var out []recordedDDL
 	for rows.Next() {
 		var d recordedDDL
-		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished, &d.OwnLimit); err != nil {
+		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished, &d.Session, &d.OwnLimit); err != nil {
 			return out
 		}
 		out = append(out, d)
@@ -230,6 +232,8 @@ func (c *capture) timings(ctx context.Context) []StatementTiming {
 			SQL:   normalise(d.Statement),
 			raw:   d.Statement,
 			MS:    d.MS,
+
+			session: d.Session,
 		})
 	}
 	return out

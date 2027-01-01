@@ -28,6 +28,7 @@ CREATEROLE
 cspell
 ctid
 dblab
+dbmate
 dbname
 dedupe
 depguard
@@ -63,6 +64,7 @@ mabl
 millicores
 Momentic
 msys
+multibranch
 ndjson
 neon
 partitionable
@@ -90,6 +92,7 @@ signups
 Sigstore
 sixel
 Souza
+sqlx
 starlight
 subprocessor
 subsetted

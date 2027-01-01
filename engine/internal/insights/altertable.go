@@ -1,0 +1,216 @@
+package insights
+
+import (
+	"slices"
+	"strings"
+)
+
+// One action of an ALTER TABLE, read by where its words stand. A column can be called type,
+// is_default or unique_visitors, and a constraint payments_checkout_id_key, so looking for
+// the words anywhere in the statement finds them inside names.
+
+type alterKind int
+
+const (
+	alterOther alterKind = iota
+	alterAddColumn
+	alterDropColumn
+	alterType
+	alterNotNull
+	alterRenameColumn
+	alterForeign
+	alterCheck
+	alterUnique
+	alterPrimary
+)
+
+type alteration struct {
+	kind   alterKind
+	column string
+	// rest is what comes after the column and the keywords.
+	rest tokenList
+}
+
+func (l tokenList) from(i int) tokenList { return l[min(max(i, 0), len(l)):] }
+
+// altered is the table of an ALTER TABLE and its actions.
+func (l tokenList) altered() (string, []alteration) {
+	if !l.start("ALTER", "TABLE") {
+		return "", nil
+	}
+	table, next := l.name(2)
+	if l.at(next, "*") {
+		next++ // the same as without ONLY
+	}
+	var out []alteration
+	for _, a := range l.from(next).actions() {
+		out = append(out, a.alteration())
+	}
+	return table, out
+}
+
+func (l tokenList) alteration() alteration {
+	column := func(kind alterKind, i int) alteration {
+		if l.at(i, "COLUMN") {
+			i++
+		}
+		for l.at(i, "IF") || l.at(i, "NOT") || l.at(i, "EXISTS") {
+			i++
+		}
+		if i >= len(l) {
+			return alteration{}
+		}
+		return alteration{kind: kind, column: l[i].name, rest: l.from(i + 1)}
+	}
+	switch {
+	case l.start("ADD", "CONSTRAINT"):
+		return l.from(3).constraint()
+	case l.start("ADD"):
+		if a := l.from(1).constraint(); a.kind != alterOther || l.at(1, "EXCLUDE", "USING") || l.at(1, "EXCLUDE", "(") {
+			return a
+		}
+		return column(alterAddColumn, 1)
+	case l.start("DROP") && !l.at(1, "CONSTRAINT"):
+		return column(alterDropColumn, 1)
+	case l.start("RENAME") && !l.at(1, "CONSTRAINT") && !l.at(1, "TO"):
+		return column(alterRenameColumn, 1)
+	case l.start("ALTER") && !l.at(1, "CONSTRAINT"):
+		a := column(alterOther, 1)
+		switch {
+		case a.rest.start("TYPE"):
+			a.kind, a.rest = alterType, a.rest.from(1)
+		case a.rest.start("SET", "DATA", "TYPE"):
+			a.kind, a.rest = alterType, a.rest.from(3)
+		case a.rest.start("SET", "NOT", "NULL"):
+			a.kind = alterNotNull
+		}
+		return a
+	}
+	return alteration{}
+}
+
+// constraint reads a constraint without its name.
+func (l tokenList) constraint() alteration {
+	for _, c := range []struct {
+		words []string
+		kind  alterKind
+	}{
+		{[]string{"FOREIGN", "KEY"}, alterForeign}, {[]string{"CHECK"}, alterCheck},
+		{[]string{"UNIQUE"}, alterUnique}, {[]string{"PRIMARY", "KEY"}, alterPrimary},
+	} {
+		if l.start(c.words...) {
+			return alteration{kind: c.kind, rest: l.from(len(c.words))}
+		}
+	}
+	return alteration{}
+}
+
+// outer leaves out everything in parentheses.
+func (l tokenList) outer() tokenList {
+	var out tokenList
+	depth := 0
+	for i := range l {
+		switch {
+		case l.at(i, "("):
+			depth++
+		case l.at(i, ")"):
+			depth--
+		case depth == 0:
+			out = append(out, l[i])
+		}
+	}
+	return out
+}
+
+// inside is everything up to the parenthesis that closes the one before it.
+func (l tokenList) inside() tokenList {
+	depth := 0
+	for i := range l {
+		switch {
+		case l.at(i, "("):
+			depth++
+		case l.at(i, ")"):
+			if depth--; depth < 0 {
+				return l[:i]
+			}
+		}
+	}
+	return l
+}
+
+var serials = []string{"serial", "bigserial", "smallserial", "serial2", "serial4", "serial8"}
+
+func (a alteration) serial() bool {
+	return len(a.rest) > 0 && !a.rest[0].quoted && slices.Contains(serials, a.rest[0].name)
+}
+
+// refusedWithRows reports whether Postgres refuses the new column on a table with rows.
+func (a alteration) refusedWithRows() bool {
+	o := a.rest.outer()
+	return a.kind == alterAddColumn && o.has("NOT", "NULL") && !o.has("DEFAULT") && !o.has("GENERATED") && !a.serial()
+}
+
+// rewrites reports whether Postgres writes the whole table again to give each row its value.
+func (a alteration) rewrites() bool {
+	o := a.rest.outer()
+	return a.kind == alterAddColumn && (a.serial() || o.has("AS", "IDENTITY") || o.has("STORED"))
+}
+
+// buildsKey reports whether it makes a primary key, and the index of it.
+func (a alteration) buildsKey() bool {
+	return a.kind == alterPrimary && !a.rest.start("USING", "INDEX") || a.kind == alterAddColumn && a.rest.outer().has("PRIMARY", "KEY")
+}
+
+// fillLater is how to add a column with a value per row without one long lock.
+func (a alteration) fillLater() string {
+	const fill = "fill the old rows in small steps in a later migration"
+	switch o := a.rest.outer(); {
+	case o.has("STORED"):
+		return "Postgres has no way to add a stored generated column without this. Add a plain column that the app fills, " +
+			"or work the value out in a view."
+	case o.has("AS", "IDENTITY"):
+		return "Add the column without GENERATED, and " + fill + ". Then make it NOT NULL, and add the rest with ALTER COLUMN ... ADD GENERATED BY DEFAULT AS IDENTITY, with a START WITH above the highest number."
+	}
+	return "Create a sequence, add the column as a plain number, set its default to nextval() of the sequence in a second statement, and " + fill + ". Add NOT NULL after that."
+}
+
+// quiet reports whether a setting of a table can change while people read and write it.
+func (l tokenList) quiet() bool {
+	for _, one := range l.from(2).inside().actions() {
+		if one.at(1, ".") {
+			one = one[2:] // toast.
+		}
+		if len(one) == 0 || !slices.ContainsFunc([]string{"fillfactor", "toast_tuple_target", "parallel_workers", "autovacuum_", "log_autovacuum_", "vacuum_"},
+			func(s string) bool { return strings.HasPrefix(one[0].name, s) }) {
+			return false
+		}
+	}
+	return len(l) > 3 && l.at(len(l)-1, ")")
+}
+
+// alterLock is the lock that the actions need together, and nothing when reads and writes
+// go on beside them.
+func alterLock(all []alteration, l tokenList) string {
+	_, next := l.name(2)
+	if l.at(next, "*") {
+		next++
+	}
+	mode := ""
+	for i, words := range l.from(next).actions() {
+		switch {
+		case words.start("VALIDATE"), words.start("CLUSTER"),
+			(words.start("SET", "(") || words.start("RESET", "(")) && words.quiet(),
+			words.start("ALTER") && words.has("SET", "STATISTICS"):
+		case all[i].kind == alterForeign:
+			if mode == "" {
+				mode = "SHARE ROW EXCLUSIVE"
+			}
+		default:
+			return "ACCESS EXCLUSIVE"
+		}
+	}
+	return mode
+}
+
+// concurrently reports whether the statement lets others go on. An index can have the word in its name.
+func (l tokenList) concurrently() bool { return l[:min(9, len(l))].has("CONCURRENTLY") }

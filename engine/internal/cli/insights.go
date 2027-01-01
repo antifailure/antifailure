@@ -106,6 +106,7 @@ you turned off are listed by name.
 	cmd.Flags().StringVar(&against, "against", "",
 		"Commit of the previous release, overriding antifailure.yaml")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
+	cmd.AddCommand(newInsightsLiveCommand(e))
 	return cmd
 }
 

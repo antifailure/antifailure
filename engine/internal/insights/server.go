@@ -81,7 +81,7 @@ func tokens(sql string) tokenList {
 			for i < len(sql) && (isIdentByte(sql[i]) || sql[i] == '$' || sql[i] >= 0x80) {
 				i++
 			}
-			out = append(out, token{name: strings.ToLower(sql[start:i])})
+			out = append(out, token{name: lowered(sql[start:i])})
 		case strings.IndexByte(" \t\r\n\v\f", c) >= 0:
 			i++
 		default:

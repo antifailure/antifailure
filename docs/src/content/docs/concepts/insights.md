@@ -279,13 +279,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 `LINT-004`, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a `DO` block, a `SELECT`, a renamed table or
+a `COMMIT` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No `lock_timeout`** | If the statement waits for a lock, every later query on that table waits behind it. | Run `SET lock_timeout = '3s'` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint `NOT VALID` and validate it separately. From Postgres 11 a constant `DEFAULT` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an `ACCESS EXCLUSIVE` lock blocks all use of the table. | Add `CHECK (col IS NOT NULL) NOT VALID`, run `VALIDATE CONSTRAINT` separately, then `SET NOT NULL`. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an `ACCESS EXCLUSIVE` lock. `int` to `bigint` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an `ACCESS EXCLUSIVE` lock. `int` to `bigint` is the common case. When a `CHECK` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new `serial`, identity or `STORED` column has a value of its own in every row. Postgres writes the whole table again under an `ACCESS EXCLUSIVE` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without `CONCURRENTLY`** | Blocks every insert, update and delete until the index is built. | `CREATE INDEX CONCURRENTLY`. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without `CONCURRENTLY`** | Takes an `ACCESS EXCLUSIVE` lock on the table, and can wait a long time for it. | `DROP INDEX CONCURRENTLY`. It cannot run inside a transaction. |
 | **Index rebuilt without `CONCURRENTLY`** | `REINDEX` blocks writes to the table for the whole rebuild. | `REINDEX CONCURRENTLY`, from Postgres 12. If it fails, drop the index that ends in `_ccnew` and try again. |
@@ -394,6 +400,86 @@ time of a run.
 
 `--against` changes it for one run.
 
+## What users notice during a migration
+
+A lock is hard to picture. This command shows what your users would notice:
+
+```sh
+af up
+af insights live
+```
+
+It starts the release that runs today on a copy of the database of its own. It opens the
+pages of that release about three times a second, runs your new migrations in the middle, and
+goes on for a few seconds afterwards. The first line is the answer, and the last line repeats
+it with the exit status:
+
+```
+FAILED: Visitors have to wait. /orders stood still for 2.3 seconds while orders was closed.
+The limit is 2.0 seconds.
+```
+
+Below it are the pages that stood still, the ones that failed, the ones that still answered, and the
+tables that were closed, with the line of your migration that closed them when it can be found.
+
+| Exit status | What it means |
+| --- | --- |
+| `0` | No page waited and no table was closed for longer than the limit, or your change has no new migration. |
+| `8` | A page or a table was closed for too long, or a page failed that worked before. |
+| `5` | The migration failed. |
+| `7` | Nobody can tell. The report names the reason. |
+
+The limit is `policy.migration_lock.fail_ms`, which is 2 seconds unless you change it. The whole
+time that a visitor waits longer than usual counts, also the queue after the table is open again.
+When a lock was so close to the limit that it could have been longer, the answer is `7`.
+Antifailure looks at the locks about 20 times a second. So with a limit under 150 milliseconds every
+lock that it sees gives `7`, and a limit of 50 milliseconds or less never passes.
+
+The command opens the start pages of your workflows and the `GET` routes of your `load` block, 10
+pages at most. Choose others with `--route`:
+
+```sh
+af insights live --route /orders --route /products
+```
+
+It does not open a start page that is in `load.unsafe_routes`.
+
+Each page is compared with itself from before the migration. A page that was already slow or
+broken then is not judged, and neither is one that nobody opened while a table was closed.
+
+The locks of your app are not blamed on the migration. Antifailure runs SQL files itself, and
+gives your own migration command the variable `PGAPPNAME`, so that the database shows which
+connections are the migration's. Some tools ignore it and use a name of their own, and a SQL file can
+open another connection, with `dblink` for example. When a table is then closed for too long, nobody
+can tell who did it, and the answer is `7`. A command that ignores the name never passes when its
+tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
+the command changed anything.
+
+The answer is also `7` when the whole file ran together with the part that undoes it, or when
+nothing shows whether your deploy runs what undoes a migration. [Where the migrations are
+found](#where-the-migrations-are-found) lists these cases.
+
+The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
+every other run. The copy and everything else is removed at the end.
+
+What it does not show:
+
+- It is one run on one computer. The times differ from run to run, so a time close to the limit
+  can be over it the next time.
+- Your database copy can be smaller than production, and then a migration is quicker here than
+  it will be there. A copy made from a seed or from a part of your data can show a problem, but
+  it never passes.
+- It only opens pages, as a visitor who is not signed in. It does not save anything, and it does not see
+  pages that need a login. A table that cannot be written to is still reported.
+- A page can answer `200` and show an error. Antifailure only compares the size and the type of the
+  answers. When one of them is very different from the answers before the migration, the answer is `7`,
+  also when it was only different for a moment. A smaller difference is not seen.
+- A page that comes from a cache still answers when the query behind it is broken.
+- It does not count how many people use your app, and production can have slow queries of its own
+  that the migration has to wait for.
+
+It is not part of `af ci`.
+
 ## Slower queries
 
 Antifailure reads the queries your app ran from `pg_stat_statements`, so you do not
@@ -478,9 +564,53 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | Supabase CLI | `supabase/migrations/*.sql` | `supabase_migrations.schema_migrations.version` |
 | Drizzle | the directory beside `meta/_journal.json` | the newest `created_at` in `drizzle.__drizzle_migrations`, or the table `drizzle.config` names |
 | Flyway | `db/migration`, `sql`, or `src/main/resources/db/migration` | `flyway_schema_history.version` |
-| A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
-| A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |
+| golang-migrate, sqlx | the same directories as plain SQL | `schema_migrations.version`, `_sqlx_migrations.version` |
+| dbmate, goose, sql-migrate, node-pg-migrate | the same directories as plain SQL | `schema_migrations.version`, `goose_db_version.version_id`, `gorp_migrations.id`, `pgmigrations.name` |
+| Plain SQL | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
+| A directory you set | `database.migrations.dir` | `database.migrations.table`, or the tables of the three rows above |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Plain SQL runs in the order of the file names. With golang-migrate, sqlx, goose, sql-migrate
+and node-pg-migrate the number in front decides, as in the tools, so `10_items` comes after
+`9_users`. Antifailure recognizes a tool by its lines in the files, which the next paragraph
+names, and otherwise by its history table. A script of your own with a history goes by name,
+whatever the files say. Without lines and without a history, it goes by number when every
+numbered file ends in `.up.sql` or `.down.sql`. In a directory you set, the names always
+decide.
+
+What undoes a migration does not run, because a deploy does not run it either. That is the
+part of a file below dbmate's `-- migrate:down`, goose's `-- +goose Down`, sql-migrate's
+`-- +migrate Down` or node-pg-migrate's `-- Down Migration`, a file that ends in `.down.sql`
+when the same migration has one that ends in `.up.sql`, or a file such as `U2__orders.sql` in
+one of the Flyway directories above. The lines count only when every numbered file in the
+directory has the line for the way forward, such as `-- migrate:up`, and the history table, if
+there is one, has exactly the columns of that same tool. Otherwise the whole file runs, and the
+report says so. sqlx and golang-migrate, for example, send a file with dbmate's lines whole.
+
+To a script of your own such a line is a comment, and a `.down.sql` may be a file like any
+other. So with a history table that is not exactly the one of golang-migrate or sqlx, a
+`.down.sql` runs too, unless your script has passed over one: the base branch has both files of
+a migration, and the history holds only the one that ends in `.up.sql`.
+
+Sometimes nothing shows whether your deploy runs what undoes a migration. Then it is left out,
+and the report names the file and does not say "ready to merge". That is so when
+
+- your script has a history table and the base branch cannot be read,
+- your script writes only numbers down, which does not say which of the two files has run,
+- your script has passed over a `.down.sql`, and your change adds or edits one. The old file can
+  also be merged and not deployed yet, and then the next deploy runs both,
+- node-pg-migrate keeps the history, because how it is started decides about a `.down.sql`,
+- the copy has tables and no history of migrations, although each of these tools keeps one,
+- the copy has a second history next to the one of the tool, or another table with the names of
+  your files in it, also as part of a path, so the one of the tool can be a leftover,
+- there is no history, your change adds a `.down.sql`, and the directory also has numbered
+  files that end in neither `.up.sql` nor `.down.sql`,
+- there is no history, and your change adds the project's first `.down.sql`, for a migration
+  that the base branch already has.
+
+Antifailure sends the SQL itself, so it does not notice when the tool would refuse a file.
+goose and node-pg-migrate, for example, refuse a new file whose number is lower than one
+that has run.
 
 Without a production database, your copy starts empty, so it has no history. Antifailure
 then applies the migrations that your base branch already has first, and tests only the

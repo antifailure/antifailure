@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // What a run tells the control plane about each of its checks, so that the next
@@ -297,8 +299,10 @@ func (r Run) places(f Finding) []string {
 		} else if c != nil && len(c.Kinds) > 0 {
 			return distinct(c.Kinds)
 		}
-	case "egress_surprise", "egress_unsubstituted_credential", "migration_rewrite":
+	case "egress_surprise", "egress_unsubstituted_credential":
 		return strings.Split(f.Where, ", ")
+	case "migration_rewrite":
+		return coverage.SplitNames(f.Where)
 	case "load_regression":
 		if l := r.Load; l != nil && len(l.Regressed) > 0 {
 			return distinct(l.Regressed)

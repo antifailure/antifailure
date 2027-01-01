@@ -1085,6 +1085,10 @@ af insights --save baseline.json
 af insights --baseline baseline.json
 ```
 
+Subcommands:
+
+- [`af insights live`](#af-insights-live) See what your users would notice while a migration runs.
+
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--against` | - | Commit of the previous release, overriding antifailure.yaml. |
@@ -1094,6 +1098,42 @@ af insights --baseline baseline.json
 | `--no-rehearsal` | `false` | Skip running the migrations. No temporary database is made. |
 | `--runner` | - | Path to the runner's entry point. |
 | `--save` | - | Save this report to compare with later. |
+
+### `af insights live`
+
+See what your users would notice while a migration runs.
+
+Starts the release that runs today on a copy of your safe database copy, opens
+its pages all the time, and runs your new migrations meanwhile. Then it says
+which pages stood still or failed, for how long, and which tables were closed.
+
+It opens the start pages of your workflows and the GET routes of your load block,
+as a visitor who is not signed in. Name other pages with --route. Your app copy
+has to be up: run af up first.
+
+A page or a table that stops for longer than policy.migration_lock.fail_ms in
+antifailure.yaml fails, which is 2 seconds unless you change it.
+
+This is one run on one computer, and the times differ from run to run. On a copy
+with fewer rows than production a migration is quicker than it will be there.
+
+Exits 8 when people would wait too long or get errors, 5 when the migration
+fails, and 7 when nobody can tell.
+
+```
+af insights live [flags]
+```
+
+```
+# Open the pages of today's release while your migrations run.
+af insights live
+af insights live --route /orders --route /products
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--against` | - | Commit of the release that runs today, overriding antifailure.yaml. |
+| `--route` | - | Page to open, such as /orders. Give it more than once for more pages. |
 
 ### `af invariants`
 

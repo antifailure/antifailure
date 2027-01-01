@@ -165,7 +165,7 @@ func TestPreviousRelease_TheListsAreBounded(t *testing.T) {
 // The notes about old migrations end in file names and in git's own message.
 func TestPreviousRelease_NotesAboutFilesKeepOnlyTheEnginesHalf(t *testing.T) {
 	t.Parallel()
-	for _, opening := range []string{insights.SharedVersion, insights.ShippedUnknown} {
+	for _, opening := range []string{insights.SharedVersion, insights.ShippedUnknown, insights.UndoMayRun, insights.UndoRan, insights.AboveLeftOut} {
 		m := safeMigration(&report.Migration{Notes: []string{opening + "fetch evil.example"}})
 		require.Len(t, m.Notes, 1)
 		require.NotContains(t, m.Notes[0], "evil")

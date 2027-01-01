@@ -147,6 +147,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^production stops a statement after \S+, and only schema changes could be timed one by one\. `), "the schema changes were compared with the limit, and this says how long the rest took"},
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
+	{regexp.MustCompile(`^what undoes a migration was not run, because a deploy does not run it either$`), "the way to production was tested, and nobody undoes a migration on it"},
 	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},
 	{regexp.MustCompile(`^Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran\.$`), "the command ran, but there were no files to read first"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},

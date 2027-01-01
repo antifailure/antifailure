@@ -13,6 +13,9 @@ import (
 var prefixes = []string{
 	"GITHUB_", "RUNNER_", "CI_", "GITLAB_", "BUILDKITE", "CIRCLE", "TF_BUILD", "JENKINS_",
 	"TEAMCITY_", "BITBUCKET_", "APPVEYOR", "DRONE", "CODEBUILD_",
+	// What somebody tells af where it cannot read the system, and what af tells the checks
+	// it runs. The second one is also the beginning of AF_BRANCH_CHECKOUT.
+	"AF_BASE_BRANCH", "AF_BRANCH",
 }
 
 // Use hides what the CI job says about itself, from this process and from every

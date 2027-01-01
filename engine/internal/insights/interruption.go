@@ -35,6 +35,7 @@ const (
 	copyIO              Interruption = "io"
 	copyResources       Interruption = "resources"
 	UnconfirmedResource Interruption = "unconfirmed_resource"
+	networkTaken        Interruption = "network_in_use"
 	unknownStop         Interruption = "unknown"
 )
 
@@ -48,6 +49,7 @@ var interruptions = map[Interruption]struct{ cause, fix string }{
 	copyIO:              {"The test copy could not read or write its files.", "Check the storage on the test machine and run the check again."},
 	copyResources:       {"The test copy hit a resource limit before the migration finished.", "Check the resource limits on the test machine and run the check again."},
 	UnconfirmedResource: {"Postgres reported a resource limit that the check could not confirm.", strictRule + " Check the test machine and run the check again."},
+	networkTaken:        {"The migration test did not start, because another run may be using its Docker network.", "If no other run is going, find it with docker network ls --filter name=af-rehearse, remove it with docker network rm, and run the check again."},
 	unknownStop:         {"The migration test stopped for a reason this version does not recognize.", "Check the test copy and run the check again."},
 }
 
@@ -227,7 +229,10 @@ func interruption(err error) Interruption {
 	var conn *pgconn.ConnectError
 	var network *net.OpError
 	var state interface{ SQLState() string }
+	var taken networkInUse
 	switch {
+	case errors.As(err, &taken):
+		return networkTaken
 	case errors.As(err, &classified):
 		return classified.reason
 	case errors.As(err, &pg):

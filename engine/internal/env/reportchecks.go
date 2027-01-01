@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -48,8 +49,10 @@ func (o *Orchestrator) beginChecks(commit, base string) CheckRun {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	// "default" is what a checkout on no branch is called.
-	if built := builtBranch(getenv); built != "" && (run.branch == "" || run.branch == "default") {
+	// "default" is what a checkout on no branch is called, and pr:42 is the name of
+	// an environment. The history of the checks goes by branch.
+	unnamed := run.branch == "" || run.branch == codehost.NoBranch || codehost.Read(getenv).NamedAfterNumber(run.branch)
+	if built := builtBranch(getenv); built != "" && unnamed {
 		run.branch = built
 	}
 	run.head, run.trigger = CheckedOut(o.opts.Root), Trigger(getenv)
