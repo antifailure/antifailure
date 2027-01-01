@@ -29,6 +29,7 @@ import { finish, hideSecrets, quiet, type Finished, type Known } from './finish.
 import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
+import { runTestMenu } from './drivers/test-menu.ts';
 import { runDesktop } from './drivers/desktop.ts';
 import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
@@ -159,7 +160,10 @@ async function main(): Promise<number> {
     process.stderr.write('af-runner: expected a job document on standard input\n');
     return 2;
   }
-  const doc = parseJobDocument(raw);
+  const menuMode = process.argv[2] === '--terminal-menu';
+  const doc: JobDocument = menuMode
+    ? { surface: 'terminal', base_url: '', artifacts: '.' }
+    : parseJobDocument(raw);
   useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
@@ -261,7 +265,8 @@ async function main(): Promise<number> {
   // built, and a run that asks for it is refused here rather than returning an
   // empty, misleadingly green result.
   const surface: Surface = doc.surface ?? 'web';
-  let results: WorkflowResult[] = [];
+  const menu = menuMode ? await runTestMenu(raw) : undefined;
+  let results: WorkflowResult[] = menu?.results ?? [];
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;
   let pages: PagesRead | undefined;
@@ -459,7 +464,7 @@ async function main(): Promise<number> {
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.
-  await emit(out);
+  await emit(menu ? { ...out, replay: menu.replay } : out);
   return exitCodeFor([
     ...results.map((r) => r.outcome),
     ...explorations.map((e) => e.outcome),

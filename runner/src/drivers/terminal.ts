@@ -80,6 +80,8 @@ export interface TerminalWorkflow {
 /** What one terminal run needs. */
 export interface TerminalJob {
   readonly workflows: readonly TerminalWorkflow[];
+  /** For menu replay, require the same opening screen before sending a key. */
+  readonly requiredOpening?: string;
   readonly cwd?: string;
   readonly live?: LiveSink;
   /** env is added to the environment every program is started with. The engine
@@ -203,6 +205,9 @@ type LastWord = 'exited' | 'quiet' | 'still-writing';
  *  in the same shape the web driver produces so the counting and the report do
  *  not care which surface a run used. */
 export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
+  if (job.requiredOpening !== undefined && job.workflows.some(workflow => !workflow.screen)) {
+    throw new Error('Menu replay needs a terminal screen. No key was sent.');
+  }
   const sink = job.live ?? nullSink();
   for (const workflow of job.workflows) {
     sink.agent({ id: workflow.name, workflow: workflow.name, surface: 'terminal' }, 'pending');
@@ -240,7 +245,7 @@ async function runOneTerminal(
 
   const cwd = workflow.cwd ?? job.cwd;
   const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide)
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.requiredOpening)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
   const attempt: Attempt = {
@@ -260,7 +265,11 @@ async function runOneTerminal(
     // report's "how to see this yourself" block is skipped entirely when the
     // list is empty, so the reader of a failed check was shown the verdict
     // and no way to reach it.
-    outcome: { ...classified, reproduction: reproduction(workflow, invocation, classified) },
+    outcome: {
+      ...classified,
+      reproduction: job.requiredOpening !== undefined && classified.verdict === 'blocked'
+        ? [] : reproduction(workflow, invocation, classified),
+    },
     steps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
@@ -544,6 +553,7 @@ async function driveOnAScreen(
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
   hide: (text: string) => string = plain,
+  requiredOpening?: string,
 ): Promise<Outcome> {
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
@@ -879,6 +889,11 @@ async function driveOnAScreen(
     }
     return undefined;
   };
+  // Check each post-key screen separately. A confirmation can disappear,
+  // and joining two snapshots can invent a phrase across their boundary.
+  const evidence = (text: string) => requiredOpening === undefined
+    ? [...shown, text].join('\n')
+    : shown.slice(1).find(frame => meetsAll(workflow.expect, frame)) ?? text;
   let judgedFor = 0;
   const lastWord = async (): Promise<LastWord> => {
     for (;;) {
@@ -889,7 +904,7 @@ async function driveOnAScreen(
         judgedFor = lastDataAt;
         await drawn(deadline);
         if (forbiddenIn() !== undefined) return 'quiet';
-        if (!watching && meetsAll(workflow.expect, [...shown, screen.everything()].join('\n'))) return 'quiet';
+        if (!watching && meetsAll(workflow.expect, evidence(screen.everything()))) return 'quiet';
       }
       await sleep(10);
     }
@@ -898,8 +913,9 @@ async function driveOnAScreen(
   await settle(Date.now(), SETTLE_CEILING_MS, true);
   capture();
 
+  const changed = requiredOpening !== undefined && (exited !== undefined || shown[0] !== requiredOpening);
   let ranOutOfTime = false;
-  for (const entry of workflow.input ?? []) {
+  for (const entry of changed ? [] : workflow.input ?? []) {
     if (Date.now() >= deadline) {
       ranOutOfTime = true;
       break;
@@ -925,7 +941,7 @@ async function driveOnAScreen(
   }
 
   let stillWriting = false;
-  if (!exited && !ranOutOfTime) {
+  if (!changed && !exited && !ranOutOfTime) {
     // The last key may have been the one that quits. Give the program the
     // moment it needs to actually go, so a workflow that ends by quitting
     // reports the exit code it chose rather than the signal we sent it.
@@ -945,7 +961,7 @@ async function driveOnAScreen(
   const behind = received - queue.parsedBytes;
   const written = received;
   const everything = screen.everything();
-  const transcript = [...shown, everything].join('\n');
+  const transcript = evidence(everything);
   capture();
   const forbidden = forbiddenIn();
 
@@ -965,6 +981,13 @@ async function driveOnAScreen(
   screen.dispose();
 
   const drew = size.rows + ' by ' + size.cols;
+  if (changed) {
+    return {
+      cause: 'runner-failure',
+      detail: 'The saved menu was not available. No key was sent. Discover the menu again.',
+      output: transcript,
+    };
+  }
   // A forbidden string on any screen the program drew, or in any byte it wrote,
   // is a failure whatever else is true, including a budget that ran out: what
   // was seen was seen.
