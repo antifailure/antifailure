@@ -1,0 +1,77 @@
+"""From the combined repository run AF_BIN=/absolute/path/to/af python3 tools/test_receipts.py."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+runner = Path.cwd() / "runner/src/main.ts"
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    project = root / "receipts"
+    shutil.copytree(Path(__file__).parent / "testdata/receipts", project)
+    mode = project / "mode"
+    mode.write_text("working")
+    for args in [["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Synthetic orders"], ["switch", "-qc", "check-receipts"]]:
+        subprocess.run(["git", *args], cwd=project, check=True)
+    env = dict(PATH=os.environ["PATH"], HOME=directory, AF_ARTIFACTS="local",
+               PLAYWRIGHT_BROWSERS_PATH=str(Path.home()/".cache/ms-playwright"))
+    for case, record, save, expected in [
+        ("blind","blind",True,9),
+        ("noworker","absent",True,8), ("noworker","absent",False,8),
+        ("short","timeout",True,8), ("short","timeout",False,8),
+        ("working","timeout",False,8),
+        ("working","one",True,0), ("working","one",False,0),
+        ("noworker","one",False,8),
+        ("duplicate","one",False,8), ("missing","one",False,8),
+        ("duplicate","two",True,8), ("duplicate","two",False,8),
+        ("missing","zero",True,8), ("working","one",False,0)
+    ]:
+        mode.write_text("working" if case == "short" else case)
+        (project / "timeout-ms").write_text("15" if case == "short" else "1000")
+        path = root / record
+        command = [os.environ["AF_BIN"], "test", "--runner", str(runner), "--scope", "app",
+                   "--attempts", "1", "--concurrency", "1", "-o", "json",
+                   "--save-decisions" if save else "--replay-decisions", str(path)]
+        result = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, timeout=300)
+        print(case, record, result.returncode, result.stdout[:500], result.stderr[-350:], flush=True)
+        if save:
+            data = json.loads(path.read_text())
+            assert data["version"] == 2 and data["browser"] == data["observedBrowser"]
+            if case == "blind":
+                assert data["verdict"] == "blocked"
+            steps = [s for s in data["follow"] if s["action"].startswith("order-receipt:")]
+            print(data["state"], steps, flush=True)
+            if case == "short":
+                assert any("POST 504" in event for event in data["browser"]), data["browser"]
+                assert "no-row" in steps[0]["why"] and "committed" in steps[0]["why"]
+                assert steps[1]["action"].endswith("retry")
+                assert "duplicate, job=2, posts=2, retries=1, rows=1" in steps[2]["why"]
+            else:
+                replies = [" ".join(e.split()[1:3]) for e in data["observedBrowser"] if e.startswith("reply ")]
+                print("Browser responses", replies, flush=True)
+                assert replies == ["GET 200", "POST 303", "GET 200"], replies
+                if case == "noworker":
+                    assert "missing, job=0, posts=1, retries=0, rows=1 (fail)" in steps[1]["why"]
+                    assert data["verdict"] == "fail"
+                if case == "working":
+                    assert "single, job=1, posts=1, retries=0, rows=1" in steps[1]["why"]
+                assert steps[1]["action"].endswith("inspect-write" if case == "missing" else "inspect-worker")
+        assert result.returncode == expected
+        if not save:
+            report = json.loads(result.stdout)
+            comparison = report["comparison"]
+            if record == "absent":
+                assert report["verdict"] == "fail"
+            if record == "one" and case == "noworker":
+                assert "expected single, got missing" in report["firstDifference"]
+            if record == "one" and case == "duplicate":
+                assert "expected single, got duplicate" in report["firstDifference"]
+            if record == "one" and case == "missing":
+                assert "expected write did not happen" in report["firstDifference"]
+            if record == "timeout" and case == "working":
+                assert comparison == "different" and report["verdict"] == "pass", report
+                assert "POST 504" in report["firstDifference"] and "POST 303" in report["firstDifference"]
+                continue
+            assert comparison == ("different" if record == "one" and case != "working" else "Decisions match")
