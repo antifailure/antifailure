@@ -94,8 +94,9 @@ func (t runTree) start() {
 }
 
 type followUp struct {
-	queries bool
-	fresh   bool
+	skipTraffic string
+	queries     bool
+	fresh       bool
 }
 
 func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
@@ -104,6 +105,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 		return next
 	}
 	why := ""
+	uncertain := true
 	switch {
 	case stopped:
 		why = "the task runner stopped"
@@ -124,6 +126,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 			return false
 		})
 	}):
+		uncertain = false
 		why = "a task sent a request that can change data"
 	}
 	if why == "" {
@@ -131,6 +134,10 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	}
 	if len(t.plan.Only) > 0 && t.plan.Feature == "" {
 		return next
+	}
+	if uncertain && t.plan.AutomaticLoad {
+		next.skipTraffic = why
+		t.choose("Skip the optional traffic comparison", why)
 	}
 	if !t.plan.Migration && t.manifest.HasPostgres() && insights.Configure(t.manifest.Insights).Enabled {
 		next.queries = true

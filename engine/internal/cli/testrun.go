@@ -240,7 +240,6 @@ func printPlan(e *Env, p *change.Profile, err error, plan checkPlan) {
 type testDocument struct {
 	Scope     string            `json:"scope,omitempty"`
 	Decisions []report.Decision `json:"decisions,omitempty"`
-	Insights  *report.Insights  `json:"insights,omitempty"`
 	Load      *report.Load      `json:"load,omitempty"`
 	TestJSON
 	// Answer is ready to merge, not ready to merge, or could not tell. Empty for a
@@ -435,7 +434,7 @@ func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {
 	doc := testDocument{
-		Scope: out.Run.Scope, Decisions: out.Run.Decisions, Insights: out.Run.Insights, Load: out.Run.Load,
+		Scope: out.Run.Scope, Decisions: out.Run.Decisions, Load: out.Run.Load,
 		TestJSON: TestJSON{
 			Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
 			Blocked: rep.Blocked, Unverified: rep.Unverified,

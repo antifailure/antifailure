@@ -13,6 +13,8 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+const queryStatistics = "what af insights reads (the slowest queries, queries in a loop and unused indexes)"
+
 // checkPlan is what one run looks at.
 //
 // af ci looks at everything. af test looks at what the change calls for. Every
@@ -143,7 +145,7 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 		cfg := insights.Configure(m.Insights)
 		rehearses := cfg.Enabled && (cfg.MigrationRehearsal || cfg.PlanDiff)
 		if p.Migration = migrates && cfg.Enabled; !p.Migration {
-			skip("what af insights reads (the slowest queries, queries in a loop and unused indexes)",
+			skip(queryStatistics,
 				cfg.Enabled, "there is no migration; a write or failure can still call for query statistics")
 		}
 		if migrates {

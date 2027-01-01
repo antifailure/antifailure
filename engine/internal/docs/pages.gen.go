@@ -98,7 +98,22 @@ workflow ended as ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" 
 
 ## Model key
 
-A model reads the page and decides what a person would do next. You bring your own
+The runner looks at the current page before each step. If the expected text is
+there, it can stop. It uses answers you supplied, required choices and a clear
+button named in the task before asking a model about an unclear step. It stops
+on a server error or if sending a form left the page unchanged.
+
+On a retry the runner repeats a click only when the same page and control
+match the earlier choice. If the page changes, the runner chooses again.
+It does not copy typed values or a passing result from the previous attempt.
+This memory lasts only for this task in this run.
+
+Among independent tasks, the runner starts with pages where the preceding
+task saw a server error, sent a request that could change data or visited
+the page. Pages that match changed files come next. Tasks that depend on
+each other keep their order.
+
+You bring your own
 key, and it stays on your machine. See
 [your own model key](/docs/guides/model-keys).
 
@@ -17948,6 +17963,39 @@ af test --only subscribe  # run one
 | ` + "`" + `surface` + "`" + ` | ` + "`" + `web` + "`" + ` | What the workflow drives. |
 | ` + "`" + `tags` + "`" + ` | none | Labels for people who read the file. No command uses them. |
 
+## Choose what to test
+
+Run ` + "`" + `af test` + "`" + ` to check your change. Use ` + "`" + `af test --scope app` + "`" + ` to run the full
+set of checks even when you changed only a few files. This checks what your
+project describes. It does not mean every page has a test.
+
+To check a feature, give its tasks and checks a common name. For example,
+` + "`" + `af test --scope feature:profile` + "`" + ` runs ` + "`" + `profile` + "`" + `, ` + "`" + `profile-save` + "`" + ` and
+` + "`" + `profile-format` + "`" + `, but not ` + "`" + `profiles` + "`" + ` or ` + "`" + `calendar-open` + "`" + `. Include any setup
+task in the same group. To pick a single exact name, use ` + "`" + `af test --only profile-save` + "`" + `
+instead. Both commands stop with an error if nothing matches, even in a project
+with only command checks. Neither gives a verdict on the whole change.
+
+When a feature runs tasks, all rules about rows that must never exist still
+apply. Name rules about writes you expect with the same prefix, such as
+` + "`" + `profile-saved` + "`" + `. The run checks for that write but does not ask why the
+calendar stayed empty.
+
+## Follow a result
+
+Suppose the page says “saved” but the app wrote two profiles for one person.
+The screen check can pass while the database rule fails. Read the data rules
+as well as the task count. A broken rule, a failed task, a server error or a
+request that can change data makes the run check query statistics on PostgreSQL
+when enabled and run selected commands without reusing saved passes. If the run
+already checks the migration, it reads the queries there instead. A failure
+also stops the optional traffic comparison. It does not cancel a traffic
+test you set up yourself.
+
+Use ` + "`" + `af test -o json` + "`" + ` to see the scope and the reasons for follow-up checks
+in ` + "`" + `decisions` + "`" + `. Version 1 projects need no new settings. Update the runner with
+the program to get the new browser choices.
+
 ## Write a good description
 
 Say what the person wants to do and what they would check. Do not name elements.
@@ -24811,6 +24859,11 @@ nothing.
 Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no app copy.
 
+Use --scope app to check the whole app even when only prose changed.
+Use --scope feature:profile for tasks and checks named profile or starting
+with profile-. It checks all rules against bad data, but only expects new
+rows for rules in that group. It does not judge the whole change.
+
 --only is the quick path. It runs the tasks and checks you name on the app copy
 as it is, and it does not say if the change is ready to merge. If that copy is
 older than the code on disk, one line says so.
@@ -24846,6 +24899,7 @@ af test --only checkout --headed
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
+| ` + "`" + `--scope` + "`" + ` | ` + "`" + `change` + "`" + ` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### ` + "`" + `af token` + "`" + `
 

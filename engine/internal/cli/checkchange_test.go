@@ -2149,3 +2149,25 @@ func TestWholeApplicationKeepsEveryCheck(t *testing.T) {
 	require.True(t, f.didIt("workflows"))
 	require.False(t, f.didIt("load"))
 }
+
+func TestChecksOnlyRejectsAnEmptySelection(t *testing.T) {
+	m := &schema.Manifest{Checks: []schema.Check{{Name: "profile-save", Command: "echo"}}}
+	require.True(t, m.ChecksOnly())
+	for _, opts := range []CheckOptions{{Only: []string{"profile"}}, {Scope: "feature:profiles"}} {
+		_, err := scopePlan(m, opts)
+		require.Error(t, err)
+	}
+	p, err := scopePlan(m, CheckOptions{Scope: "feature:profile"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"profile-save"}, p.Checks)
+}
+
+func TestCopyDecidesWhetherToMeasureTraffic(t *testing.T) {
+	m := &schema.Manifest{Checks: []schema.Check{{Name: "format", Inputs: []string{"src/**"}}}}
+	tree := runTree{checkPlan{AutomaticLoad: true}, &report.Run{}, m}
+	next := tree.afterTasks(&env.TestReport{Invariants: []env.InvariantResult{{Error: "connection closed"}}}, false)
+	require.NotEmpty(t, next.skipTraffic)
+	require.True(t, next.fresh)
+	require.Empty(t, tree.afterTasks(&env.TestReport{}, false).skipTraffic)
+	require.Empty(t, tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Requests: []env.ObservedRequest{{Method: "POST"}}}}}, false).skipTraffic)
+}

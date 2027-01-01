@@ -2537,6 +2537,11 @@ nothing.
 Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no app copy.
 
+Use --scope app to check the whole app even when only prose changed.
+Use --scope feature:profile for tasks and checks named profile or starting
+with profile-. It checks all rules against bad data, but only expects new
+rows for rules in that group. It does not judge the whole change.
+
 --only is the quick path. It runs the tasks and checks you name on the app copy
 as it is, and it does not say if the change is ready to merge. If that copy is
 older than the code on disk, one line says so.
@@ -2572,6 +2577,7 @@ af test --only checkout --headed
 | `--no-cache` | `false` | Run every check again, even when nothing it reads has changed. |
 | `--only` | - | Run only these tasks, by name. |
 | `--runner` | - | Path to the runner's entry point. |
+| `--scope` | `change` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### `af token`
 

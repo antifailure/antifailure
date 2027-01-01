@@ -1,0 +1,36 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ActionTree } from '../src/decisions.ts';
+import { DeterministicPlanner, freshIdentity, type Planner, type Snapshot } from '../src/workflow.ts';
+
+const task = { name: 'profile', description: 'Save my profile.', expect: ['"saved"'] };
+const page: Snapshot = {
+  url: '/profile', title: '', fields: [], controls: ['Apply'], submits: ['Apply'], unnamed: 0, text: '',
+};
+const rules = new DeterministicPlanner(freshIdentity('profile'));
+
+test('retry repeats a matching choice, but a different screen needs a new decision', async () => {
+  const tree = new ActionTree();
+  let calls = 0;
+  const adviser: Planner = { async next() {
+    calls++;
+    return { kind: 'click', control: /^Apply$/, why: 'send' };
+  } };
+  const first = await tree.next(task, page, [], rules, adviser);
+  assert.equal(first.kind, 'click');
+  assert.equal((await tree.next(task, page, [first], rules, adviser)).kind, 'stuck');
+  assert.equal((await tree.next(task, page, [], rules, adviser)).kind, 'click');
+  assert.equal(calls, 1);
+  await tree.next(task, { ...page, text: 'Check changes' }, [], rules, adviser);
+  assert.equal(calls, 2);
+  assert.equal((await tree.next(task, { ...page, text: 'saved' }, [], rules, adviser)).kind, 'done');
+  assert.equal((await tree.next(task, { ...page, status: 503 }, [], rules, adviser)).kind, 'stuck');
+  assert.equal(calls, 2);
+});
+
+test('a named action takes precedence over a model suggestion', async () => {
+  const tree = new ActionTree();
+  const result = await tree.next({ ...task, description: 'Press Apply.' }, page, [], rules,
+    { async next() { throw new Error('unexpected model request'); } });
+  assert.equal(result.kind, 'click');
+});

@@ -87,7 +87,22 @@ workflow ended as `blocked` or `unverified`. See [verdicts](/docs/concepts/verdi
 
 ## Model key
 
-A model reads the page and decides what a person would do next. You bring your own
+The runner looks at the current page before each step. If the expected text is
+there, it can stop. It uses answers you supplied, required choices and a clear
+button named in the task before asking a model about an unclear step. It stops
+on a server error or if sending a form left the page unchanged.
+
+On a retry the runner repeats a click only when the same page and control
+match the earlier choice. If the page changes, the runner chooses again.
+It does not copy typed values or a passing result from the previous attempt.
+This memory lasts only for this task in this run.
+
+Among independent tasks, the runner starts with pages where the preceding
+task saw a server error, sent a request that could change data or visited
+the page. Pages that match changed files come next. Tasks that depend on
+each other keep their order.
+
+You bring your own
 key, and it stays on your machine. See
 [your own model key](/docs/guides/model-keys).
 

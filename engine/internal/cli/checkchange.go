@@ -1025,6 +1025,7 @@ func runPhases(
 	}
 	next := tree.afterTasks(out.Test, out.TestErr != nil)
 	if next.queries {
+		out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
 		_ = rec.Run("query-statistics", func() error {
 			err := steps.readQueries(ctx, run)
 			if err != nil {
@@ -1181,7 +1182,9 @@ func runPhases(
 	}
 	// Use only time left after all configured checks. Faults hit this copy
 	// and not the one it is compared with, so after them its times say nothing.
-	if plan.AutomaticLoad && faults {
+	if next.skipTraffic != "" {
+		skipPages(out, next.skipTraffic)
+	} else if plan.AutomaticLoad && faults {
 		skipPages(out, "this run includes faults, which only hit the new copy")
 	} else if plan.AutomaticLoad {
 		_ = rec.Run("load", func() error {

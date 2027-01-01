@@ -6,6 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
+import { ActionTree } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -484,6 +485,7 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
+  const tree = new ActionTree();
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
   // leaves the steps of the one before it, and those are not on its video.
@@ -566,7 +568,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed, secrets, marks, reader);
+        identity, observed, secrets, marks, reader, tree);
       })();
       let came: { readonly cause: Cause; readonly detail: string };
       let threw = false;
@@ -726,6 +728,7 @@ async function attemptOnce(
   secrets: string[],
   marks: SignInMarks,
   reader: ExpectationReader | undefined,
+  tree: ActionTree,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -812,14 +815,7 @@ async function attemptOnce(
   }
 
   const deterministic = new DeterministicPlanner(identity);
-  // A model reads the page when a key is available, and the deterministic
-  // planner is its fallback rather than its replacement: a model that is
-  // unreachable mid run should not end the workflow, and the shapes every
-  // application shares do not need one.
-  // A personality reaches the model planner as a prompt preamble; the
-  // deterministic fallback stays neutral, which is honest, because without a
-  // model key there is nothing a behavioral lens could act on. So a
-  // personality with no key runs exactly as a neutral run does today.
+  // A model can resolve an ambiguous step. The same rules govern retries.
   const planner: Planner = job.planner
     ?? (job.model
       ? new ModelPlanner(forTask(job.model, workflow), guarded(job.complete), deterministic, assignment, meter, reader)
@@ -830,7 +826,9 @@ async function attemptOnce(
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
-    const action = await planner.next(workflow, snapshot, history);
+    const action = job.planner
+      ? await planner.next(workflow, snapshot, history)
+      : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
     history.push(action);
     switch (action.kind) {
       case 'done':
