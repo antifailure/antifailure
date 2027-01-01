@@ -125,6 +125,7 @@ export function finish(raw: WorkflowResult, known: Known): Finished {
   // does not compile until somebody has said here what happens to it.
   const done: Every<WorkflowResult> = {
     workflow: raw.workflow,
+    scheduling: raw.scheduling ? { start: raw.scheduling.start, rank: raw.scheduling.rank } : undefined,
     personality: raw.personality,
     outcome: {
       verdict: raw.outcome.verdict,

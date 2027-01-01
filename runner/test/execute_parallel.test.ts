@@ -395,6 +395,8 @@ test('the last page chooses the next independent task, without moving a dependen
         });
         return session;
       } });
+      assert.deepEqual(results.find((r) => r.workflow === path.slice(1))?.scheduling, { start: 2, rank: 2 });
+      assert.deepEqual(results[1]?.scheduling, { start: 3, rank: 3 });
       const starts = h.events.filter((s) => s.startsWith('start:'));
       assert.deepEqual(starts.slice(0, 3), ['start:first', 'start:' + path.slice(1), 'start:news']);
       assert.equal(starts.at(-1), 'start:last');
