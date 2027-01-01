@@ -270,3 +270,11 @@ test('a later recovery link cannot replace the required opening action', async (
   assert.equal(action.kind, 'stuck');
   assert.ok(action.missingControl);
 });
+
+test('an explicit purpose can follow the requested recovery link', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 500, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Click Orders to view the receipt.' }, failed, [], rules);
+  assert.equal(action.kind, 'click');
+  assert.equal(action.linkOnly, true);
+  assert.ok(action.control.test('Orders'));
+});
