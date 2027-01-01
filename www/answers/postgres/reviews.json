@@ -613,9 +613,9 @@
   },
   {
     "slug": "errors/invalid-union-order-by-clause",
-    "question": "How do I sort a UNION by a function of the result?",
-    "check": "The outer sort puts ada before Alan and barbara before Grace.",
-    "hash": "70b8aa9c9607d7c8"
+    "question": "Why does ORDER BY 1 work after UNION but ORDER BY lower(name) fail?",
+    "check": "ORDER BY 1 returns all four names. Sorting by lower(name) fails with 0A000 until the sort moves outside the UNION.",
+    "hash": "7bb398021bd1f464"
   },
   {
     "slug": "errors/invalid-value-for-date-format",
@@ -829,9 +829,9 @@
   },
   {
     "slug": "errors/query-returned-more-than-one-row",
-    "question": "How do I detect multiple matches in a PL/pgSQL lookup?",
-    "check": "Without STRICT the block takes 1 despite reporting two matches.",
-    "hash": "065bbbe66df0c249"
+    "question": "Does LIMIT 1 make SELECT INTO STRICT accept a missing row?",
+    "check": "LIMIT 1 picks ID 1 for Ada, but Alan still raises P0002. Without STRICT the same lookup returns NULL.",
+    "hash": "945faad41107c7b5"
   },
   {
     "slug": "errors/query-string-argument-of-execute-is-null",

@@ -5,8 +5,8 @@ message: invalid UNION/INTERSECT/EXCEPT ORDER BY clause
 kind: query
 related: each-union-query-must-have-the-same-number-of-columns, union-types-cannot-be-matched, position-is-not-in-select-list
 ---
-**After a `UNION`, `ORDER BY` only knows the column names of the result. Expressions and functions are not allowed.** Put
-the `UNION` into brackets, select from it, and sort outside.
+**After a `UNION`, sort by output column name or position.** To sort by a new expression like `lower(name)`,
+wrap the `UNION` in a subquery and sort in the outer query.
 
 ```sql setup
 CREATE TABLE users (id integer PRIMARY KEY, name text);
@@ -22,8 +22,17 @@ SELECT name FROM guests
 ORDER BY lower(name);
 ```
 
-At this place the `ORDER BY` belongs to the whole `UNION`, not to the second query. A plain `ORDER BY name` is fine. For
-anything more, go one level out:
+The final `ORDER BY` sorts the whole result. Here `ORDER BY 1` means the first output column, just like
+`ORDER BY name`. It sorts the names as stored, using the column's collation:
+
+```sql works
+SELECT name FROM users
+UNION ALL
+SELECT name FROM guests
+ORDER BY 1;
+```
+
+To ignore case, apply `lower` in the outer query:
 
 ```sql works
 SELECT name FROM (

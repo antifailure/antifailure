@@ -76,6 +76,8 @@ test("a different answer needs another review", () => {
 test("the guide explains the result shown in the saved example", () => {
   const pages = buildPages(root);
   const examples = [
+    ["query-returned-more-than-one-row", /still needs one row/, /picked ID 1 from 2 matches[\s\S]*query returned no rows[\s\S]*result is null: t/],
+    ["invalid-union-order-by-clause", /output column name or position/, /ORDER BY 1;[^;]*ada\s+Alan\s+barbara\s+Grace/],
     ["step-size-cannot-equal-zero", /11 points/, /11\s*\|\s*7\.0+/],
     ["invalid-input-syntax-for-type-boolean", /abbreviations/, /t\s*\|\s*t\s*\|\s*t\s*\|\s*t\s*\|\s*t\s*\|\s*f/],
     ["row-is-too-big", /1,200 readings/, /INSERT 0 1200/],

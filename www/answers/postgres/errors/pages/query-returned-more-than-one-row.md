@@ -27,20 +27,42 @@ SELECT id_of('Ada');
 SELECT id_of('Alan');
 ```
 
-## Do not just remove STRICT
+## What LIMIT 1 changes
 
-The hint offers `LIMIT 1`, and that is the same as removing the word. The function takes the first row that comes and says nothing. For no row, it gives `null`:
+`LIMIT 1` hides extra matches. With `STRICT`, the query still needs one row. For Ada, ordering by ID picks the smaller ID, 1:
 
 ```sql works
 DO $$
 DECLARE result integer;
 BEGIN
-  SELECT id INTO result FROM users WHERE name = 'Ada' ORDER BY id;
-  RAISE NOTICE 'took %, there are %', result, (SELECT count(*) FROM users WHERE name = 'Ada');
+  SELECT id INTO STRICT result FROM users WHERE name = 'Ada' ORDER BY id LIMIT 1;
+  RAISE NOTICE 'picked ID % from % matches', result, (SELECT count(*) FROM users WHERE name = 'Ada');
 END $$;
 ```
 
-An `UPDATE` that uses such a number changes one of two people, and you do not know which.
+For Alan, the same lookup still raises `NO_DATA_FOUND`:
+
+```sql fails
+DO $$
+DECLARE result integer;
+BEGIN
+  SELECT id INTO STRICT result FROM users WHERE name = 'Alan' ORDER BY id LIMIT 1;
+END $$;
+```
+
+Remove `STRICT` and the missing row gives you `NULL` instead:
+
+```sql works
+DO $$
+DECLARE result integer;
+BEGIN
+  SELECT id INTO result FROM users WHERE name = 'Alan' ORDER BY id LIMIT 1;
+  RAISE NOTICE 'result is null: %', result IS NULL;
+END $$;
+```
+
+Without `STRICT`, even an unlimited query keeps only the first match. Without an `ORDER BY`, you cannot rely on which
+Ada it picks. If you mean to update one person, look them up by a unique ID instead of a name.
 
 ## UPDATE is strict without the word
 
