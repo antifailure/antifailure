@@ -259,20 +259,21 @@ spec:
             - name: AF_PROVIDER_KEY_VERSION
               value: {{ .Values.providerKeys.version | quote }}
             {{- end }}
-            {{- if or .Values.workflowModel.endpoint .Values.workflowModel.deployment .Values.workflowModel.existingSecret }}
+            {{- $workflowModel := .Values.workflowModel | default dict }}
+            {{- if or $workflowModel.endpoint $workflowModel.deployment $workflowModel.existingSecret }}
             - name: AF_AZURE_OPENAI_ENDPOINT
-              value: {{ required "workflowModel.endpoint is required" .Values.workflowModel.endpoint | quote }}
+              value: {{ required "workflowModel.endpoint is required" $workflowModel.endpoint | quote }}
             - name: AF_AZURE_OPENAI_DEPLOYMENT
-              value: {{ required "workflowModel.deployment is required" .Values.workflowModel.deployment | quote }}
+              value: {{ required "workflowModel.deployment is required" $workflowModel.deployment | quote }}
             - name: AF_AZURE_OPENAI_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "workflowModel.existingSecret is required" .Values.workflowModel.existingSecret | quote }}
-                  key: {{ .Values.workflowModel.secretKey | quote }}
+                  name: {{ required "workflowModel.existingSecret is required" $workflowModel.existingSecret | quote }}
+                  key: {{ $workflowModel.secretKey | default "AF_AZURE_OPENAI_KEY" | quote }}
             {{- end }}
-            {{- if .Values.workflowModel.dailyLimit }}
+            {{- if $workflowModel.dailyLimit }}
             - name: AF_WORKFLOW_DAILY_LIMIT
-              value: {{ .Values.workflowModel.dailyLimit | quote }}
+              value: {{ $workflowModel.dailyLimit | quote }}
             {{- end }}
             {{- if .Values.websiteAI.existingSecret }}
             - name: AF_CMS_ANTHROPIC_API_KEY
