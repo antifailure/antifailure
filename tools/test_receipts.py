@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as directory:
                    "--save-decisions" if save else "--replay-decisions", str(path)]
         result = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, timeout=300)
         print(case, record, result.returncode, result.stdout[:500], result.stderr[-350:], flush=True)
+        source = json.loads(result.stdout)["evidenceSource"]
+        assert "adapter-reported effects" in source and "direct database" in source, source
         if save:
             data = json.loads(path.read_text())
             assert data["version"] == 2 and data["browser"] == data["observedBrowser"]

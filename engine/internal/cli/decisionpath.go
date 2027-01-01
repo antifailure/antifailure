@@ -154,18 +154,13 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		return replayError(err)
 	}
 	result := "Saved decisions"
+	difference := ""
 	if read != "" {
-		if diff := expected.difference(got); diff != "" {
-			if e.Out.Format == FormatJSON {
-				if err := e.Out.JSON(map[string]string{"comparison": "different", "firstDifference": diff, "verdict": got.Verdict}); err != nil {
-					return err
-				}
-			} else {
-				e.Out.Printf("First difference: %s. App result: %s.\n", diff, got.Verdict)
-			}
-			return replayExit(&replay.Report{Verdict: "FAIL"})
-		}
+		difference = expected.difference(got)
 		result = "Decisions match"
+		if difference != "" {
+			result = "different"
+		}
 	} else if err := got.write(save); err != nil {
 		return replayError(err)
 	}
@@ -173,12 +168,29 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if m.ChecksOnly() {
 		events = len(got.Follow)
 	}
+	source := out.Run.EvidenceSource()
 	if e.Out.Format == FormatJSON {
-		if err := e.Out.JSON(map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}); err != nil {
+		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if difference != "" {
+			summary["firstDifference"] = difference
+		}
+		if source != "" {
+			summary["evidenceSource"] = source
+		}
+		if err := e.Out.JSON(summary); err != nil {
 			return err
 		}
 	} else {
+		if difference != "" {
+			result = "First difference: " + difference
+		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		if source != "" {
+			e.Out.Printf("%s\n", source)
+		}
+	}
+	if difference != "" {
+		return replayExit(&replay.Report{Verdict: "FAIL"})
 	}
 	if m.ChecksOnly() || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
@@ -386,7 +398,7 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
-var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
+var workerFact = regexp.MustCompile(`^(?:adapter-reported effects, )?(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
 
 func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {

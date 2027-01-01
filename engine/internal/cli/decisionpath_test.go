@@ -134,6 +134,7 @@ func TestWorkerObservationReplay(t *testing.T) {
 	}
 	got := file("duplicate, job=2 (fail)")
 	require.Equal(t, "worker observation at follow-up 1: expected single, got duplicate", file("single, job=1 (pass)").difference(got))
+	require.Contains(t, file("adapter-reported effects, single, job=1 (pass)").difference(file("adapter-reported effects, duplicate, job=2 (fail)")), "expected single, got duplicate")
 	require.NotContains(t, file("private@example.test").difference(got), "private")
 	require.Empty(t, got.difference(got))
 }
