@@ -1219,10 +1219,10 @@ export class Session {
         const press = async () => {
           if (linkOnly) {
             if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
-            const target = (await pw.evaluateHandle<Element>(withNames(({ name }, source: string, flags: string) => {
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, source: string, flags: string) => {
               const pattern = new RegExp(source, flags);
               const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
-                .filter((el) => el.checkVisibility() && pattern.test(name(el)));
+                .filter((el) => enabled(el) && el.checkVisibility({ visibilityProperty: true }) && pattern.test(name(el)));
               const link = links[0];
               return links.length === 1 && link && link.origin === location.origin &&
                 !link.hasAttribute('download') ? link : null;
