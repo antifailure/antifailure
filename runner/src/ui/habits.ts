@@ -288,9 +288,12 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         const read = () => boxes.evaluateAll((all) => all.map((e) => { const x = e as HTMLInputElement; return { name: (x.labels?.[0]?.textContent ?? x.name).replace(/\s+/g, ' ').trim().slice(0, 60), v: /^(?:checkbox|radio)$/.test(x.type) ? String(x.checked) : x.value, type: x.type }; }));
         if (await boxes.evaluateAll((all) => all.some((e) => (e as HTMLInputElement).form !== e.closest('form')))) return undefined;
         const was = await read(); if (was.length === 0 || was.length > 30) return undefined;
+        // An edit can remove a preceding form. Its old index must not select a different Save.
+        const owner = await form.elementHandle();
         for (let i = 0; i < was.length; i++) { const w = was[i]!; const b = boxes.nth(i); if (w.type === 'checkbox') await b.setChecked(w.v !== 'true', { timeout: 1_500, force: true }).catch(() => undefined); else if (w.type === 'select-one') await b.evaluate((e) => (e as HTMLSelectElement).options.length).then((n) => b.selectOption({ index: n - 1 })).catch(() => undefined); else if (/^(?:tel|number)$/.test(w.type) && /\d$/.test(w.v)) await b.fill(w.v.replace(/\d$/, (d) => String((Number(d) + 1) % 10)), { timeout: 1_500 }).catch(() => undefined); else if (w.type === 'email' && w.v.includes('@')) await b.fill(`new.${w.v}`, { timeout: 1_500 }).catch(() => undefined); else if (/^(?:text|textarea)$/.test(w.type) && w.v !== '') await b.fill(`${w.v.slice(0, 20)} too`, { timeout: 1_500 }).catch(() => undefined); }
-        const sent = await read(); const before = await text(pw);
-        const save = await saveFor(form); if (!save || !await pressJudged(pw, save, 2_500)) return undefined;
+        const sent = await read(); if (sent.length !== was.length) return undefined;
+        const before = await text(pw);
+        const save = await saveFor(pw, owner); if (!save || !await pressJudged(pw, save, 2_500)) return undefined;
         await pw.waitForLoadState('load').catch(() => undefined); await settle(pw, 5_000, 300);
         const said = newLines(before, await text(pw)); if (!saysSuccess(said)) return undefined;
         await pw.goto(url, { waitUntil: 'load' }); await settle(pw); const now = await read(); if (now.length !== sent.length) return undefined;
