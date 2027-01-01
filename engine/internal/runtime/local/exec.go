@@ -14,6 +14,9 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 )
 
+// ErrProgramNotStarted means Docker rejected the executable before launch.
+var ErrProgramNotStarted = errors.New("the configured program could not start in the service container")
+
 // ExecOutcome is what a command run inside a running container reported.
 type ExecOutcome struct {
 	// ExitCode is the status the command exited with, when it finished.
@@ -133,7 +136,7 @@ func (r *Runtime) ExecInContainer(
 	// The daemon may attach successfully but then fail to launch argv.
 	// Status 127 alone is ambiguous: a real process can return it too.
 	if !started && (exit == 126 || exit == 127) {
-		return ExecOutcome{ImageID: image}, errors.New("the configured program could not start in the service container")
+		return ExecOutcome{ImageID: image}, ErrProgramNotStarted
 	}
 	return ExecOutcome{ExitCode: exit, ImageID: image}, nil
 }

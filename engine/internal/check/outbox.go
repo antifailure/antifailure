@@ -3,10 +3,14 @@ package check
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 )
+
+// ErrWorkerNotStarted distinguishes a refused launch from exit status 127.
+var ErrWorkerNotStarted = errors.New("the delivery command did not start")
 
 // Outbox is one synthetic source event in the application copy. The slot
 // connects the queued work to its consumer and never enters shared output.
@@ -34,6 +38,9 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 	defer cancel()
 	res := r.finish(s, outcome{}, start)
 	res.DirectOutbox = true
+	// Keep the integer report contract. No process status exists until a
+	// worker exits, including when the first inspection finds no pending work.
+	res.ExitCode = -1
 	finish := func(verdict, detail string) Result {
 		res.Verdict = verdict
 		res.Duration = r.now().Sub(start)
@@ -88,12 +95,17 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 		request.Args = append(slices.Clone(s.Args[:len(s.Args)-2]), "deliver", strconv.Itoa(int(state.Slot)))
 		raw := r.runInService(ctx, request)
 		if raw.blocked != "" {
+			res.ExitCode = -1
+			if raw.blocked == ErrWorkerNotStarted.Error() {
+				return finish(VerdictBlocked, raw.blocked)
+			}
 			return finish(VerdictBlocked, "the delivery command did not confirm completion")
 		}
-		res.ExitCode = raw.exitCode
 		if raw.timedOut {
+			res.ExitCode = -1
 			return finish(VerdictFail, "the delivery command timed out")
 		}
+		res.ExitCode = raw.exitCode
 		if raw.exitCode != 0 {
 			// A worker can commit and then exit unsuccessfully. Observe once
 			// without retrying the delivery or hiding the original failure.

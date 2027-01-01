@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -275,6 +276,9 @@ func (s serviceExecer) Exec(
 
 	var out check.Output
 	oc, err := lr.ExecInContainer(ctx, containerID, argv, cwd, timeout, &out)
+	if errors.Is(err, local.ErrProgramNotStarted) {
+		return check.ExecResult{}, check.ErrWorkerNotStarted
+	}
 	if err != nil {
 		return check.ExecResult{}, err
 	}
