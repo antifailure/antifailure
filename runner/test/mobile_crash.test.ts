@@ -76,7 +76,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     settle: { budgetMs: 200, quietMs: 10 },
     workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
-  return { ...r!.outcome, asked, clicks };
+  return { ...r!.outcome, steps: r!.steps, asked, clicks };
 }
 
 const ios = iosPlatform({ udid: 'U', bundleId: 'com.example.shop' });
@@ -135,9 +135,12 @@ test('Android presses the named button once even when the shop stays on screen',
   for (const label of ['Add another', 'Cancel order', 'Place order']) {
     const result = await phone(t, android, shop, { after: { source: shop }, state: 4 }, label, '"Receipt"');
     assert.equal(result.verdict, 'fail');
-    assert.ok(result.reproduction.includes('Press ' + label));
-    assert.match(result.detail, /"Receipt" was not found/);
-    assert.deepEqual(result.clicks, [android.locator(label).value]);
+    assert.deepEqual(result.reproduction, []);
+    assert.equal(result.detail, 'The Android app did not show the expected result.');
+    const { clicks, ...report } = result;
+    assert.ok(!JSON.stringify(report).includes(label));
+    assert.deepEqual(clicks, [android.locator(label).value]);
+
   }
 
   const remaining = ANDROID('Place order');
@@ -174,4 +177,50 @@ test('Android stops checking for a crash when time runs out', async t => {
   });
   assert.equal(result.cause, 'budget-exhausted');
   assert.equal(result.asked.length, 1);
+});
+
+const reopened = { after: { source: ANDROID('The order is on its way') }, state: 4 };
+const shop = { serial: 'S', appPackage: 'com.example.shop' };
+
+test('a recorded Android crash fails even when the app reopens on the expected screen', async (t) => {
+  const calls: string[][] = [];
+  const platform = androidPlatform(shop, async (serial, args) => {
+    calls.push([serial, ...args]);
+    if (args[0] === 'shell') return '1759999999.123456789\n';
+    return '[0,918,com.example.shop,0,IllegalStateException,private message,Checkout.java,23,0]\n';
+  });
+  const r = await phone(t, platform, ANDROID('Pay'), reopened);
+  assert.equal(r.verdict, 'fail', r.detail);
+  assert.equal(r.cause, 'application-error');
+  assert.match(r.detail, /recorded an application crash/);
+  assert.doesNotMatch(JSON.stringify(r), /private message|Checkout/);
+  assert.deepEqual(calls, [
+    ['S', 'shell', 'date', '+%s.%N'],
+    ['S', 'logcat', '-b', 'events', '--uid=1000', '-d', '-T', '1759999999.123456789',
+      '-v', 'raw', '-v', 'printable', 'am_crash:I', '*:S'],
+  ]);
+});
+
+test('another Android process or an unreadable crash log cannot turn a pass into a failure', async (t) => {
+  for (const log of ['[0,918,com.example.shopkeeper,0,Exception,com.example.shop,File,1,0]', '', undefined]) {
+    const platform = androidPlatform(shop, async (_, args) => {
+      if (args[0] === 'shell') return '1759999999.123456789';
+      if (log === undefined) throw new Error('log unavailable');
+      return log;
+    });
+    const r = await phone(t, platform, ANDROID('Pay'), reopened);
+    assert.equal(r.verdict, 'pass', r.detail);
+  }
+});
+
+test('an Android workflow without a launch time never reads a previous crash', async (t) => {
+  let reads = 0;
+  const platform = androidPlatform(shop, async (_, args) => {
+    if (args[0] === 'shell') return '1759999999.%N';
+    reads++;
+    return '[0,918,com.example.shop,0,Exception,message,File,1,0]';
+  });
+  const r = await phone(t, platform, ANDROID('Pay'), reopened);
+  assert.equal(r.verdict, 'pass', r.detail);
+  assert.equal(reads, 0);
 });

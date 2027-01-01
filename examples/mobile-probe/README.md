@@ -134,7 +134,7 @@ points to a port without Appium and checks for a blocked result.
 | Find actions | Read the button names and press the requested one. | Not tested. |
 | Try alternatives | No other route is tried. | Not tested. |
 | Detect a problem | Check the exact receipt text. | Not tested. |
-| Explain it | Report the button and missing text. | Not tested. |
+| Explain it | Report a missing result or crash without sharing screen text. | Not tested. |
 | Replay it | Run the same case from a fresh shop and flag changes. | Not tested. |
 
 The Android driver runs written workflows. It does not explore an app from

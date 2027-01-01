@@ -21,6 +21,7 @@ test('Android: five working and five broken flows, three times', async t => {
       const name = 'round-' + round + '-' + item.name;
       await t.test(name + ' should ' + item.verdict, async t => {
         let screen = '';
+        const targets: string[] = [];
         const [result] = await runMobile({
           serverURL: 'http://127.0.0.1:4723',
           artifacts,
@@ -32,6 +33,10 @@ test('Android: five working and five broken flows, three times', async t => {
               await app.restart(session);
               execFileSync(adbPath(), ['-s', serial, 'shell', 'am', 'start', '-W',
                 '-n', appPackage + '/.ShopActivity', '--ez', 'broken', String(item.injectBug)]);
+            },
+            locator(label) {
+              targets.push(label);
+              return app.locator(label);
             },
             parse(source) {
               screen = source;
@@ -47,10 +52,11 @@ test('Android: five working and five broken flows, three times', async t => {
         previous.set(item.name, observed);
         if (last) assert.equal(observed, last, 'Result changed since the previous round');
         checkOutcome(item.verdict, outcome);
-        assert.ok(steps.includes('Press ' + item.action), steps.join('\n'));
+        assert.deepEqual(targets, [item.action]);
+        assert.ok(steps.includes('Press a control'));
         const receipt = item.injectBug ? item.broken : item.expected;
         assert.ok(screen.includes('text="' + receipt + '"'), 'No receipt showing ' + receipt);
-        if (item.injectBug) assert.ok(outcome.detail.includes(item.expected), outcome.detail);
+        assert.ok(!JSON.stringify(outcome).includes(receipt));
       });
     }
   }

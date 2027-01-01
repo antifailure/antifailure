@@ -59,6 +59,7 @@ export interface MobilePlatform {
   /** ended is whether the application is no longer running. Throws when the driver
    *  cannot say. Absent means nobody can. */
   ended?(session: WebDriverSession): Promise<boolean>;
+  crashed?(session: WebDriverSession): Promise<boolean>;
 }
 
 /** A screen recording in progress. */
@@ -199,6 +200,7 @@ async function runOneMobile(
   const started = Date.now();
   const platform = job.platform;
   const desc = { id: workflow.name, workflow: workflow.name, surface: platform.surface };
+  const android = platform.surface === 'android';
   const steps: string[] = [];
   const record = (text: string, action?: string) => {
     steps.push(text);
@@ -307,9 +309,7 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        const why = platform.surface === 'android' && pressed
-          ? `The last button pressed was "${pressed}".` : action.why;
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, why, steps), settled);
+        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
         break;
       }
 
@@ -361,11 +361,11 @@ async function runOneMobile(
         // looks like the application rejecting a correct answer.
         await session.clear(element);
         await session.sendKeys(element, action.value);
-        record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
+        record(android ? 'Fill a field' : `Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
         pressed = target;
         await session.click(element);
-        record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
+        record(android ? 'Press a control' : `Press ${target}`, action.kind === 'check' ? 'check' : 'click');
       }
       snapshot = await read();
     }
@@ -384,11 +384,24 @@ async function runOneMobile(
   } catch (err) {
     outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
   }
+  // Labels, screen text and Appium errors can contain personal information.
+  if (android) {
+    const messages: Partial<Record<Cause, string>> = {
+      succeeded: 'The Android app showed the expected result.',
+      'expectation-not-met': 'The Android app did not show the expected result.',
+      'application-error': 'The Android app showed an error.',
+      'runner-failure': 'The runner could not complete the Android check. Check Appium and the emulator.',
+      'budget-exhausted': 'The Android check reached its step limit.',
+    };
+    outcome.detail = messages[outcome.cause] ?? 'The Android result could not be verified.';
+  }
   try {
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+    if (session && await platform.crashed?.(session).catch(() => false)) {
+      outcome = { cause: 'application-error', detail: 'The device recorded an application crash during this workflow.' };
+    } else if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
       && !MAY_END.test(pressed) && platform.ended && await stays(async () => !expired() && platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
       outcome = {
         cause: 'application-error',
@@ -396,7 +409,7 @@ async function runOneMobile(
           'which is what an app that crashed looks like.',
       };
     }
-    if (expired()) {
+    if (expired() && outcome.cause !== 'application-error') {
       outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
     }
   } finally {
@@ -416,9 +429,7 @@ async function runOneMobile(
   sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
-    outcome: platform.surface === 'android' && classified.verdict === 'fail'
-      ? { ...classified, reproduction: [...steps.filter(step => !step.startsWith('Type ')), classified.detail] }
-      : classified,
+    outcome: classified,
     steps,
     evidence: { console: [], failed: [], ...(video ? { video } : {}) },
     durationMs: Date.now() - started,
