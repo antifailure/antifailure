@@ -84,22 +84,6 @@ func TestInboxWaitTarget_Neither(t *testing.T) {
 	require.Equal(t, "", to)
 }
 
-func TestRenderSessionHuman(t *testing.T) {
-	b := personas.SessionBundle{
-		Storage: "cookie",
-		Items: []personas.SessionItem{
-			{Kind: "cookie", Name: "sb-abc-auth-token", Value: "COOKIE-VALUE-CANARY"},
-			{Kind: "cookie", Name: "sb-abc-auth-token.0", Value: "ANOTHER-CANARY"},
-		},
-	}
-
-	out := renderSessionHuman("alice", b)
-	require.Equal(t, "A session for alice was made (cookie, 2 items).\nUse -o json to read it.\n", out)
-	require.NotContains(t, out, "COOKIE-VALUE-CANARY")
-	require.NotContains(t, out, "ANOTHER-CANARY")
-	require.NotContains(t, out, "sb-abc-auth-token")
-}
-
 func TestValidateWaitSelector_Conflict(t *testing.T) {
 	err := ValidateWaitSelector("direct@example.com", "alice")
 	require.Error(t, err)

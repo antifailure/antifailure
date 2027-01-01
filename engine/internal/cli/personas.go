@@ -95,9 +95,3 @@ func inboxWaitTarget(ps []schema.Persona, to, persona string) (string, error) {
 	}
 	return "", nil
 }
-
-// renderSessionHuman formats the human readable output for a session bundle.
-// It never includes any item values.
-func renderSessionHuman(name string, b personas.SessionBundle) string {
-	return fmt.Sprintf("A session for %s was made (%s, %d items).\nUse -o json to read it.\n", name, b.Storage, len(b.Items))
-}
