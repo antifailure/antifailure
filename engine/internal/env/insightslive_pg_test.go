@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
@@ -669,6 +670,10 @@ func TestInsightsLive_AFileThatOpensItsOwnSessionIsNotAPass(t *testing.T) {
 			r := newLiveRig(t)
 			at, err := neturl.Parse(r.db.url)
 			require.NoError(t, err)
+			// The server calls itself. In a container its own port is not the one that is open outside.
+			var port string
+			require.NoError(t, r.pool.QueryRow(t.Context(), "SHOW port").Scan(&port))
+			at.Host = net.JoinHostPort("127.0.0.1", port)
 			_, err = r.pool.Exec(t.Context(), fmt.Sprintf(`CREATE TABLE stock (id int); INSERT INTO stock VALUES (1);
 CREATE EXTENSION %s`, name))
 			require.NoError(t, err)
@@ -683,7 +688,7 @@ CREATE FOREIGN TABLE far (id int) SERVER here OPTIONS (table_name 'stock')`,
 					at.Hostname(), at.Port(), strings.TrimPrefix(at.Path, "/"), at.User.Username()))
 				require.NoError(t, err)
 			}
-			r.change(strings.ReplaceAll(sql, "URL", strings.ReplaceAll(r.db.url, "'", "''")))
+			r.change(strings.ReplaceAll(sql, "URL", strings.ReplaceAll(at.String(), "'", "''")))
 			r.app(func(http.ResponseWriter, *http.Request) {})
 			got := r.run(LiveOptions{})
 			require.Equal(t, migratelive.NoResult, got.Status, got.Answer)

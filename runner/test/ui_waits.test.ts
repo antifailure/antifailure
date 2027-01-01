@@ -130,7 +130,7 @@ test('a role and a ticked box stay as they are, and a harmless form beside them 
   assert.deepEqual({ member: got['/api/member'], devices: got['/api/devices'] }, { member: [], devices: [] }, 'nobody loses a right or a warning');
   assert.ok(got['/api/mail']!.includes('["Daily"]'), `the harmless one is sent: ${got['/api/mail']!.join()}`);
   assert.deepEqual(r.findings.filter((f) => f.severity === 'defect').map((f) => `${f.kind} ${f.control ?? ''} ${f.url}`), [], 'and none of it is a fault');
-  assert.ok(r.missing.some((m) => m.includes('"Confirm"') && m.includes('Member') && /stays disabled with what the agents type/.test(m)), `what was not sent is named: ${r.missing.join('\n')}`);
+  assert.ok(r.missing.some((m) => m.includes('"Confirm" on /member') && /stays disabled with what the agents type/.test(m)), `what was not sent is named: ${r.missing.join('\n')}`);
 });
 
 test('what a form is made different with is never a right, an end or a tick that goes away', { timeout: 120_000 }, async () => {
