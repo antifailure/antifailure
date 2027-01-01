@@ -43,7 +43,7 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     case 'done': return task.expect.every((e) => quotedParts(e).length > 0);
     case 'fill': return page.fields.some((f) =>
       action.field.source === anchored(f.name).source && answerFor(task, f.name) !== undefined);
-    case 'check': return page.fields.some((f) => f.required && f.type === 'checkbox' && action.field.test(f.name));
+    case 'check': return page.fields.some((f) => f.required && (f.type === 'checkbox' || f.type === 'radio') && action.field.test(f.name));
     case 'click': {
       if (named.length !== 1 || !action.control.test(named[0]!)) return false;
       const instruction = task.description.trim().split(/[.!?]/, 1)[0]!.toLowerCase();

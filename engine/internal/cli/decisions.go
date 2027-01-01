@@ -84,6 +84,9 @@ func (t runTree) start() {
 		}
 	}
 	t.run.Scope = scope
+	if scope == "change" && t.plan.App && len(t.manifest.Workflows) > 1 {
+		t.choose("Keep all app tasks", "changed files alone cannot rule out effects on other features")
+	}
 	if t.plan.App && !t.manifest.ChecksOnly() {
 		if len(t.manifest.Invariants) > 0 {
 			t.choose("Watch the database while tasks run and check it afterwards", "a screen can show success even when the saved data is wrong")
@@ -103,6 +106,9 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	var next followUp
 	if r == nil && !stopped {
 		return next
+	}
+	if r != nil {
+		t.explainOrder(r.Results)
 	}
 	why := ""
 	uncertain := true
@@ -150,4 +156,27 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 		t.choose("Run checks without using saved passes", why)
 	}
 	return next
+}
+
+// The runner reports dispatch order, not finish times. Translate only known
+// ranks. Never copy task labels, addresses or free text into shared reasons.
+func (t runTree) explainOrder(results []env.WorkflowResult) {
+	reasons := [...]string{
+		"the preceding task saw a server error on its starting page",
+		"the preceding task sent a request that can change data to its starting page",
+		"the preceding task visited its starting page",
+		"its starting page matches a changed file",
+		"it was next in project order among the remaining available tasks",
+	}
+	order := make([]int, len(results))
+	for i, r := range results {
+		if s := r.Scheduling; s != nil && s.Start > 0 && s.Start <= len(results) && s.Rank >= 0 && s.Rank < len(reasons) {
+			order[s.Start-1] = i + 1
+		}
+	}
+	for start, n := range order {
+		if n != 0 {
+			t.choose(fmt.Sprintf("Start task %d in position %d", n, start+1), reasons[results[n-1].Scheduling.Rank])
+		}
+	}
 }
