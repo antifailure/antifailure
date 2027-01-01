@@ -37,3 +37,22 @@ for (const status of [200, 504]) {
     }
   });
 }
+
+test('an ordinary failed write does not automatically resubmit the order', async () => {
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-write-'));
+  try {
+    const [result] = await run({
+      baseURL: BASE, artifacts, personas: [], attempts: 2,
+      workflows: [{ name: 'order', description: 'Read the receipt.', expect: ['"Order received"'] }],
+      open: async () => {
+        const session = new SiteSession({ pages: { start: { url: BASE, status: 504, text: 'Timeout' } } }).asSession();
+        session.reached = () => [{ method: 'POST', path: '/order' }];
+        return session;
+      },
+    });
+    assert.equal(result!.outcome.attempts.length, 1);
+    assert.equal(result!.outcome.verdict, 'fail');
+  } finally {
+    rmSync(artifacts, { recursive: true, force: true });
+  }
+});
