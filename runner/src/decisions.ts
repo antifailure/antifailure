@@ -1,6 +1,59 @@
 import { createHash } from 'node:crypto';
 import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, meetsAll, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
+import { verdictFor, type Cause, type Verdict } from './verdict.ts';
+
+export interface ApprovedChoice {
+  readonly ordinal: number;
+  readonly label: string;
+  readonly count: number;
+  resolve<T extends { label: string }>(visible: readonly T[]): T | undefined;
+}
+
+interface Observation {
+  readonly cause: Cause;
+  readonly detail: string;
+  readonly output: string;
+}
+
+// Each driver opens a fresh session, checks its own safety rules, resolves
+// against live controls and guards the action with DecisionPath before input.
+// Siblings are required checks, not retries: a pass cannot undo a failure.
+export async function exploreControls(
+  surface: string, labels: readonly string[], deadline: number, path: DecisionPath | undefined,
+  drive: (choice: ApprovedChoice, remainingMs: number) => Promise<Observation>,
+): Promise<{ outcome: Observation; controlVerdicts: Verdict[] }> {
+  const controlVerdicts: Verdict[] = [];
+  const blocked = (detail: string, cause: Cause = 'environment-incomplete'): Observation => ({ cause, detail, output: '' });
+  if (labels.length < 2 || labels.length > 8 || new Set(labels).size !== labels.length ||
+      labels.some(label => !label.trim() || [...label].length > 128)) {
+    return { outcome: blocked('Expected two to eight distinct opening choices.'), controlVerdicts };
+  }
+  let worst: Observation | undefined;
+  for (const label of labels) {
+    if (path?.different) break;
+    const remaining = deadline - Date.now();
+    const choice: ApprovedChoice = {
+      label, ordinal: controlVerdicts.length + 1, count: labels.length,
+      resolve(visible) {
+        if (labels.some(name => visible.filter(item => item.label === name).length !== 1)) return;
+        return visible.find(item => item.label === label);
+      },
+    };
+    const result = remaining <= 0 ? blocked('The shared time budget ran out.', 'budget-exhausted') : await drive(choice, remaining);
+    const verdict = verdictFor(result.cause);
+    controlVerdicts.push(verdict);
+    if (!worst || verdict === 'fail' || verdictFor(worst.cause) === 'pass') {
+      worst = { ...result, detail: label + ': ' + result.detail };
+    }
+    path?.platform(surface, 'result', label, result.cause, result.output);
+    if (path?.different || verdict === 'blocked') break;
+  }
+  if (!worst || (controlVerdicts.length < labels.length && worst.cause === 'succeeded')) {
+    worst = blocked('Replay stopped before every approved choice was checked.');
+  }
+  return { outcome: worst, controlVerdicts };
+}
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
 // retry can repeat a choice, never a typed identity or a previous verdict.

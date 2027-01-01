@@ -82,6 +82,7 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
@@ -1194,6 +1195,7 @@ export function finalJudgement(
 /** reproduction turns what the agent did into steps a person can follow. */
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
+  readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
   readonly alternatives?: readonly string[];
   readonly workflow: Workflow;
@@ -1231,6 +1233,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.controlVerdicts ? { controlVerdicts: raw.controlVerdicts } : {}),
     ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
     outcome: {

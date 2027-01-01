@@ -730,6 +730,7 @@ Names are unique across both lists, because a name is what `--only` selects and 
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| `alternative_controls` | list of string | no | Try control and each additional opening menu label in separate processes within one time budget. All must appear exactly once. Require expect and omit input and follow_controls. Min items 1, max items 7. |
 | `args` | list of string | no | The arguments, one per entry. Passed to the program as written and never through a shell, so a space in a value is part of that value and nothing is expanded behind your back. Max items 64. |
 | `budget` | object | no | What this workflow may spend. Only a duration, because the two other things a browser workflow spends do not exist here: there are no steps to count, the keys are written down rather than decided, and no model is asked anything, so there is no cost to cap. |
 | `command` | string | **yes** | The program to run. Resolved against the working directory and the PATH the engine runs with, so `./bin/deploy` and `psql` both work. Min length 1, max length 512. |
@@ -787,8 +788,9 @@ One thing the agents do, written as a goal rather than a script. The runner deci
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| `alternative_controls` | list of string | no | Try control and each additional opening label separately. Requires expect and a driver supporting these choices. This does not reset shared data. Min items 1, max items 7. |
 | `budget` | object | no | What one workflow may spend. `steps` is the most actions one attempt may take: a workflow that uses every step passes if everything it expected is visible on the page it reached, fails if that page answered with an HTTP error, and otherwise ends as blocked with the step budget named. `duration` is the time the whole workflow may take, retries included: a workflow that reaches it is stopped where it is and ends as blocked with the budget named, and no further attempt starts. A blocked workflow is never a partial pass. |
-| `control` | string | no | Select one enabled button by its accessible name on desktop or mobile. Min length 1, max length 128. |
+| `control` | string | no | Select an enabled button by its accessible name. Web requires alternative_controls. Min length 1, max length 128. |
 | `description` | string | **yes** | What a person would do, in sentences. Say the goal and what proves it happened, not the selectors. Min length 10, max length 4000. |
 | `expect` | list of string | no | Observations that must hold for a pass, written as sentences. These are assertions about what the user can see, not about the DOM. Max items 50. |
 | `independent` | boolean | no | Whether this workflow can run at the same time as others. Workflows that share an environment run one at a time unless this says otherwise, because two agents mutating the same data produce failures nobody can reproduce. Defaults to `false`. |

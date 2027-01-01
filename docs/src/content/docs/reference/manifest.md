@@ -341,6 +341,16 @@ single digit beside the approved label. For example, it sends 3 for
 selection. If the opening screen shows text listed in `never`, the
 check fails before sending a menu key. Without further permission, the driver sends no more keys.
 
+To try separate opening choices, use `control: Pickup` and
+`alternative_controls: [Delivery]` with the same `expect` for both.
+The driver starts the program once per label, in the order listed, and
+reads the current digit each time. Every approved label must appear
+exactly once on each opening menu. Only new output counts toward success.
+Choose up to seven extra labels. Omit `input` and `follow_controls`.
+All choices share the time budget, files and services. Restarting the
+program does not reset saved data. Use only disposable programs that are
+safe to run repeatedly. Replay stops before input if the screen changes.
+
 To follow menus in the same process, add `follow_controls: [Index, History]`
 beside `control: Contents`. This is a set of permitted labels, not a script.
 If the next screen offers History and the one after that offers Index,

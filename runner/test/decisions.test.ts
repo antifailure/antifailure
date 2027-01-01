@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTree, DecisionPath } from '../src/decisions.ts';
+import { ActionTree, DecisionPath, exploreControls } from '../src/decisions.ts';
 import { DeterministicPlanner, freshIdentity, type Planner, type Snapshot } from '../src/workflow.ts';
 
 const task = { name: 'profile', description: 'Save my profile.', expect: ['"saved"'] };
@@ -332,4 +332,25 @@ test('a sequence keeps a complete opening label with a purpose phrase', async ()
   assert.equal(action.kind, 'click');
   assert.ok(action.control.test(label));
   assert.ok(!action.control.test('Orders'));
+});
+
+test('a sibling pass cannot erase a failure and no choice runs past the shared budget', async () => {
+  const path = new DecisionPath();
+  const labels = ['Delivery', 'Pickup'];
+  const result = await exploreControls('example', labels, Date.now() + 5000, path, async choice => {
+    assert.equal(choice.ordinal, labels.indexOf(choice.label) + 1);
+    const item = choice.resolve([{ label: 'Delete' }, ...labels.map(label => ({ label }))]);
+    assert.equal(item?.label, choice.label);
+    assert.equal(choice.resolve([{ label: 'Pickup' }]), undefined);
+    const cause = choice.label === 'Delivery' ? 'expectation-not-met' : 'succeeded';
+    return { cause, detail: 'private', output: 'private' };
+  });
+  assert.equal(result.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(result.controlVerdicts, ['fail', 'pass']);
+  assert.doesNotMatch(path.events.join(' '), /Delivery|Pickup|private/);
+  for (const invalid of [labels, ['Pickup', 'Pickup'], Array.from('123456789')]) {
+    const stopped = await exploreControls('example', invalid, invalid === labels ? 0 : Date.now() + 5000,
+      undefined, async () => assert.fail('must not launch'));
+    assert.equal(stopped.outcome.cause, invalid === labels ? 'budget-exhausted' : 'environment-incomplete');
+  }
 });

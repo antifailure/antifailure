@@ -42,6 +42,10 @@ import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts'
 
 const exec = promisify(execFile);
 
+// Register a surface only when its driver enforces every opening choice.
+// Terminal workflows are dispatched separately, even in mixed jobs.
+const supportedControlAlternatives = new Set<Surface>();
+
 
 /** Where an Appium server listens unless a job says otherwise. The port is
  *  Appium's own default, so a server started with no arguments is found. */
@@ -168,6 +172,11 @@ async function main(): Promise<number> {
   }
   if (doc.decisions && !doc.gate && (!doc.surface || doc.surface === 'web')) {
     process.stderr.write('Decision runs need the local network gate.\n');
+    return 2;
+  }
+  if (doc.workflows?.some(w => w.alternativeControls !== undefined) &&
+      !supportedControlAlternatives.has(doc.surface ?? 'web')) {
+    process.stderr.write('This driver does not support alternative_controls. No tasks started.\n');
     return 2;
   }
   useGate(doc.gate);

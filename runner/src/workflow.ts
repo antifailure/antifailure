@@ -22,6 +22,7 @@ import type { Page } from './login.ts';
 /** What a workflow asks for. */
 export interface Workflow {
   readonly control?: string;
+  readonly alternativeControls?: readonly string[];
   readonly name: string;
   readonly description: string;
   readonly persona?: string;

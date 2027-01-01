@@ -78,7 +78,7 @@ func (o *Orchestrator) driveTasks(ctx context.Context, job runnerJob, alternativ
 }
 
 func visitorJourney(m *schema.Manifest, w workflowDoc) bool {
-	if w.surface != "" && w.surface != string(schema.SurfaceWeb) || len(w.Personas) > 0 || w.OpenOnly ||
+	if len(w.AlternativeControls) > 0 || w.surface != "" && w.surface != string(schema.SurfaceWeb) || len(w.Personas) > 0 || w.OpenOnly ||
 		len(w.StartPath) > 80 || !startPage.MatchString(w.StartPath) {
 		return false
 	}

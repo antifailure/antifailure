@@ -205,8 +205,9 @@ type TaskSchedule struct {
 }
 
 type WorkflowResult struct {
-	Scheduling   *TaskSchedule `json:"scheduling,omitempty"`
-	Alternatives []string      `json:"alternatives,omitempty"`
+	ControlVerdicts []string      `json:"controlVerdicts,omitempty"`
+	Scheduling      *TaskSchedule `json:"scheduling,omitempty"`
+	Alternatives    []string      `json:"alternatives,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
@@ -516,10 +517,11 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
-	Control        string `json:"control,omitempty"`
-	Alternatives   bool   `json:"alternatives,omitempty"`
-	DiscoverViews  bool   `json:"discoverViews,omitempty"`
-	defaultPersona bool
+	AlternativeControls []string `json:"alternativeControls,omitempty"`
+	Control             string   `json:"control,omitempty"`
+	Alternatives        bool     `json:"alternatives,omitempty"`
+	DiscoverViews       bool     `json:"discoverViews,omitempty"`
+	defaultPersona      bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
 	// copy on the wire would be a second answer to a question already
@@ -555,13 +557,14 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	FollowControls []string `json:"followControls,omitempty"`
-	Control        string   `json:"control,omitempty"`
-	Name           string   `json:"name"`
-	Command        string   `json:"command"`
-	Args           []string `json:"args,omitempty"`
-	Input          []string `json:"input,omitempty"`
-	Expect         []string `json:"expect"`
+	AlternativeControls []string `json:"alternativeControls,omitempty"`
+	FollowControls      []string `json:"followControls,omitempty"`
+	Control             string   `json:"control,omitempty"`
+	Name                string   `json:"name"`
+	Command             string   `json:"command"`
+	Args                []string `json:"args,omitempty"`
+	Input               []string `json:"input,omitempty"`
+	Expect              []string `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -1219,9 +1222,39 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 	if err != nil {
 		return nil, err
 	}
+	if !job.coveredChoices(report.Results) {
+		return nil, aferrors.Coded(aferrors.AFAGT003, "detail", "the runner did not verify every approved opening choice; use a runner that supports alternative_controls")
+	}
 	report.Duration = o.opts.Clock.Since(started)
 	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// Older runners ignore unknown job fields. A single pass from one of
+// them cannot stand in for all the approved controls.
+func (job runnerJob) coveredChoices(results []WorkflowResult) bool {
+	covered := func(name string, extra []string) bool {
+		if len(extra) == 0 {
+			return true
+		}
+		for _, r := range results {
+			if r.Workflow == name {
+				return r.Outcome.Verdict != "pass" || len(r.ControlVerdicts) == 1+len(extra) && !slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" })
+			}
+		}
+		return false
+	}
+	for _, w := range job.Workflows {
+		if !covered(w.Name, w.AlternativeControls) {
+			return false
+		}
+	}
+	for _, w := range job.Terminal {
+		if !covered(w.Name, w.AlternativeControls) {
+			return false
+		}
+	}
+	return true
 }
 
 // explainAndHide takes the secrets out last, because what was refused is named by its
@@ -1391,8 +1424,9 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 			continue
 		}
 		doc := workflowDoc{
-			Control: w.Control,
-			Name:    w.Name, Description: w.Description, Persona: w.Persona,
+			AlternativeControls: w.AlternativeControls,
+			Control:             w.Control,
+			Name:                w.Name, Description: w.Description, Persona: w.Persona,
 			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
 			OpenOnly:       w.OpensStartPage(),
 			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
@@ -1431,9 +1465,10 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			FollowControls: w.FollowControls,
-			Control:        w.Control,
-			Name:           w.Name, Command: w.Command, Args: w.Args,
+			AlternativeControls: w.AlternativeControls,
+			FollowControls:      w.FollowControls,
+			Control:             w.Control,
+			Name:                w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

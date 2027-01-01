@@ -325,6 +325,9 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 			mode := "serial"
 			if w.Control != "" {
 				mode = "discover control"
+				if len(w.AlternativeControls) > 0 {
+					mode = fmt.Sprintf("try %d choices separately", len(w.AlternativeControls)+1)
+				}
 			}
 			if w.Independent {
 				mode = "parallel"
@@ -355,6 +358,9 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 				how = fmt.Sprintf("on a %d by %d screen", w.Screen.Rows, w.Screen.Cols)
 				if w.Control != "" {
 					how += ", discover menu choice"
+					if len(w.AlternativeControls) > 0 {
+						how += fmt.Sprintf(", try %d choices separately", 1+len(w.AlternativeControls))
+					}
 					if len(w.FollowControls) > 0 {
 						how += fmt.Sprintf(", allow %d later labels", len(w.FollowControls))
 					}

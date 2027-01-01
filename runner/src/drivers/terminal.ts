@@ -34,6 +34,7 @@ import { closeSync, constants, openSync } from 'node:fs';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
+import { exploreControls, type ApprovedChoice } from '../decisions.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { plain } from '../finish.ts';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -53,6 +54,7 @@ export interface TerminalScreen {
  *  output must show for the workflow to have passed. */
 export interface TerminalWorkflow {
   readonly control?: string;
+  readonly alternativeControls?: readonly string[];
   readonly followControls?: readonly string[];
   readonly name: string;
   readonly command: string;
@@ -244,17 +246,34 @@ async function runOneTerminal(
   const invocation = [workflow.command, ...(workflow.args ?? [])].join(' ');
   const changed = job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control,
     workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never,
+    ...(workflow.alternativeControls ? [{ alternatives: workflow.alternativeControls }] : []),
     ...(workflow.followControls?.length ? [[...workflow.followControls].sort()] : []));
   if (!changed) record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
+  let controlVerdicts: WorkflowResult['controlVerdicts'];
+  const explore = async (alternatives: readonly string[]): Promise<Outcome> => {
+    const { control, screen } = workflow;
+    if (!control || !screen || !workflow.expect.length || workflow.input?.length || workflow.followControls?.length) {
+      return { cause: 'environment-incomplete', detail: 'Opening choices require a menu and an expectation without other inputs.', output: '' };
+    }
+    const result = await exploreControls('terminal', [control, ...alternatives],
+      started + (workflow.maxMs ?? DEFAULT_MAX_MS), job.path, async (choice, maxMs) => {
+        record('Try opening choice: ' + choice.label, 'note');
+        return driveOnAScreen({ ...workflow, control: choice.label, maxMs }, screen, cwd,
+          job.env, sink, desc, record, job.hide, job.path, choice);
+      });
+    controlVerdicts = result.controlVerdicts;
+    return result.outcome;
+  };
   const outcome: Outcome = changed
     ? { cause: 'runner-failure', detail: 'The configured terminal goal changed before launch.', output: '' }
+    : workflow.alternativeControls ? await explore(workflow.alternativeControls)
     : workflow.screen
     ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.path)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
-  if (!changed) job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
+  if (!changed && !controlVerdicts?.length) job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,
@@ -264,6 +283,7 @@ async function runOneTerminal(
   sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
+    ...(controlVerdicts ? { controlVerdicts } : {}),
     // The reproduction is filled in here for the same reason the web driver
     // fills in its own: classify() cannot write one, because what a person
     // would have to DO to see this again is a fact about the surface. A
@@ -571,8 +591,9 @@ function menuEntries(screen: string) {
   });
 }
 
-function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>) {
+function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>, opening?: ApprovedChoice) {
   if (new Set(entries.map(entry => entry.key)).size !== entries.length) return undefined;
+  if (opening) return opening.resolve(entries);
   const matches = entries.filter(entry => allowed.has(entry.label));
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -591,6 +612,7 @@ async function driveOnAScreen(
   record: (text: string, action?: string) => void,
   hide: (text: string) => string = plain,
   path?: TerminalJob['path'],
+  opening?: ApprovedChoice,
 ): Promise<Outcome> {
   // A failed exec in a pseudo terminal can look like an application
   // exit. Resolve the program against the same cwd and PATH first.
@@ -917,7 +939,7 @@ async function driveOnAScreen(
   const following = !!workflow.control && !!workflow.followControls?.length;
   // Do not count a receipt that was already on the opening screen.
   const evidence = (current: string) => {
-    if (!following) return [...shown, current].join('\n');
+    if (!following && !opening) return [...shown, current].join('\n');
     // Keep a non-space boundary where unchanged content was removed:
     // whitespace alone would join separate words into a quoted receipt.
     return [...shown.slice(1), current].map((text, frame) => {
@@ -992,7 +1014,7 @@ async function driveOnAScreen(
     if (workflow.control) {
       const allowed = stepsSent ? remaining : new Set([workflow.control]);
       const entries = menuEntries(screen.screen());
-      const choice = menuChoice(entries, allowed);
+      const choice = menuChoice(entries, allowed, opening);
       previousMenu = JSON.stringify(entries);
       if (!choice || seenMenus.has(previousMenu) || stepsSent > 32) {
         blockedMenu = true;
@@ -1001,7 +1023,7 @@ async function driveOnAScreen(
       seenMenus.add(previousMenu);
       remaining.delete(choice.label);
       entry = choice.key;
-      const others = entries.length - 1;
+      const others = entries.length - (opening?.count ?? 1);
       if (others) record(`Other menu entries outside this goal: ${others}.`, 'note');
     }
     if (entry === undefined) break;
@@ -1046,7 +1068,7 @@ async function driveOnAScreen(
     }
   }
 
-  if (!following && !exited && !ranOutOfTime && !path?.different) {
+  if (!(opening && blockedMenu) && !following && !exited && !ranOutOfTime && !path?.different) {
     // The last key may have been the one that quits. Give the program the
     // moment it needs to actually go, so a workflow that ends by quitting
     // reports the exit code it chose rather than the signal we sent it.

@@ -1625,8 +1625,9 @@ func (v *validator) workflows(m *schema.Manifest) {
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		base := fmt.Sprintf("workflows[%d]", i)
-		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || w.Surface == schema.SurfaceWeb) {
-			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Use control only for a desktop or mobile task with a visible button.")
+		v.alternativeControls(base, w.Name, w.Control, w.AlternativeControls, w.Expect)
+		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || w.Surface == schema.SurfaceWeb && len(w.AlternativeControls) == 0) {
+			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Use a visible button. Web tasks also require alternative_controls and expect.")
 		}
 		if names[w.Name] {
 			v.add(base+".name", fmt.Sprintf("Two tasks are both named %q.", w.Name), "")
@@ -1763,6 +1764,10 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 		w := &m.TerminalWorkflows[i]
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
 		approved := map[string]bool{w.Control: true}
+		v.alternativeControls(base, w.Name, w.Control, w.AlternativeControls, w.Expect)
+		if len(w.AlternativeControls) > 0 && len(w.FollowControls) > 0 {
+			v.add(base+".alternative_controls", "Opening choices cannot include later menu steps.", "Omit follow_controls.")
+		}
 		for _, label := range w.FollowControls {
 			if w.Control == "" || strings.TrimSpace(label) == "" || approved[label] {
 				v.add(base+".follow_controls", fmt.Sprintf("Task %q needs distinct menu labels after its opening control.", w.Name), "Set control and list each additional label once.")
@@ -4432,4 +4437,18 @@ func stringSet(names []string) map[string]bool {
 		out[n] = true
 	}
 	return out
+}
+
+func (v *validator) alternativeControls(base, name, control string, labels, expect []string) {
+	if len(labels) == 0 {
+		return
+	}
+	seen := map[string]bool{control: true}
+	for _, label := range labels {
+		if control == "" || len(expect) == 0 || strings.TrimSpace(label) == "" || seen[label] {
+			v.add(base+".alternative_controls", fmt.Sprintf("Task %q needs distinct opening choices and an expectation.", name), "Set control and expect, and list additional labels once.")
+			return
+		}
+		seen[label] = true
+	}
 }

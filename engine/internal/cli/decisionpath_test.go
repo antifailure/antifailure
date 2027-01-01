@@ -536,3 +536,12 @@ func TestRecoveryNotificationDifference(t *testing.T) {
 		require.NotContains(t, trace("private-value").difference(good), "private-value")
 	}
 }
+
+func TestApprovedChoiceReasonsKeepLabelsPrivate(t *testing.T) {
+	r := &env.TestReport{Results: []env.WorkflowResult{{Workflow: "private", ControlVerdicts: []string{"pass", "fail", "PrivateMarker"}}}}
+	tree := runTree{manifest: &schema.Manifest{}, run: &report.Run{}}
+	tree.afterTasks(r, false)
+	require.Len(t, tree.run.Decisions, 2)
+	require.Equal(t, "Task 1 opening choice 2: fail", tree.run.Decisions[1].Action)
+	require.Equal(t, " Task 1, opening choice 1: pass. Task 1, opening choice 2: fail.", replayCoverage(&checked{Test: r}))
+}

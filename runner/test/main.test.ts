@@ -468,3 +468,13 @@ test('missing terminal executable blocks both written screens and discovered goa
     assert.match(result.outcome.detail, /executable/);
   }
 });
+
+test('unsupported drivers cannot ignore approved opening choices', async () => {
+  const { code, stdout, stderr } = await runMain({
+    surface: 'terminal', base_url: 'http://127.0.0.1:1',
+    workflows: [{ name: 'shop', control: 'Pickup', alternativeControls: ['Delivery'], expect: ['Paid'] }],
+  });
+  assert.equal(code, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /does not support alternative_controls/);
+});
