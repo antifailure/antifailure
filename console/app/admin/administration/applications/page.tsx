@@ -161,8 +161,8 @@ export default function ApplicationsPage() {
           }
         />
         <p className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-dim">
-          Marking an application as reviewed doesn’t email the applicant. We automatically
-          delete each application after 180 days, even if nobody has reviewed it.
+          Marking an application as reviewed doesn’t email the applicant. We delete applications
+          during the next cleanup after 180 days, even if nobody has reviewed them.
         </p>
         {state.refreshError ? (
           <p role="alert" className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-fail">
@@ -312,11 +312,11 @@ export default function ApplicationsPage() {
         }}
       >
         <p>
-          This removes the applicant’s name, email and answers from the live database. The operator log
-          keeps only the deletion record and application reference.
+          This deletes the entire application from the live database. You cannot undo this.
         </p>
         <p>
-          You cannot undo this. Backup copies remain until the backups expire.
+          The operator log keeps the reference, who marked the application as reviewed or deleted it,
+          and when. It doesn’t keep the applicant’s answers. Backup copies remain until the backups expire.
         </p>
       </Confirm>
     </AdminPage>

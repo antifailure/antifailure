@@ -68,6 +68,8 @@ import {
  * to tools/sitesmoke/workflows.go in the same commit.
  */
 
+const RETRY = "To avoid a duplicate, retry on this page without reloading or changing your answers.";
+
 const ROLES = [
   { value: "founding_engineer", label: "Founding engineer" },
   { value: "founding_growth", label: "Founding growth" },
@@ -194,21 +196,20 @@ const ApplicationForm = () => {
     } catch {
       setState({
         kind: "failed",
-        message:
-          "We could not connect. Check your connection and try again. Your answers are saved on this page.",
+        message: `Check your connection. We couldn’t confirm your application. ${RETRY}`,
       });
       return;
     }
 
     if (response.status === 429) {
-      setState({ kind: "failed", message: "Wait a minute, then try again." });
+      setState({ kind: "failed", message: `Wait a minute before trying again. ${RETRY}` });
       return;
     }
 
     if (!response.ok) {
       // The server's own sentence when it gave one: its refusals name the
       // field to fix, and a generic message here would hide that.
-      let message = "We couldn’t send your application. Try again in a moment.";
+      let message = `We couldn’t confirm your application. ${RETRY}`;
       try {
         const body = (await response.json()) as { error?: unknown };
         if (typeof body.error === "string" && body.error) message = body.error;
@@ -235,8 +236,7 @@ const ApplicationForm = () => {
     ) {
       setState({
         kind: "failed",
-        message:
-          "We couldn’t tell if your application went through. Your answers are still here. Try again. We won’t count it twice.",
+        message: `We couldn’t tell if your application went through. ${RETRY}`,
       });
       return;
     }
@@ -250,7 +250,7 @@ const ApplicationForm = () => {
           Application received.
         </h3>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
-          Thanks for applying. Our hiring team will review your work in private.
+          Thanks for applying. We’ve saved your application.
         </p>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
           Save this reference. Include it if you contact us about your application or ask us to delete it.
@@ -374,8 +374,8 @@ const ApplicationForm = () => {
 
       <div className="col-span-full mt-2 flex items-end justify-between gap-6 sm:flex-col sm:items-stretch sm:gap-4">
         <p className="max-w-[300px] text-sm leading-[1.5] tracking-tight text-gray-new-30 sm:max-w-full">
-          A person reads your application. We never sell your details or sign you up for a newsletter.
-          We automatically delete your application after 180 days. See our{" "}
+          We never sell your details or sign you up for a newsletter.
+          We delete your application during the next cleanup after 180 days, even if it’s unread. See our{" "}
           <a className={inlineLinkClassName} href="/privacy">
             privacy policy
           </a>

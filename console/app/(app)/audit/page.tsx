@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mutate, query, useApi, usePages } from "@/lib/api";
-import { auditReason } from "@/lib/audit-reason";
+import { auditReason, scheduledSupportEnd } from "@/lib/audit-reason";
+import { when } from "@/lib/format";
 import { debounce } from "@/lib/debounce";
 import { useSessionContext } from "@/components/session";
 import { More } from "@/components/pagination";
@@ -183,7 +184,7 @@ function Audit() {
 
       <Card
         title="Entries"
-        note="Newest first. Filter by any part of an action name."
+        note="Newest first. Search action names only, not reasons. Type “impersonation” for support sessions. Access can expire without a sign-out entry."
         actions={
           <input
             aria-label="Filter by action"
@@ -227,7 +228,8 @@ function Audit() {
                   </thead>
                   <tbody>
                     {rows.map((e) => {
-                      const reason = auditReason(e.detail, e.origin, e.action);
+                      const reason = auditReason(e.detail, e.origin, e.action, e.target_id);
+                      const scheduledEnd = scheduledSupportEnd(e);
                       return (
                         <Row key={e.seq}>
                           <Td label="No." numeric mono>{e.seq}</Td>
@@ -235,6 +237,11 @@ function Audit() {
                             {e.action}
                             {reason ? (
                               <span className="block max-w-[40ch] break-words whitespace-normal font-sans text-[12.5px] text-muted">{reason}</span>
+                            ) : null}
+                            {scheduledEnd ? (
+                              <span className="block whitespace-normal font-sans text-[12.5px] text-muted">
+                                Scheduled end: <time dateTime={scheduledEnd}>{when(scheduledEnd)}</time>
+                              </span>
                             ) : null}
                           </Td>
                           <Td label="Who">{e.actor_label}</Td>

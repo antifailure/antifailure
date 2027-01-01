@@ -553,13 +553,14 @@ function ActAs({
         <span className="font-mono">{org.slug}</span>. You can act on their behalf. You won’t be able to use the operator portal in this browser until you end the support session.
       </p>
       <p className="mt-3 text-[13px] leading-6 text-muted">
-        Before you sign in, we record your email address and reason in the customer’s audit log.
-        Anyone who can read that log can see both.
+        Before you sign in, we record this request in the operator log and the organization’s audit log.
+        Everyone in this organization, including viewers, can see your email and reason in Audit.
+        Ending access won’t undo your changes or erase the records.
       </p>
       <div className="mt-4 grid gap-4">
         <Field
           label="Reason"
-          hint="Explain why you need access in at least eight characters. The customer can see this. Include the ticket number if you have one."
+          hint="Use at least eight characters, not counting spaces at either end. Leave out private ticket details."
         >
           <input
             className={inputClass}
@@ -589,7 +590,7 @@ function ActAs({
             ))}
           </select>
           <span className="mt-1.5 block text-[12px] leading-5 text-dim">
-            Access ends automatically. End the session sooner if you finish early.
+            Access expires automatically. End the session sooner if you finish early.
           </span>
         </div>
       </div>
@@ -692,7 +693,7 @@ function RecentCard({ state }: { state: ImpersonationState }) {
   return (
     <Card
       title="Support session history"
-      note="These records come from the operator log. Each organization can see its own sessions in its audit log."
+      note="Each organization can see its own sessions in Audit. Access can expire without a sign-out entry."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={3} cols={7} />}>
         {(data) => (
