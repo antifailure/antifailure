@@ -4,7 +4,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 server=
 cleanup() {
-    if [[ -n "$server" ]]; then docker rm -f "$server" >/dev/null; fi
+    if [[ -n "$server" ]]; then docker rm -fv "$server" >/dev/null; fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT
