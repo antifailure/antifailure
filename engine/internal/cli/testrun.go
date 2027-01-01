@@ -244,8 +244,9 @@ type testDocument struct {
 	TestJSON
 	// Answer is ready to merge, not ready to merge, or could not tell. Empty for a
 	// run of named workflows.
-	Answer  string `json:"answer,omitempty"`
-	Because string `json:"because,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+	Headline string `json:"headline,omitempty"`
+	Because  string `json:"because,omitempty"`
 	// Findings are the problems no workflow, invariant or check row names.
 	Findings []findingJSON `json:"findings"`
 	// Skipped is what this change did not call for, and NotChecked is what it did
@@ -467,6 +468,9 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 	if answered(out) {
 		a := out.Run.Answer()
 		doc.Answer, doc.Because = a.Says, a.Because
+		if heading := out.Run.Recommendation(); heading != doc.Answer {
+			doc.Headline = heading
+		}
 		doc.NotChecked = append(doc.NotChecked, notChecked(a, clean)...)
 	}
 	return doc
@@ -621,7 +625,7 @@ func printAnswer(e *Env, out *checked, stopped bool) {
 	case answered(out):
 		a := out.Run.Answer()
 		e.Out.Println("")
-		e.Out.Printf("  %s\n", e.Out.S(StyleBold, a.Says))
+		e.Out.Printf("  %s\n", e.Out.S(StyleBold, out.Run.Recommendation()))
 		e.Out.Printf("  %s\n", e.Out.Wrap(a.Because, 2))
 		if gaps := notChecked(a, cleanerFor(e)); len(gaps) > 0 {
 			e.Out.Println("  Not checked:")

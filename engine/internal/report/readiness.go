@@ -38,7 +38,10 @@ func (r Run) readiness() readiness {
 	return ready
 }
 
-// Keep the policy outcome separate from what the engine could observe.
+// Recommendation qualifies the human headline without changing the three
+// readiness values that callers of Answer use.
+func (r Run) Recommendation() string { return r.heading(r.readiness()) }
+
 func (r Run) heading(answer readiness) string {
 	if answer == ready && r.hasAdapterEvidence() {
 		return string(adapterReady)
