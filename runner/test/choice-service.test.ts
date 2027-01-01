@@ -72,3 +72,22 @@ test('a required effect cannot disappear or turn into free text on seal', async 
     assert.doesNotMatch(JSON.stringify([result, path.events]), /private-record/);
   }
 });
+
+test('a refused seal stops further choices without hiding forbidden output', async t => {
+  const server = createServer((req, res) => {
+    res.writeHead(req.url?.endsWith('/open') ? 204 : 412, {
+      'AF-Choice-Copy': req.headers['af-choice-copy'], 'AF-Choice-Digest': 'a'.repeat(64),
+    }).end();
+  });
+  t.after(() => { server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base_url = 'http://127.0.0.1:' + address.port;
+  const result = await withChoiceService({ base_url, choiceService: 'local-v1' }, () =>
+    exploreControls('terminal', ['Pickup', 'Delivery'], Date.now() + 5000, undefined,
+      async () => ({ cause: 'expectation-not-met', detail: 'Forbidden output.', output: '' })));
+  assert.deepEqual(result.controlVerdicts, ['fail']);
+  assert.match(result.outcome.detail, /Forbidden output/);
+});

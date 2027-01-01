@@ -70,7 +70,12 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
     } finally {
       after = await receipt(base, 'seal', id, deadline);
     }
-    if (!after || Date.now() > deadline) return;
+    if (!after || Date.now() > deadline) {
+      if (result.cause === 'expectation-not-met' || result.cause === 'application-error') {
+        return { ...result, stop: true, detail: result.detail + ' The service copy could not be verified.' };
+      }
+      return;
+    }
     if (required ? after.effect !== 'match' && after.effect !== 'mismatch' : after.effect !== undefined) return;
     if (path?.platform(surface, 'result', ...key, before.digest, after.digest, ...(required ? [after.effect] : [])) === false) return;
     selection.verified++;

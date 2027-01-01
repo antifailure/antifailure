@@ -12,6 +12,7 @@ export interface ApprovedChoice {
 }
 
 export interface Observation {
+  readonly stop?: boolean;
   readonly cause: Cause;
   readonly detail: string;
   readonly output: string;
@@ -53,7 +54,7 @@ export async function exploreControls(
       worst = { ...result, detail: label + ': ' + result.detail };
     }
     path?.platform(surface, 'result', label, result.cause, result.output);
-    if (path?.different || verdict === 'blocked') break;
+    if (result.stop || path?.different || verdict === 'blocked') break;
   }
   if (!worst || (controlVerdicts.length < labels.length && worst.cause === 'succeeded')) {
     worst = blocked('Replay stopped before every approved choice was checked.');
