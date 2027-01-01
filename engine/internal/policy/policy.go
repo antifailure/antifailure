@@ -2004,12 +2004,11 @@ func (e *Engine) InspectsAnyHost() bool {
 	}
 	for i := range e.rules {
 		c := &e.rules[i]
-		// A rule pinned to another port cannot decide an HTTPS request, and
-		// asking for a certificate on its behalf would mean every service in
-		// the environment trusts a key issued for a rule about Redis.
-		if c.port != 0 && c.port != 443 {
-			continue
-		}
+		// Non-443 HTTPS CONNECT tunnels are inspected whenever InspectsHost
+		// returns true, so a sandbox, capture, mock, emulate, synth, or
+		// path/method-scoped rule on a custom port still needs a CA. A plain
+		// allow/block rule on a non-HTTP port like Redis has no paths, methods,
+		// or inspect mode, so it still does not trigger CA generation.
 		if len(c.paths) > 0 || c.methods != nil || inspectMode(c.rule.Mode) {
 			return true
 		}
