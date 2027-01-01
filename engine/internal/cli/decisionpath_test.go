@@ -158,3 +158,9 @@ func TestDecisionBaselineOrder(t *testing.T) {
 	f.Browser = f.Browser[:1]
 	require.False(t, f.needsBaseline())
 }
+
+func TestDecisionBlockedBeforeAction(t *testing.T) {
+	run := report.Run{Findings: []report.Finding{{Rule: ruleWorkflowsUnverified, Level: report.LevelFail}}, Workflows: []report.Workflow{{Verdict: report.VerdictBlocked}}}
+	require.Equal(t, report.VerdictBlocked, decisionVerdict(run))
+	require.Error(t, ciExit(run))
+}
