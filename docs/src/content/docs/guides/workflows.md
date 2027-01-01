@@ -78,6 +78,14 @@ supply commands or answers. The runner chooses again and stops before taking
 a different browser action. A difference exits with code 8. A match means
 the decisions and results repeated, not that the app passed.
 
+In version 2, `observedBrowser` gives the callback order. For comparison,
+`browser` sorts only adjacent GET replies from requests that started before
+the first reply in their group. Redirects, writes and choices end a group.
+If a version 1 file has consecutive replies, save a new baseline on the
+original checkout. The old file lost their order. Single replies still work.
+A changed reply can stop further actions. The runner can still judge the
+current screen. Read the app result separately from the first difference.
+
 The file compares actions and reasons, request methods and response codes,
 task results, database rules and service checks. It uses fingerprints for
 names and paths. It does not store page text, form answers, response bodies

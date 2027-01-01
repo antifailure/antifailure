@@ -122,3 +122,35 @@ func TestDecisionFileAlternativeReply(t *testing.T) {
 	out.Run.Decisions = out.Run.Decisions[:1]
 	require.Contains(t, saved.difference(record()), "missing or extra")
 }
+
+func TestWorkerObservationReplay(t *testing.T) {
+	file := func(why string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "order: inspect-worker", Why: why}}}
+	}
+	got := file("duplicate, job=2 (fail)")
+	require.Equal(t, "worker observation at follow-up 1: expected single, got duplicate", file("single, job=1 (pass)").difference(got))
+	require.NotContains(t, file("private@example.test").difference(got), "private")
+	require.Empty(t, got.difference(got))
+}
+
+func TestDecisionVerdictBlockedInspection(t *testing.T) {
+	run := report.Run{
+		Findings:  []report.Finding{{Rule: ruleUnevaluated, Level: report.LevelFail}},
+		Checks:    []report.Check{{Verdict: report.VerdictBlocked}},
+		Workflows: []report.Workflow{{Verdict: report.VerdictPass}},
+	}
+	require.Equal(t, report.VerdictBlocked, decisionVerdict(run))
+	require.Error(t, ciExit(run))
+	run.Workflows[0].Verdict = report.VerdictFail
+	require.Equal(t, report.VerdictFail, decisionVerdict(run))
+}
+
+func TestDecisionBaselineOrder(t *testing.T) {
+	f := decisionFile{Version: 1, Browser: []string{"reply GET 200 " + pathID("/done"), "reply POST 303 " + pathID("/order")}}
+	require.True(t, f.needsBaseline())
+	f.Version = 2
+	require.False(t, f.needsBaseline())
+	f.Version = 1
+	f.Browser = f.Browser[:1]
+	require.False(t, f.needsBaseline())
+}

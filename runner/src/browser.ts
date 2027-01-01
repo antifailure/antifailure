@@ -573,7 +573,7 @@ export class Session {
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string, unique: boolean) => boolean;
-    readonly reply?: (method: string, url: string, status: number, from?: string) => void;
+    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -718,7 +718,12 @@ export class Session {
       session.#sources = true;
     }
     context.on('page', () => { session.#windows++; });
-    context.on('request', (r) => session.#noteElsewhere(r));
+    let batch = 0;
+    const started = new WeakMap<PWRequest, number>();
+    context.on('request', (r) => {
+      if (options.reply) started.set(r, batch);
+      session.#noteElsewhere(r);
+    });
     // An aborted request is a page that moved on, not a part that is missing.
     context.on('requestfailed', (r) => {
       const why = r.failure()?.errorText ?? '';
@@ -726,7 +731,8 @@ export class Session {
     });
     context.on('response', (r) => {
       if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
-        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url());
+        batch++;
+        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url(), started.get(r.request()) ?? batch);
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });

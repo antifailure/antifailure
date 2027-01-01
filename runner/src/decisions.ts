@@ -57,21 +57,23 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
 // Keep comparison data separate from the report, which can quote the page.
 // A saved event can veto a choice, but cannot supply an action or an answer.
 export class DecisionPath {
+  readonly observed: string[] = [];
   readonly #events: string[] = [];
-  readonly #replies: string[] = [];
+  readonly #reads: string[] = [];
+  #batch = 0;
 
   get events(): string[] {
     this.#flush();
     return this.#events;
   }
 
-  // Parallel requests can finish in either order between two choices.
   #flush(): void {
-    for (const event of this.#replies.sort()) {
-      if (!this.#note(event)) break;
+    for (const event of this.#reads.sort()) {
+      if (!this.#compare(event)) break;
     }
-    this.#replies.length = 0;
+    this.#reads.length = 0;
   }
+
   readonly #expected: readonly string[] | undefined;
   different = false;
 
@@ -80,6 +82,13 @@ export class DecisionPath {
   }
 
   #note(event: string): boolean {
+    this.#flush();
+    if (this.different) return false;
+    this.observed.push(event);
+    return this.#compare(event);
+  }
+
+  #compare(event: string): boolean {
     if (this.different) return false;
     if (this.#events.length >= 2048) {
       this.#events.push('overflow');
@@ -92,25 +101,32 @@ export class DecisionPath {
   }
 
   begin(task: Workflow, attempt: number): boolean {
-    this.#flush();
     return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
       && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
   }
 
-  readonly reply = (method: string, url: string, status: number, from?: string): void => {
+  readonly reply = (method: string, url: string, status: number, from?: string, batch = 0): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
-    if (this.different || this.#replies.length > 2048) return;
-    this.#replies.push(`reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`);
+    if (this.different || this.observed.length > 2048) return;
+    const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`;
+    // Only reads started before any response in this group can commute.
+    if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
+      this.#note(event);
+      return;
+    }
+    if (batch !== this.#batch) this.#flush();
+    if (this.different) return;
+    this.#batch = batch;
+    this.observed.push(event);
+    this.#reads.push(event);
   };
 
   readonly option = (value: string, label = '', unique = true): boolean => {
-    this.#flush();
     const stable = unique && label && looksMinted(value) ? null : value;
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
   choose(action: Action): boolean {
-    this.#flush();
     const target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
     return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);

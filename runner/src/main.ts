@@ -130,6 +130,7 @@ async function mobilePlatformFor(
 
 /** The document the engine reads back. */
 interface ResultDocument {
+  readonly observedBrowser?: readonly string[];
   readonly pathEvents?: readonly string[];
   /** Finished, so that a driver whose results were not cleaned does not compile. */
   readonly results: readonly Finished[];
@@ -469,7 +470,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { ...(path ? { pathEvents: path.events } : {}), results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
+  const out: ResultDocument = { ...(path ? { pathEvents: path.events, observedBrowser: path.observed } : {}), results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

@@ -84,21 +84,26 @@ test('a new run compares reasons and stops before a changed action without savin
   }
 });
 
-test('parallel responses compare within a choice, including repeats and the last response', () => {
+test('response order, repeats and the last status affect replay', () => {
   const save = new DecisionPath();
-  save.reply('GET', 'http://local/a', 200);
-  save.reply('GET', 'http://local/b', 204);
+  save.reply('POST', 'http://local/a', 303);
+  save.reply('GET', 'http://local/b', 200, 'http://local/a');
+  assert.match(save.events[0]!, /^reply POST 303 /);
+  assert.match(save.events[1]!, /^reply GET 200 /);
+  const reversed = new DecisionPath(save.events);
+  reversed.reply('GET', 'http://local/b', 200, 'http://local/a');
+  reversed.reply('POST', 'http://local/a', 303);
+  assert.ok(reversed.different);
+  assert.equal(reversed.choose({ kind: 'done', why: 'finished' }), false);
   for (const code of [200, 503]) {
     const replay = new DecisionPath(save.events);
-    replay.reply('GET', 'http://local/b', 204);
-    replay.reply('GET', 'http://local/a', code);
-    if (code === 200) assert.deepEqual(replay.events, save.events);
-    else assert.ok(replay.events.length > 0);
+    replay.reply('POST', 'http://local/a', 303);
+    replay.reply('GET', 'http://local/b', code, 'http://local/a');
     assert.equal(replay.different, code !== 200);
   }
   const extra = new DecisionPath(save.events);
-  extra.reply('GET', 'http://local/a', 200);
-  extra.reply('GET', 'http://local/a', 200);
+  extra.reply('POST', 'http://local/a', 303);
+  extra.reply('POST', 'http://local/a', 303);
   assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
 });
 
@@ -137,7 +142,7 @@ test('the first segment of a double-slash route is part of the comparison', () =
   assert.notDeepEqual(fresh.events, save.events);
 });
 
-test('parallel reply sorting preserves the links between redirect hops', () => {
+test('recording responses preserves the links between redirect hops', () => {
   function chain(paths: string[]) {
     const run = new DecisionPath();
     const urls = paths.map((path) => 'http://local/' + path);
@@ -151,4 +156,36 @@ test('a repeated dropdown label cannot stand in for the chosen value', () => {
   const save = new DecisionPath();
   save.option('00112233-4455-6677-8899-aabbccddeeff', 'Dark', false);
   assert.equal(new DecisionPath(save.events).option('00112233-4455-6677-8899-aabbccddeefa', 'Dark', false), false);
+});
+
+test('parallel responses compare within a choice, including repeats and the last response', () => {
+  const save = new DecisionPath();
+  save.reply('GET', 'http://local/a', 200);
+  save.reply('GET', 'http://local/b', 204);
+  for (const code of [200, 503]) {
+    const replay = new DecisionPath(save.events);
+    replay.reply('GET', 'http://local/b', 204);
+    replay.reply('GET', 'http://local/a', code);
+    if (code === 200) assert.deepEqual(replay.events, save.events);
+    else assert.ok(replay.events.length > 0);
+    assert.equal(replay.different, code !== 200);
+    assert.match(replay.observed[0]!, /^reply GET 204 /);
+  }
+  const extra = new DecisionPath(save.events);
+  extra.reply('GET', 'http://local/a', 200);
+  extra.reply('GET', 'http://local/a', 200);
+  assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
+});
+
+test('serial reads cannot change order and the first mismatch stops later choices', () => {
+  const saved = new DecisionPath();
+  saved.reply('GET', 'http://local/a', 200, undefined, 1);
+  saved.reply('GET', 'http://local/b', 204, undefined, 2);
+  const replay = new DecisionPath(saved.events);
+  replay.reply('GET', 'http://local/b', 204, undefined, 1);
+  replay.reply('GET', 'http://local/a', 200, undefined, 2);
+  assert.equal(replay.choose({ kind: 'done', why: 'finished' }), false);
+  assert.equal(replay.begin(task, 2), false);
+  assert.equal(replay.events.length, 1);
+  assert.match(replay.events[0]!, /^reply GET 204 /);
 });

@@ -24,18 +24,19 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
-	Version    int               `json:"version"`
-	Scope      string            `json:"scope"`
-	Attempts   int               `json:"attempts"`
-	Start      []report.Decision `json:"start"`
-	Browser    []string          `json:"browser"`
-	PageErrors []string          `json:"pageErrors,omitempty"`
-	Services   []string          `json:"services"`
-	State      []string          `json:"state"`
-	Outcomes   []string          `json:"outcomes"`
-	Follow     []report.Decision `json:"follow"`
-	Checks     []string          `json:"checks"`
-	Verdict    string            `json:"verdict"`
+	Version         int               `json:"version"`
+	Scope           string            `json:"scope"`
+	Attempts        int               `json:"attempts"`
+	Start           []report.Decision `json:"start"`
+	ObservedBrowser []string          `json:"observedBrowser,omitempty"`
+	Browser         []string          `json:"browser"`
+	PageErrors      []string          `json:"pageErrors,omitempty"`
+	Services        []string          `json:"services"`
+	State           []string          `json:"state"`
+	Outcomes        []string          `json:"outcomes"`
+	Follow          []report.Decision `json:"follow"`
+	Checks          []string          `json:"checks"`
+	Verdict         string            `json:"verdict"`
 }
 
 func pathID(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -53,6 +54,22 @@ var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open "
 func validBrowser(events []string) bool {
 	return len(events) > 0 && len(events) <= 2048 && strings.HasPrefix(events[0], "task ") &&
 		!slices.ContainsFunc(events, func(s string) bool { return !browserEvent.MatchString(s) })
+}
+
+// Version one sorted every contiguous reply group, including redirects.
+func (f decisionFile) needsBaseline() bool {
+	if f.Version != 1 {
+		return false
+	}
+	previous := false
+	for _, event := range f.Browser {
+		reply := strings.HasPrefix(event, "reply ")
+		if reply && previous {
+			return true
+		}
+		previous = reply
+	}
+	return false
 }
 
 func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
@@ -81,8 +98,11 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		if err != nil {
 			return replayError(err)
 		}
-		if replay.Decode(body, &expected) != nil || expected.Version != 1 || !validBrowser(expected.Browser) || len(expected.Start) == 0 || len(expected.Outcomes) == 0 || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
+		if replay.Decode(body, &expected) != nil || (expected.Version != 1 && expected.Version != 2) || !validBrowser(expected.Browser) || len(expected.Start) == 0 || len(expected.Outcomes) == 0 || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
 			return replayError(fmt.Errorf("invalid or incomplete decision file"))
+		}
+		if expected.needsBaseline() {
+			return replayError(fmt.Errorf("the old recording sorted several replies together and lost their order. Save new decisions on the original checkout before comparing"))
 		}
 		if expected.Scope != pathID(opts.Scope) || expected.Attempts != opts.Attempts {
 			return replayError(fmt.Errorf("scope or attempt count differs from the saved run"))
@@ -116,7 +136,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 					return err
 				}
 			} else {
-				e.Out.Printf("First difference: %s.\n", diff)
+				e.Out.Printf("First difference: %s. App result: %s.\n", diff, got.Verdict)
 			}
 			return replayExit(&replay.Report{Verdict: "FAIL"})
 		}
@@ -197,6 +217,26 @@ func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 		throwaway: true, fresh: true, noCache: true, oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
 }
 
+// Keep the policy exit separate from the application result. Missing
+// evidence can block a merge even when no application failure was seen.
+func decisionVerdict(run report.Run) string {
+	if run.Verdict() != report.VerdictFail {
+		return run.Verdict()
+	}
+	for _, finding := range run.Findings {
+		if finding.Level == report.LevelFail && finding.Rule != ruleUnevaluated {
+			return report.VerdictFail
+		}
+	}
+	if rules, checks := run.Unevaluated(); rules+checks > 0 {
+		run.Findings = nil
+		if run.Verdict() != report.VerdictFail {
+			return report.VerdictBlocked
+		}
+	}
+	return report.VerdictFail
+}
+
 func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	r := out.Test
 	run := out.Run
@@ -207,7 +247,10 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	if r == nil || !validBrowser(r.PathEvents) || out.pathStart < 1 || out.pathStart > len(run.Decisions) || len(r.Results) == 0 {
 		return f, fmt.Errorf("missing or unsupported decisions; use the matching runner and at most 2048 events")
 	}
-	f = decisionFile{Version: 1, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Browser: r.PathEvents, Follow: run.Decisions[out.pathStart:], Verdict: run.Verdict()}
+	if len(r.ObservedBrowser) > 0 && !validBrowser(r.ObservedBrowser) {
+		return f, fmt.Errorf("invalid observed browser events")
+	}
+	f = decisionFile{Version: 2, ObservedBrowser: r.ObservedBrowser, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Browser: r.PathEvents, Follow: run.Decisions[out.pathStart:], Verdict: decisionVerdict(run)}
 	for _, s := range out.pathServices {
 		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
 	}
@@ -256,6 +299,8 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
+var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
+
 func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
@@ -279,6 +324,12 @@ func (f decisionFile) difference(g decisionFile) string {
 		a, b := alternativeReply.FindStringSubmatch(before.Action), alternativeReply.FindStringSubmatch(after.Action)
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
+		}
+		if before.Action == after.Action && strings.HasSuffix(after.Action, ": inspect-worker") {
+			oldFact, newFact := workerFact.FindStringSubmatch(before.Why), workerFact.FindStringSubmatch(after.Why)
+			if oldFact != nil && newFact != nil && oldFact[1] != newFact[1] {
+				return fmt.Sprintf("worker observation at follow-up %d: expected %s, got %s", i+1, oldFact[1], newFact[1])
+			}
 		}
 		return fmt.Sprintf("follow-up %d action or reason changed", i+1)
 	}

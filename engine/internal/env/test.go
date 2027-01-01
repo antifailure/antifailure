@@ -85,13 +85,14 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
-	PathEvents []string         `json:"pathEvents,omitempty"`
-	Results    []WorkflowResult `json:"results"`
-	Passed     int              `json:"passed"`
-	Failed     int              `json:"failed"`
-	Flaky      int              `json:"flaky"`
-	Blocked    int              `json:"blocked"`
-	Unverified int              `json:"unverified"`
+	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
+	PathEvents      []string         `json:"pathEvents,omitempty"`
+	Results         []WorkflowResult `json:"results"`
+	Passed          int              `json:"passed"`
+	Failed          int              `json:"failed"`
+	Flaky           int              `json:"flaky"`
+	Blocked         int              `json:"blocked"`
+	Unverified      int              `json:"unverified"`
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
