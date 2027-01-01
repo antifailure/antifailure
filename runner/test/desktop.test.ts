@@ -1145,7 +1145,7 @@ test('named desktop choices fill required fields before both clicks', async () =
 test('a missing second choice leaves an application error visible to the judge', async () => {
   const surface = scripted([
     screen({ controls: ['Review basket'] }),
-    screen({ text: 'Could not connect to the ledger service.' }),
+    screen({ text: 'Order completed. Could not connect to the ledger service.' }),
   ]);
   const [result] = await runDesktop({
     app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,

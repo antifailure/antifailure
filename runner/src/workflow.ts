@@ -570,9 +570,10 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 
 /** Keep a written sequence of platform labels ahead of a stale receipt.
  * Only enter the sequence after matching its first label exactly. */
-export async function nextPlatformChoice(
-  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
-): Promise<Action | undefined> {
+export function pendingPlatformLabel(
+  workflow: Workflow, page: Snapshot, history: readonly Action[],
+): string | undefined {
+  if (workflow.control) return undefined;
   const { description } = workflow;
   const labels = description.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
@@ -581,7 +582,13 @@ export async function nextPlatformChoice(
   const clicks = history.filter(action => action.kind === 'click');
   if (!clicks.length && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
   if (clicks.some((action, i) => !labels[i] || !action.control.test(labels[i]!))) return undefined;
-  const label = labels[clicks.length];
+  return labels[clicks.length];
+}
+
+export async function nextPlatformChoice(
+  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
+): Promise<Action | undefined> {
+  const label = pendingPlatformLabel(workflow, page, history);
   if (!label) return undefined;
   // Run the usual field rules before an enabled submitter. The sequence
   // owns the click, even when a receipt is already visible.
@@ -593,7 +600,7 @@ export async function nextPlatformChoice(
   }
   const control = anchored(label);
   if (!uniqueControl(page, control)) {
-    if (clicks.length && (failureSentence(page.text) !== undefined || (page.status ?? 0) >= 400)) {
+    if (history.some(action => action.kind === 'click') && (failureSentence(page.text) !== undefined || (page.status ?? 0) >= 400)) {
       // Let the driver judge the settled error screen against the expectation.
       return { kind: 'stuck', reason: 'no-control', why: 'An error appeared before the next named control.' };
     }

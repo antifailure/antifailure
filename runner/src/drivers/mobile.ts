@@ -20,7 +20,7 @@ import { accessibleText } from './axsource.ts';
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
   goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
-import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import { stays, finalJudgement, interruptedSequence, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -352,7 +352,8 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        stopped = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps)
+          ?? finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
         break;
       }
 

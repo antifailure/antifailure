@@ -36,7 +36,7 @@ import {
   DeterministicPlanner, freshIdentity,
   goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
-import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
+import { finalJudgement, interruptedSequence, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
 import { forTask, ModelPlanner, guarded } from '../model.ts';
 import { ExpectationReader } from '../expect.ts';
@@ -348,7 +348,8 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(unlessLost(planner, settled.snapshot, finalJudgement(
+        return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken)
+          ?? unlessLost(planner, settled.snapshot, finalJudgement(
           workflow, settled.snapshot, action.why, taken,
           await planner.read?.(workflow, settled.snapshot), job.hide)), settled);
       }
