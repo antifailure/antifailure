@@ -226,10 +226,16 @@ esac`
 	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
 	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
 	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
-	first := r.Run(t.Context(), []Spec{s})[0]
+	run := func() Result {
+		fail := Spec{Name: "earlier", Command: "sh", Args: []string{"-c", "exit 1"}, Timeout: time.Minute}
+		results := r.RunPlanned(t.Context(), []Spec{fail, s}, Plan{Observe: func(result Result) bool { return result.Verdict != VerdictPass }})
+		require.Equal(t, VerdictFail, results[0].Verdict)
+		return results[1]
+	}
+	first := run()
 	require.Equal(t, verdict, first.Verdict)
 	require.Contains(t, first.Timeline[len(first.Timeline)-1].Why, "9 pending")
-	second := r.Run(t.Context(), []Spec{s})[0]
+	second := run()
 	require.Equal(t, verdict, second.Verdict)
 	require.Equal(t, first.Detail, second.Detail)
 	require.Contains(t, second.CacheNote, "Resumed 64")

@@ -267,6 +267,9 @@ func (p Plan) Order(specs []Spec) []Spec {
 
 func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result {
 	previous := r.NoCache
+	// A failure invalidates saved passes. Independent journeys still need
+	// their unfinished frontier. An explicit no-cache applies to both.
+	fresh := previous
 	defer func() { r.NoCache = previous }()
 	defer r.removePython()
 	defer r.closeContained()
@@ -277,13 +280,15 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 		case ctx.Err() != nil:
 			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
 		case IsJourney(s.Args):
+			r.NoCache = previous
 			result = r.journey(ctx, s)
 		default:
+			r.NoCache = fresh
 			result = r.runSpec(ctx, s)
 		}
 		results = append(results, result)
 		if p.Observe != nil && p.Observe(result) {
-			r.NoCache = true
+			fresh = true
 		}
 	}
 	return results
