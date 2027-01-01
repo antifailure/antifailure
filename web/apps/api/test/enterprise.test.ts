@@ -911,10 +911,9 @@ describe(
         }>(body)
         const shared = doc.files['egress.yaml']!
         const local = doc.files[`repositories/${org.repository}/egress.yaml`]!
-        assert.ok(shared.includes('shared.example.test'))
-        assert.ok(!shared.includes('api.stripe.com'))
-        assert.ok(local.includes('api.stripe.com'))
-        assert.ok(!local.includes('shared.example.test'))
+        const hostLines = (file: string) => file.split('\n').filter((line) => line.startsWith('    - host: '))
+        assert.deepEqual(hostLines(shared), ['    - host: shared.example.test'])
+        assert.deepEqual(hostLines(local), ['    - host: api.stripe.com'])
         assert.equal(doc.files[`repositories/${other}/egress.yaml`], undefined)
         assert.equal(doc.files[`repositories/${other}/masking.yaml`], undefined)
         assert.deepEqual(doc.repositories.find((r) => r.fullName === other)!.goldenVersions.map((g) => g.version), ['new', 'old'])
