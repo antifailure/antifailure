@@ -5,11 +5,36 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/workload"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
+
+// Use the same diff for the scope decision and the checks it selects.
+type hostedChange struct {
+	checkTarget
+	profile *change.Profile
+}
+
+func (h hostedChange) Change(context.Context, env.ChangeOptions) (*change.Profile, error) {
+	return h.profile, nil
+}
+
+func broadenReason(p *change.Profile, err error) string {
+	switch {
+	case err != nil || p == nil:
+		return "the change could not be read against the base branch"
+	case p.Truncated:
+		return "the change was too large to read in full"
+	case p.Files == 0:
+		return "there were no changed files to guide the checks"
+	case p.Everything || len(p.Unclassified) > 0:
+		return "not all changed files could be classified"
+	}
+	return ""
+}
 
 // The Tasks form already sends a comma-separated selection. A single scope
 // selector fits older dispatch files without adding a required workflow input.
@@ -17,7 +42,7 @@ func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.M
 	p := opts.Plan
 	switch {
 	case len(p.Select) == 0:
-		p.Scope = "app"
+		p.Scope = "change"
 	case len(p.Select) == 1 && strings.HasPrefix(p.Select[0], "scope:"):
 		p.Scope = strings.TrimPrefix(p.Select[0], "scope:")
 		p.Select = nil
@@ -38,6 +63,16 @@ func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.M
 		return start(ctx)
 	}
 	opts.Check = func(ctx context.Context) (*env.TestReport, *workload.CheckSummary, error) {
+		var why string
+		if args.Scope == "change" {
+			profile, err := target.Change(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+			why = broadenReason(profile, err)
+			if why != "" {
+				args.Scope = "app"
+			} else {
+				target = hostedChange{target, profile}
+			}
+		}
 		out, err := testCopy(ctx, e, target, m, opts.Root, args)
 		if err != nil {
 			return nil, nil, err
@@ -49,6 +84,9 @@ func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.M
 		rep, out = redactedTest(e, rep, out)
 		rep.Results = sharedPlatformResults(m, rep.Results)
 		run := out.Run.ForSharing()
+		if why != "" {
+			run.Decisions = append([]report.Decision{{Action: "Test the whole app", Why: why}}, run.Decisions...)
+		}
 		for _, c := range run.Checks {
 			rep.Checks = append(rep.Checks, env.CheckResult{Name: c.Name, Verdict: c.Verdict})
 		}

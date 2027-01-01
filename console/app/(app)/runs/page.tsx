@@ -593,7 +593,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
   const csrf = session.data?.csrfToken ?? "";
   const [envId, setEnvId] = useState("");
   const [kind, setKind] = useState<"agents" | "load">("agents");
-  const [scope, setScope] = useState("app");
+  const [scope, setScope] = useState("change");
   const [workflows, setWorkflows] = useState("");
   const [seconds, setSeconds] = useState("");
   const [scale, setScale] = useState("");
@@ -687,8 +687,8 @@ function Start({ onStarted }: { onStarted: () => void }) {
                       setScope(e.target.value);
                       setWorkflows("");
                     }}>
-                      <option value="app">Whole app</option>
                       <option value="change">This change</option>
+                      <option value="app">Whole app</option>
                       <option value="feature">One feature</option>
                       <option value="names">Named tasks or checks</option>
                     </select>
@@ -763,7 +763,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
                 <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
                   {asked ??
                     (kind === "agents"
-                      ? "The project decides which checks to run. A feature such as profile includes profile-save. Separate individual names with commas."
+                      ? "If the change cannot be determined, Tasks tests the whole app. A feature such as profile includes profile-save. Separate individual names with commas."
                       : "Every field is optional. A run lasts one minute by default. Scale multiplies production's rate, and concurrency caps requests in flight. The same seed sends the same sequence.")}
                 </p>
               )}

@@ -50,7 +50,7 @@ on:
         type: choice
         options: [up, agents, load]
       workflows:
-        description: Task names, scope:change or scope:feature:NAME. Empty tests the whole app.
+        description: Task names, scope:app or scope:feature:NAME. Empty starts with the change.
         required: false
         default: ''
       duration:
@@ -135,10 +135,10 @@ jobs:
       AF_STAGING_DATABASE_URL: postgres://postgres:staging@127.0.0.1:5433/antifailure
 
     steps:
-      # No fetch-depth here, unlike dogfood.yml. That exists so `af change` can
-      # diff against a merge base, and a dispatch has no base to diff against:
-      # nobody asked what this change touches, they asked for an environment.
+      # Ordinary Tasks compare the branch against its merge base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ inputs.command == 'agents' && !inputs.run_id && '0' || '1' }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

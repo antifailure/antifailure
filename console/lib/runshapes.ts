@@ -338,8 +338,8 @@ function optionalPositiveNumber(raw: string): number | undefined {
 }
 
 export function agentsRunArgs(envId: string, raw: string, scope: string): AgentsRunArgs {
-  if (scope === "app") return { envId };
-  if (scope === "change") return { envId, workflows: ["scope:change"] };
+  if (scope === "change") return { envId };
+  if (scope === "app") return { envId, workflows: ["scope:app"] };
   const name = raw.trim();
   if (scope === "feature") {
     if (!name || name.includes(",")) throw new Error("Enter one feature name.");

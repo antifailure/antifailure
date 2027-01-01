@@ -5939,15 +5939,16 @@ af workload compare   <baseline.json> <candidate.json>
 
 ## Starting Tasks from the console
 
-Choose **Tasks** to run the same checks as ` + "`" + `af test` + "`" + `. The default is the whole
-app. Choose **This change** to let the changed files decide what to test, or
-choose a feature such as ` + "`" + `profile` + "`" + ` to include both ` + "`" + `profile` + "`" + ` and ` + "`" + `profile-save` + "`" + `.
+Choose **Tasks** to run the same checks as ` + "`" + `af test` + "`" + `. By default, the changed
+files decide what to test. If the engine cannot read or classify the change,
+or finds no changed files, it tests the whole app and explains why.
+You can choose **Whole app** directly or pick a feature such as ` + "`" + `profile` + "`" + ` to include both ` + "`" + `profile` + "`" + ` and ` + "`" + `profile-save` + "`" + `.
 You can also name individual tasks or checks. **Overall checks** shows the
 scope and why the engine chose the work. A browser pass does not cancel a
 failed database check.
 
 The console sends ` + "`" + `agents` + "`" + ` without a run ID. An empty selection means
-` + "`" + `--scope app` + "`" + `. The other selections are ` + "`" + `scope:change` + "`" + `, ` + "`" + `scope:feature:NAME` + "`" + `,
+` + "`" + `--scope change` + "`" + `. The other selections are ` + "`" + `scope:app` + "`" + `, ` + "`" + `scope:feature:NAME` + "`" + `,
 or a list of names separated by commas. The result file includes the command
 to repeat the run, its limits and a bounded list of decisions. Saved and
 scheduled runs with a run ID keep their workload settings. Pull requests

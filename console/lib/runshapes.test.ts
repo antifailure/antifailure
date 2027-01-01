@@ -363,9 +363,9 @@ test("the list says nothing about a run with no verdicts, so the cell is a dash"
  * The launcher inputs: a blank knob is left out, never sent as a zero.
  * ---------------------------------------------------------------------- */
 
-test("hosted Tasks use the whole app unless the person narrows the run", () => {
-  assert.deepEqual(agentsRunArgs("web", "", "app"), { envId: "web" });
-  assert.deepEqual(agentsRunArgs("web", "", "change"), { envId: "web", workflows: ["scope:change"] });
+test("hosted Tasks start with the change unless the person chooses a scope", () => {
+  assert.deepEqual(agentsRunArgs("web", "", "change"), { envId: "web" });
+  assert.deepEqual(agentsRunArgs("web", "", "app"), { envId: "web", workflows: ["scope:app"] });
   assert.deepEqual(agentsRunArgs("web", " profile ", "feature"), { envId: "web", workflows: ["scope:feature:profile"] });
   assert.deepEqual(agentsRunArgs("web", " sign-up , checkout ,, ", "names"), {
     envId: "web", workflows: ["sign-up", "checkout"],

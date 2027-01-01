@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,7 @@ func TestHostedTasksUseTheAppPlanAndReportAFailedCheck(t *testing.T) {
 	f := newFakeCopy("app/main.go")
 	f.m.Checks = []schema.Check{{Name: "ledger", Command: "private-command"}}
 	f.checkSays = "private-output"
-	res := dispatchTasks(t, f, "")
+	res := dispatchTasks(t, f, "scope:app")
 	require.Equal(t, "fail", res.Verdict, res.Detail)
 	require.Equal(t, "app", res.Check.Scope)
 	require.True(t, f.didIt("migrations"))
@@ -116,4 +117,22 @@ func TestHostedTasksCommand(t *testing.T) {
 	require.Len(t, result.Thresholds, 1)
 	require.Equal(t, "profile-save", result.Thresholds[0].Name)
 	require.Equal(t, "pass", result.Verdict)
+}
+
+func TestHostedTasksDefaultToChange(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	res := dispatchTasks(t, f, "")
+	require.Equal(t, "change", res.Check.Scope)
+	require.Contains(t, res.Reproduce.Command, "--scope change")
+	f = newFakeCopy()
+	res = dispatchTasks(t, f, "")
+	require.Equal(t, "app", res.Check.Scope)
+	require.Contains(t, res.Detail, "no changed files")
+	require.True(t, f.didIt("migrations"))
+	f = newFakeCopy()
+	f.changeErr = errors.New("private-branch")
+	res = dispatchTasks(t, f, "")
+	require.Equal(t, "app", res.Check.Scope)
+	require.Contains(t, res.Detail, "could not be read")
+	require.NotContains(t, res.Detail, "private-branch")
 }
