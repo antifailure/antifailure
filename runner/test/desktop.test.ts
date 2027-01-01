@@ -31,7 +31,7 @@ import {
 import { collector } from './live_collector.ts';
 import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
 import { startShop } from './shop.ts';
-import { discoverElectron, replayElectron, type ElectronFixture } from '../src/drivers/electron-discovery.ts';
+import { discoverElectron, receiptExpectation, replayElectron, type ElectronFixture } from '../src/drivers/electron-discovery.ts';
 import { treeFrom } from '../src/drivers/electron.ts';
 import { runDesktop, desktop, withEnvironmentAddress, type DesktopApp } from '../src/drivers/desktop.ts';
 import {
@@ -40,7 +40,7 @@ import {
 import { driverFor } from '../src/drivers/driver.ts';
 import { socketSink } from '../src/live.ts';
 import type { AxSurface } from '../src/drivers/surface.ts';
-import type { Snapshot } from '../src/workflow.ts';
+import { judge, type Snapshot } from '../src/workflow.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -845,6 +845,14 @@ function electronBinary(): { readonly path: string } | { readonly absent: string
 function fixtureApp(): string {
   return join(here, 'fixtures', 'ledger');
 }
+
+test('Electron discovery checks the entire receipt including double quotes', () => {
+  const expected = receiptExpectation('Items: "2"');
+  assert.equal(judge(expected, 'Items: "2"'), 'met');
+  assert.equal(judge(expected, 'Items: 2'), 'unmet');
+  assert.equal(judge(expected, 'Items: "3"'), 'unmet');
+  assert.throws(() => receiptExpectation('Items: "2" and “3”'), /one literal/);
+});
 
 test('Electron discovery rejects ambiguous menus before combining repeated labels', () => {
   const button = { role: 'button', name: 'Save' };

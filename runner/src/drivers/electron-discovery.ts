@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { anchor } from '../explore.ts';
-import type { Snapshot } from '../workflow.ts';
+import { quotedParts, type Snapshot } from '../workflow.ts';
 import { runDesktop, type DesktopJob } from './desktop.ts';
 import { fingerprint } from './settle.ts';
 import { ElectronError, openElectron } from './electron.ts';
@@ -64,12 +64,20 @@ export async function discoverElectron(fixture: ElectronFixture) {
   return { result: result!, menu };
 }
 
+export function receiptExpectation(text: string): string {
+  // The workflow reader treats inner quotes as separate expectations.
+  for (const candidate of [`"${text}"`, `“${text}”`]) {
+    if (isDeepStrictEqual(quotedParts(candidate), [text])) return candidate;
+  }
+  throw new Error('The test receipt cannot be expressed as one literal expectation.');
+}
+
 export async function replayElectron(fixture: ElectronFixture, saved: unknown, button: string) {
   const expected = fixture.checks.get(button);
   if (!expected?.trim()) throw new Error('This button has no approved check.');
   const [result] = await runDesktop({
     ...fixtureJob(fixture),
-    workflows: [{ name: button, description: button, expect: [`"${expected}"`] }],
+    workflows: [{ name: button, description: button, expect: [receiptExpectation(expected)] }],
     planner: {
       async next(_, snapshot, history) {
         if (history.length) return { kind: 'stuck', why: 'Check the result of the press.' };
