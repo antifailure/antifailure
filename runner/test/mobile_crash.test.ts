@@ -250,3 +250,16 @@ test('an empty embedded Android page cannot disprove an expectation', async t =>
   assert.equal(r.verdict, 'unverified');
   assert.equal(r.cause, 'page-unreadable');
 });
+
+test('Android checks for a startup crash even if launching throws', async t => {
+  for (const crashed of [true, false]) {
+    const result = await phone(t, {
+      ...android,
+      async restart() { throw new Error('private launch error'); },
+      async crashed() { return crashed; },
+    }, ANDROID('Pay'), reopened);
+    assert.equal(result.verdict, crashed ? 'fail' : 'blocked');
+    assert.doesNotMatch(JSON.stringify(result), /private launch error/);
+    assert.deepEqual(result.asked, []);
+  }
+});

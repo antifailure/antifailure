@@ -450,7 +450,7 @@ async function runOneMobile(
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    const crash = !expired() && launched && session && await platform.crashed?.(session).catch(() => 'unknown');
+    const crash = !expired() && (launched || android) && session && await platform.crashed?.(session).catch(() => 'unknown');
     if (crash === 'unknown' && verdictFor(outcome.cause) === 'pass' && !expired()) {
       outcome = { cause: 'runner-failure', detail: 'Could not check the Android crash log.' };
     } else if (crash === true && !expired()) {
