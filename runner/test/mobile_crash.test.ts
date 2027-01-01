@@ -246,8 +246,9 @@ test('an Android crash reported after the deadline cannot replace a timeout', as
 
 test('Android lookup requires an enabled control and prefers its description', () => {
   const click = android.locator('Pay').value;
+  assert.ok(click.includes("normalize-space(@content-desc)='Pay'"));
   assert.ok(click.includes("@enabled='true'"));
-  assert.ok(click.includes("not(normalize-space(@content-desc)) and @text="));
+  assert.ok(click.includes("not(normalize-space(@content-desc)) and normalize-space(@text)="));
   assert.ok(click.includes("'TextView'"));
   assert.ok(click.includes("@clickable='true'"));
   assert.notEqual(click, android.locator('Pay', 'fill').value);

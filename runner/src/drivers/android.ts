@@ -91,7 +91,7 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
       // out of and in the same order of preference, so the element acted on is
       // the element that was read. See the same note on the iOS locator.
       const literal = xpathLiteral(name);
-      const named = `@content-desc=${literal} or (not(normalize-space(@content-desc)) and @text=${literal})`;
+      const named = `normalize-space(@content-desc)=${literal} or (not(normalize-space(@content-desc)) and normalize-space(@text)=${literal})`;
       const role = androidRolePredicate(action);
       return {
         using: 'xpath',

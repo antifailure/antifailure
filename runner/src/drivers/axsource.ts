@@ -249,14 +249,19 @@ function withoutKeyboard(root: XmlElement): XmlElement {
   return prune(root);
 }
 
+// Match XPath normalize-space so equivalent names also block as duplicates.
+function accessibleText(value?: string): string {
+  return (value ?? '').replace(/[ \t\n\r]+/g, ' ').replace(/^ | $/g, '');
+}
+
 function iosNode(el: XmlElement): AxNode {
   // The tag IS the role, handed over in the platform's own spelling.
   // ax.ts's normalizeRole strips the XCUIElementType prefix itself, so a
   // second role table here would be a copy of one that already exists and the
   // two would drift.
   const role = el.tag;
-  const label = (el.attrs['label'] ?? '').trim();
-  const name = label || (el.attrs['name'] ?? '').trim();
+  const label = accessibleText(el.attrs['label']);
+  const name = label || accessibleText(el.attrs['name']);
   const isChosen = /Switch|Toggle|CheckBox|RadioButton/.test(el.tag);
 
   // AN EMPTY TEXT FIELD REPORTS ITS PLACEHOLDER AS ITS VALUE, and this is the
@@ -392,12 +397,12 @@ function androidNode(el: XmlElement): AxNode {
   const checkable = truthy(el.attrs['checkable']);
   const role = androidRole(className, clickable, checkable);
   const text = (el.attrs['text'] ?? '').trim();
-  const desc = (el.attrs['content-desc'] ?? '').trim();
+  const desc = accessibleText(el.attrs['content-desc']);
   const isField = role === 'textbox' || role === 'checkbox' || role === 'radio' || role === 'switch';
 
   return {
     role,
-    name: desc || text,
+    name: desc || accessibleText(text),
     // An EditText carries what is typed into it in `text`. Its content
     // description is its label, which is why the two are read separately here:
     // the name comes from the description and the value from the text, and
