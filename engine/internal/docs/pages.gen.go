@@ -964,7 +964,7 @@ describes itself, in the files you use to run it.
 | ` + "`" + `package.json` + "`" + `, ` + "`" + `go.mod` + "`" + `, ` + "`" + `requirements.txt` + "`" + `, ` + "`" + `Gemfile` + "`" + ` | Language, version, start command, scripts |
 | ` + "`" + `Dockerfile` + "`" + `, ` + "`" + `docker-compose.yml` + "`" + `, ` + "`" + `Procfile` + "`" + ` | Services, ports, commands, dependencies |
 | Dependency lists | Third party APIs, which become egress rules |
-| Migration directories | The migrate command |
+| Migration directories, and a ` + "`" + `migrate` + "`" + ` script in ` + "`" + `package.json` + "`" + ` that only runs one program | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
 | Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
