@@ -1977,7 +1977,8 @@ test('only a named recovery may continue after a new browser error', async t => 
     if (req.method === 'POST') posts.push(req.url!);
     if (req.url === '/') return res.end('<form method="post" action="/review"><button>Review</button></form>');
     if (req.url === '/review') return res.end('<p>Network error.</p><p>Receipt</p>' +
-      '<form method="post" action="/finish"><button>Finalize</button><button>Retry</button></form>');
+      '<form method="post" action="/finish"><label>Email<input required type="email"></label>' +
+      '<button>Finalize</button><button>Retry</button></form>');
     res.end('<p>Receipt</p>' + finish);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

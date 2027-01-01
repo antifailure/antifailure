@@ -709,3 +709,23 @@ test('an expected error and a separate button can satisfy the same expectation',
   assert.equal(newPlatformError(task, page({ text }), page()), false);
   assert.equal(newPlatformError(task, page({ text: text + '\nNetwork error.' }), page()), true);
 });
+
+test('an expected failure does not excuse another failure with the same prefix', () => {
+  const task = { ...review, expect: ['"Failed to load recommendations" and "Retry"'] };
+  const text = 'Failed to load recommendations.\nRetry';
+  assert.equal(newPlatformError(task, page({ text }), page()), false);
+  assert.equal(newPlatformError(task, page({ text: text + '\nFailed to load checkout.' }), page()), true);
+});
+
+test('a named dropdown requires an explicit option', async () => {
+  const task = { ...review, description: 'Click Save then enter your country.' };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const form = page({ submitForms: {}, fields: [
+    { name: 'Country', type: 'select-one', required: true, filled: false, formIndex: 1 },
+  ] });
+  assert.equal((await next(task, form, [save])).kind, 'stuck');
+  const choice = await next({ ...task, answers: { Country: 'France' } }, form, [save]);
+  assert.equal(choice.kind, 'fill');
+  assert.equal(choice.value, 'France');
+  assert.equal(choice.formIndex, 1);
+});

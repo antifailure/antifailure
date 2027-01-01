@@ -862,8 +862,12 @@ async function attemptOnce(
     const recovery = newError(snapshot);
     if (recovery) {
       const label = pendingPlatformLabel(workflow, snapshot, history);
-      if (!label || !/^(?:retry|try again|reconnect)\b/i.test(label) ||
-          action.kind !== 'click' || !action.control.test(label)) return interrupted;
+      if (!label || !/^(?:retry|try again|reconnect)\b/i.test(label)) return interrupted;
+      const submits = action.kind === 'click' && action.control.test(label);
+      const prepares = (action.kind === 'fill' || action.kind === 'check') && action.openingAction &&
+        action.formIndex !== undefined && Object.entries(snapshot.submitForms ?? {}).some(([name, form]) =>
+          name.toLowerCase() === label.toLowerCase() && form.index === action.formIndex);
+      if (!submits && !prepares) return interrupted;
     }
     if (action.kind === 'click' && snapshot.ambiguous?.some(name =>
       action.control.test(name) && snapshot.submissions && Object.hasOwn(snapshot.submissions, name))) {
