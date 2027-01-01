@@ -106,8 +106,8 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     async further(session, source) {
       for (const area of scrollAreas(source, target.appPackage).slice(0, 3)) {
         try {
-          await session.execute('mobile: scrollGesture', [{ ...area, direction: 'down', percent: 1 }]);
-          return true;
+          const more = await session.execute('mobile: scrollGesture', [{ ...area, direction: 'down', percent: 1 }]);
+          return more === true ? 'more' : true;
         } catch { /* Try another scrollable area. */ }
       }
       return false;

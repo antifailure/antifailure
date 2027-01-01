@@ -39,7 +39,7 @@ export interface MobilePlatform {
   parse(source: string): AxNode;
   /** How to find the element whose accessible name is exactly this. */
   locator(name: string, node?: AxNode): Locator;
-  further?(session: WebDriverSession, source: string): Promise<boolean>;
+  further?(session: WebDriverSession, source: string): Promise<boolean | 'more'>;
   typed?(session: WebDriverSession): Promise<void>;
   release?(): Promise<readonly string[]>;
   /** What a snapshot's url and title say on this surface. */
@@ -343,9 +343,10 @@ async function runOneMobile(
         stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
         if (platform.further && stopped.cause !== 'application-error' && stopped.cause !== 'succeeded') {
           checkTime();
-          if (await platform.further(session, source)) {
+          const scroll = await platform.further(session, source);
+          if (scroll) {
             const next = await read();
-            if (fingerprint(next) !== fingerprint(settled.snapshot)) {
+            if (scroll === 'more' || fingerprint(next) !== fingerprint(settled.snapshot)) {
               stopped = undefined;
               snapshot = next;
               record('Scroll down', 'scroll');

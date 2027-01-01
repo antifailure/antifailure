@@ -32,6 +32,7 @@ interface Phone {
   readonly back?: number;
   readonly maxMs?: number;
   readonly slowQuit?: boolean;
+  readonly scroll?: () => boolean;
 }
 
 /** phone runs one workflow that presses Pay. */
@@ -60,6 +61,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
       }
       if (req.url === '/session/s/execute/sync') {
         const { script, args } = JSON.parse(body) as { script: string; args: unknown[] };
+        if (script === 'mobile: scrollGesture') return answer(at.scroll?.());
         if (script !== 'mobile: queryAppState') return answer(null);
         asked.push(args[0]);
         return answer(pressed ? (at.back && asked.length >= at.back ? 4 : at.state) : 4);
@@ -262,4 +264,16 @@ test('Android checks for a startup crash even if launching throws', async t => {
     assert.doesNotMatch(JSON.stringify(result), /private launch error/);
     assert.deepEqual(result.asked, []);
   }
+});
+
+test('Android scrolls past identical rows while Appium reports more below', async t => {
+  let gestures = 0;
+  const list = '<hierarchy><a class="android.widget.ScrollView" package="com.example.shop" scrollable="true" bounds="[0,0][500,800]"><b class="android.widget.TextView" package="com.example.shop" text="Pending"/></a></hierarchy>';
+  const result = await phone(t, android, ANDROID('Pay'), {
+    state: 4,
+    after: { get source() { return gestures < 2 ? list : ANDROID('The order is on its way'); } },
+    scroll: () => ++gestures < 2,
+  });
+  assert.equal(gestures, 2);
+  assert.equal(result.verdict, 'pass', result.detail);
 });
