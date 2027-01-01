@@ -9,9 +9,11 @@ import (
 )
 
 type RecordChange struct {
-	Table  string `json:"table,omitempty"`
-	Kind   string `json:"kind"`
-	Detail string `json:"detail"`
+	Table   string `json:"table,omitempty"`
+	Kind    string `json:"kind"`
+	Detail  string `json:"detail"`
+	Fix     string `json:"fix,omitempty"`
+	FixLine string `json:"fix_line,omitempty"`
 }
 
 const (
@@ -23,6 +25,18 @@ const (
 	RecordRewrite = "rewrite"
 )
 
+// Summary keeps the declaration on a line of its own, including in an exit error.
+func (c RecordChange) Summary() string {
+	s := coverage.Flatten(c.Detail)
+	if c.Fix != "" {
+		s += " " + coverage.Flatten(c.Fix)
+	}
+	if c.FixLine != "" {
+		s += "\n" + c.FixLine
+	}
+	return s
+}
+
 func (r Rehearsal) RecordSummary() string {
 	var b strings.Builder
 	for _, n := range r.RecordNotes {
@@ -33,7 +47,7 @@ func (r Rehearsal) RecordSummary() string {
 		if c.Kind != RecordLoss {
 			prefix = "Warning"
 		}
-		fmt.Fprintf(&b, "%s: %s\n", prefix, coverage.Flatten(c.Detail))
+		fmt.Fprintf(&b, "%s: %s\n", prefix, c.Summary())
 	}
 	return b.String()
 }
@@ -45,7 +59,6 @@ func (r *Rehearsal) unread(line string) {
 }
 
 func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
-	note := func(table, kind, detail string) { r.Records = append(r.Records, RecordChange{table, kind, detail}) }
 	if old == nil || now == nil {
 		r.unread("Not checked: lost records, because a database snapshot was unavailable.")
 		return
@@ -79,37 +92,28 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		intended := declared[removal{schema: b.schema, table: b.name}] || declared[removal{table: b.name}] && names[b.name] == 1
 		// drifts is that the old version loses some in this very place by itself, but fewer.
 		report := func(kind string, drifts bool, detail string) {
-			bare := declared[removal{table: b.name}]
+			c := RecordChange{Table: b.label, Kind: kind, Detail: detail}
 			// A migration that moves the table names it by its new place.
 			moved := a != nil && declared[removal{schema: a.schema, table: a.name}]
-			if declared[removal{schema: b.schema, table: b.name}] || moved || bare && names[b.name] == 1 {
-				note(b.label, RecordRemoval, strings.TrimSuffix(detail, ".")+" (the migration file says this is intended).")
-				return
+			switch {
+			case intended || moved:
+				c.Kind = RecordRemoval
+				c.Detail = strings.TrimSuffix(detail, ".") + " (the migration file says this is intended)."
+			case r.External && kind == RecordLoss:
+				c.Fix = "If this is intended, set policy.migration_failed to warn for this change."
+			case r.moving[b.label]:
+				c.Kind = RecordMoving
+				c.Detail += " The table was still changing when it was counted, so this may be a cleanup of the app itself."
+			case drifts:
+				c.Kind = RecordMoving
+				c.Detail += " The version before this change loses records there at every start too, but fewer."
+			case !r.External:
+				c.Fix, c.FixLine = b.removalFix(r.started)
+				if declared[removal{table: b.name}] {
+					c.Fix = "Several tables have this name. Please write the schema in the comment. " + c.Fix
+				}
 			}
-			if r.External && kind == RecordLoss {
-				note(b.label, kind, detail+" If this is intended, set policy.migration_failed to warn for this change.")
-				return
-			}
-			if r.moving[b.label] {
-				note(b.label, RecordMoving, detail+" The table was still changing when it was counted, so this may be a cleanup of the app itself.")
-				return
-			}
-			if drifts {
-				note(b.label, RecordMoving, detail+" The version before this change loses records there at every start too, but fewer.")
-				return
-			}
-			if bare {
-				detail += " Several tables have this name. Please write the schema in the comment."
-			}
-			if r.External {
-				note(b.label, kind, detail)
-				return
-			}
-			detail += " If intentional, add this line to the migration: -- antifailure: removes records from " + b.label + " because <reason>"
-			if r.started {
-				detail += " (in a code file, behind its comment sign)"
-			}
-			note(b.label, kind, detail)
+			r.Records = append(r.Records, c)
 		}
 		loss := func(drifts bool, detail string) { report(RecordLoss, drifts, detail) }
 		usual := func(column int16, lost int64) bool { return lost <= r.usual[recordPlace{b.label, column}] }
