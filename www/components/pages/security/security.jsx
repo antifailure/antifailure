@@ -35,7 +35,7 @@ const Rows = ({ items }) => (
 );
 
 const INCLUDE = [
-  ['Where it is', 'For example the command line tool, the network block, the name replacement or our hosted service.'],
+  ['Where it is', 'For example the command line tool, the rules for outside connections, the code that replaces personal details or our hosted service.'],
   [
     'Which version',
     <>
@@ -76,7 +76,7 @@ const PROMISES = [
     'Our default is 90 days from your first message, whether or not a fix is out. Tell us if you need it sooner and we will agree a date. If people are already being attacked, publish when you think it is right and let us know.',
   ],
   [
-    'You are safe with us',
+    'Legal protection for good faith reports',
     'We will not pursue or support legal action against anybody reporting in good faith under this policy, as long as you stay inside the scope below, stop at the point you have shown impact, and do not access, change or keep another person’s data. There is no bug bounty. We offer credit and a real answer.',
   ],
 ];
@@ -84,7 +84,7 @@ const PROMISES = [
 const SCOPE = [
   [
     'What counts',
-    'The engine and command line tool, the network block, the name replacement, the test runner, the hosted service, our container images, releases and installer, and the Terraform and Helm files in our repository.',
+    'The engine and command line tool, the rules for outside connections, the code that replaces personal details, the test runner, the hosted service, our container images, releases and installer, and the Terraform and Helm files in our repository.',
   ],
   [
     'What does not',
@@ -197,7 +197,7 @@ const SecurityContent = () => (
     <Section id="report" title="What to put in your report." lead="As much as you can. A short report is better than none.">
       <Rows items={INCLUDE} />
     </Section>
-    <Section tint id="promises" title="The rest of our promises.">
+    <Section tint id="promises" title="What happens after you report a problem.">
       <Rows items={PROMISES} />
     </Section>
     <Section id="scope" title="What this covers.">
@@ -215,11 +215,11 @@ const SecurityContent = () => (
     >
       <Rows items={CONTROLS} />
     </Section>
-    <Section id="network-test" title="How we test that nothing gets out.">
+    <Section id="network-test" title="How we test blocked connections.">
       <Rows
         items={[
           [
-            'We try to break out',
+            'We test internet access',
             'We run code inside a copy that tries to reach the internet. The test passes only if every attempt fails. The same code also runs on an open network, where it must succeed, so we know the attempts are real.',
           ],
           [
