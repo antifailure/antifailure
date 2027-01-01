@@ -16,7 +16,7 @@ import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { hasLoaded, runCondition, STILL_LOADING, type Patience } from './conditions.ts';
-import { askAll, lookTwice, oneError, question, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
+import { askAll, lookTwice, oneError, question, THROWN, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
 import { arrive, fewer, hear, mapFlows, PATIENT, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, walkAs, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
@@ -724,11 +724,13 @@ const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 /** merge folds one problem seen many times into one finding. */
 export function merge(found: readonly Found[], asking?: { readonly at: string; readonly seed: string }): UIFinding[] {
   const by = new Map<string, Found[]>();
-  for (const f of found) { const k = [f.o.kind, template(f.o.url), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  // Two pages can share a route. Keep each reportable address until the engine lists them.
+  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? reduceURL(o.url, []) : template(o.url);
+  for (const f of found) { const k = [f.o.kind, page(f.o), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
   // An error that names an order has another number each time, and was a finding and a
   // question to the target branch each time. On one page it is one.
   const once = new Map<string, Found[]>();
-  for (const [k, all] of by) { const one = asking && oneError(all, asking.seed); const key = one ? `${template(all[0]!.o.url)}|${one}` : k; once.set(key, [...(once.get(key) ?? []), ...all]); }
+  for (const [k, all] of by) { const one = asking && oneError(all, asking.seed); const key = one ? `${page(all[0]!.o)}|${one}` : k; once.set(key, [...(once.get(key) ?? []), ...all]); }
   const kinds = Object.keys(UI_KINDS);
   return gather([...once.values()].map((all): UIFinding => {
     const worst = all.find((f) => f.o.severity === 'defect') ?? all[0]!;

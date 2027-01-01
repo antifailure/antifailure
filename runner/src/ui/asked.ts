@@ -63,7 +63,7 @@ export function same(s: string): string {
  *  "90d" and "30d" are two buttons. */
 const ERRORS: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'raw_error']);
 /** THROWN are the errors that come from a place in the code. */
-const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
+export const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
 /** NUMBERED is a number that names what went wrong. A 404 is another error than a 500, while
  *  the number of an order is only which one it was. */
 const NUMBERED = /\b(?:HTTP|status|error|code)\b[\s:=#(]*(?:code\b[\s:=#(]*)?\d+/gi;
