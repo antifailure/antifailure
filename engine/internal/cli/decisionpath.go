@@ -166,7 +166,8 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
 	}
-	if err := testVerdict(out.Test, nil, false); err != nil {
+	_, checkFailure := checksVerdict(m, out.Checks, e.Clock.Now())
+	if err := testVerdict(out.Test, checkFailure, false); err != nil {
 		return err
 	}
 	return ciExit(out.Run)
@@ -288,6 +289,22 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 			f.Verdict = report.VerdictBlocked
 			if rules, checks := run.Unevaluated(); complete && rules+checks == 0 && len(r.Results) == 0 {
 				f.Verdict = report.VerdictUnverified
+			}
+		}
+	}
+	// A replay guard can stop the runner after a passing prefix.
+	if f.Verdict == report.VerdictPass && run.Exploration == nil {
+		completed := make(map[string]bool)
+		for _, task := range r.Results {
+			completed[task.Workflow] = true
+		}
+		for _, c := range out.Checks {
+			completed[c.Name] = true
+		}
+		for _, name := range out.Plan.Only {
+			if !completed[name] {
+				f.Verdict = report.VerdictBlocked
+				break
 			}
 		}
 	}
