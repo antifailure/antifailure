@@ -10,6 +10,9 @@ import (
 
 func TestFilesPreservesIndexedNamesOnly(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("GIT_DIR", filepath.Join(root, ".git"))
+	t.Setenv("GIT_WORK_TREE", root)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(root, ".git", "index"))
 	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
 		t.Fatal(err)
 	}
