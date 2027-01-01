@@ -365,7 +365,9 @@ export async function use(o: UseRun): Promise<Reading> {
         await click(await find(pw, { name: c.name, role: c.as }), 3_000);
         await pw.waitForTimeout(2_600); await settle(pw, 5_000, 250);
         const brief = pw.url() !== was ? [] : (await pw.evaluate(() => (window as unknown as { __afSaid?: { text: string; at: number; gone?: number }[] }).__afSaid ?? []).catch(() => []))
-          .filter((s) => s.gone !== undefined && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
+          // One that is there again at the end can be read, as when a list says it is
+          // empty, loads, and says so once more.
+          .filter((s, _, all) => s.gone !== undefined && !all.some((o) => o.text === s.text && o.gone === undefined) && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
         // A page that could be scrolled, a dialog opened and closed, and a page
         // that cannot.
         const opened = await look(pw);

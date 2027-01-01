@@ -420,6 +420,14 @@ test('a message that goes too soon, and a page that only drew itself again', LIM
   assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
 });
 
+// A list says it is empty, loads, and says so again: what stays can be read.
+test('a message that is there again at the end is not too short, and one that comes twice and goes is', LIMIT, async () => {
+  const list = (end: string) => on(`<h1>Tests</h1><button onclick="const say=(t,ms)=>setTimeout(()=>{o.textContent=t},ms);say('No saved tests of the kind: Scenario',0);say('',160);say('No saved tests of the kind: Scenario',500);${end}">Scenario</button><p id="o"></p>`);
+  const [stays, goes] = await Promise.all([list(''), list("say('',700)")]);
+  assert.ok(!stays.kinds.includes('message_too_brief'), stays.kinds.join());
+  assert.ok(goes.kinds.includes('message_too_brief'), goes.kinds.join());
+});
+
 // The menu names its parts again a moment after it is opened, as one that is
 // drawn anew does, so what was looked at is something else when it is pressed.
 test('what destroys something is never pressed, whatever the page does between the look and the press', LIMIT, async () => {
