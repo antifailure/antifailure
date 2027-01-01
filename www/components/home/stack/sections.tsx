@@ -457,13 +457,13 @@ export function Cost() {
               <li>Tests apps on AWS ECS, Google Cloud Run or Azure Container Apps</li>
               <li>Works with Aurora, RDS, Cloud SQL and Azure Postgres</li>
               <li>Proof for your auditors</li>
-              <li>
-                <a href="/docs/enterprise/licensing">See what is included</a>
-              </li>
             </ul>
-            <Go line to={LINKS.requestDemo}>
-              Book a demo
-            </Go>
+            <div className="acts">
+              <Go line to={LINKS.requestDemo}>
+                Book a demo
+              </Go>
+              <a href="/docs/enterprise/licensing">See what is included</a>
+            </div>
           </div>
         </div>
       </section>
