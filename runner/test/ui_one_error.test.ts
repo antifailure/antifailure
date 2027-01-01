@@ -53,6 +53,15 @@ const both = async (one: string, two: string) => { const all = found(await Promi
 test('one error of a shared script is the same on two pages, whatever number it names', { timeout: 60_000 }, async () => {
   const [a, b] = await both('/a', '/b'); assert.ok(a); assert.equal(a, b);
 });
+test('one shared error keeps every affected page even under one route', async () => {
+  const a = await thrown('/a');
+  const pages = ['/orders/12', '/orders/34', '/orders/56'];
+  const all = found(pages.map((page, i) => ({
+    ...a, o: { ...a.o, url: url + page, control: i ? 'Order 34 is missing' : 'Order 12 is missing' },
+  })));
+  assert.deepEqual(all.map((f) => f.url), pages.map((page) => url + page));
+  assert.ok(all[0]!.same && all.every((f) => f.same === all[0]!.same));
+});
 test('two errors are never the same', { timeout: 120_000 }, async () => {
   for (const [name, one, two] of [
     ['other words from one place', '/words', '/other'], ['another status', '/404', '/500'], ['the same words from another place', '/here', '/there'],
