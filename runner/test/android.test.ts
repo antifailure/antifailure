@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import { installApk, requireEmulator, scrollAreas, prepareAndroid } from '../src/drivers/android.ts';
+import { androidPlatform, defaultSdkRoot, sdkRoot, installApk, requireEmulator, scrollAreas, prepareAndroid } from '../src/drivers/android.ts';
 import { apkPackage } from '../src/drivers/apk.ts';
+import { Keeper } from '../src/drivers/keeper.ts';
 import { fromAndroid } from '../src/drivers/axsource.ts';
 import { walk } from '../src/drivers/ax.ts';
 import { mobileSnapshot } from '../src/drivers/mobile.ts';
@@ -233,10 +234,8 @@ test('a row cannot take a typed value as its accessible name', () => {
   assert.ok(!screen.controls.includes('Private'));
 });
 
-test('an Android 11 cold start retries while storage is not ready', {
-  skip: process.platform === 'win32',
-}, async t => {
-  const sdk = mkdtempSync(join(tmpdir(), 'af-cold-'));
+function fakeSdk(t: TestContext): string {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-android-'));
   const previous = process.env['ANDROID_HOME'];
   t.after(() => {
     if (previous === undefined) delete process.env['ANDROID_HOME'];
@@ -245,6 +244,13 @@ test('an Android 11 cold start retries while storage is not ready', {
   });
   process.env['ANDROID_HOME'] = sdk;
   mkdirSync(join(sdk, 'platform-tools'));
+  return sdk;
+}
+
+test('an Android 11 cold start retries while storage is not ready', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const sdk = fakeSdk(t);
   writeFileSync(join(sdk, 'platform-tools', 'adb'), `#!/bin/sh
 if [ ! -f "$ANDROID_HOME/started" ]; then
   touch "$ANDROID_HOME/started"
@@ -300,4 +306,100 @@ test('a row locator matches the same normalized child words as its label', () =>
   const control = [...walk(row)].find(({ node }) => node.name === 'Pay the bill with card');
   assert.match(control?.node.ref ?? '', /normalize-space\(@text\)=['"]Pay the bill['"]/);
   assert.match(control?.node.ref ?? '', /normalize-space\(@content-desc\)=['"]with card['"]/);
+});
+
+test('only the three largest Android scroll areas are tried', async () => {
+  const areas = Array.from({ length: 500 }, (_, i) =>
+    `<a package="dev.probe" scrollable="true" bounds="[0,0][100,${(i + 1) * 10}]"/>`);
+  const sizes: number[] = [];
+  const session = { async execute(_: string, args: { height: number }[]) {
+    sizes.push(args[0]!.height);
+    throw new Error('not scrollable');
+  } } as unknown as RealSession;
+  const platform = androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.probe' });
+  assert.equal(await platform.further!(session, areas.join('')), false);
+  assert.deepEqual(sizes, [3500, 3493, 3486]);
+});
+
+test('a mixed screen keeps only the tested package, even inside another window', () => {
+  const app = androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.probe' });
+  const tree = app.parse(`<hierarchy><a package="other" text="Private">
+    <b class="android.widget.Button" package="dev.probe" text="Continue" clickable="true"/>
+  </a></hierarchy>`);
+  assert.doesNotMatch(JSON.stringify(tree), /Private/);
+  const button = [...walk(tree)].find(({ node }) => node.name === 'Continue')!.node;
+  assert.match(app.locator('Continue', button).value, /@package=['"]dev.probe['"]/);
+});
+
+test('an emulator serial alone is insufficient and an existing different APK is never replaced', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const sdk = fakeSdk(t);
+  assert.equal(sdkRoot(), sdk);
+  assert.equal(defaultSdkRoot('linux', sdk), join(sdk, 'Android', 'Sdk'));
+  writeFileSync(join(sdk, 'platform-tools', 'adb'), `#!/bin/sh
+echo "$*" >> "$ANDROID_HOME/calls"
+case "$*" in
+  *5556*getprop*) echo 0;;
+  *getprop*) echo 1;;
+  *"pm list packages"*) echo package:dev.probe;;
+  *"resolve-activity"*) echo android/.Chooser;;
+  *"query-activities"*) echo dev.probe/library.Tool; echo dev.probe/.MainActivity;;
+  *"pm path"*) echo package:/test.apk;;
+  *sha256sum*) echo ${'0'.repeat(64)};;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  await assert.rejects(requireEmulator('emulator-5556'), /Only an Android emulator/);
+  await assert.rejects(prepareAndroid({ id: 'dev.probe', app: apk('dev.probe') },
+    { serial: 'emulator-5554' }), /verify the installed APK/);
+  const existing = await prepareAndroid({ id: 'dev.probe' }, { serial: 'emulator-5554' });
+  assert.equal(existing.capabilities()['appium:appActivity'], '.MainActivity');
+  assert.deepEqual(await existing.release!(), []);
+  const calls = readFileSync(join(sdk, 'calls'), 'utf8');
+  assert.match(calls, /sha256sum/);
+  assert.doesNotMatch(calls, /install|clear|am start/);
+});
+
+test('recording cleanup checks the file even when the removal command lies', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const sdk = fakeSdk(t);
+  writeFileSync(join(sdk, 'platform-tools', 'adb'), `#!/bin/sh
+case "$*" in
+  *"shell screenrecord"*) basename "$7" > "$ANDROID_HOME/file";;
+  *"rm -f"*) if [ -f "$ANDROID_HOME/remove" ]; then rm "$ANDROID_HOME/file"; exit 1; fi;;
+  *"ls /sdcard/"*) if [ -f "$ANDROID_HOME/file" ]; then cat "$ANDROID_HOME/file"; fi;;
+esac
+`, { mode: 0o755 });
+  for (const remains of [true, false]) {
+    if (!remains) writeFileSync(join(sdk, 'remove'), '');
+    const keeper = await Keeper.start();
+    const app = androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.probe', keeper });
+    assert.equal(await app.record(join(sdk, 'video')), undefined);
+    const left = await keeper.settle();
+    assert.equal(left.length, remains ? 1 : 0);
+    if (remains) assert.match(left[0]!, /screen recording/);
+  }
+});
+
+test('an empty recording gets time for a frame without showing the home screen', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const sdk = fakeSdk(t);
+  writeFileSync(join(sdk, 'platform-tools', 'adb'), `#!/bin/sh
+echo "$*" >> "$ANDROID_HOME/calls"
+case "$*" in
+  *"shell screenrecord"*) while [ ! -f "$ANDROID_HOME/done" ]; do sleep 0.1; done;;
+  *"stat -c"*) if [ -f "$ANDROID_HOME/seen" ]; then echo 4096; else touch "$ANDROID_HOME/seen"; echo 0; fi;;
+  *"pidof screenrecord"*) touch "$ANDROID_HOME/done";;
+esac
+`, { mode: 0o755 });
+  const app = androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.probe' });
+  const recorder = await app.record(join(sdk, 'video'));
+  assert.ok(recorder);
+  assert.equal(await recorder.stop(), undefined);
+  const calls = readFileSync(join(sdk, 'calls'), 'utf8');
+  assert.equal(calls.match(/stat -c/g)?.length, 2);
+  assert.doesNotMatch(calls, /KEYCODE_HOME/);
 });

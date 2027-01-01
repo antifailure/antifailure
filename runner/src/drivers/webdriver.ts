@@ -149,6 +149,10 @@ export class WebDriverSession {
     return this.#call('POST', '/execute/sync', { script, args });
   }
 
+  async elementPackage(elementId: string): Promise<unknown> {
+    return this.#call('GET', `/element/${elementId}/attribute/package`);
+  }
+
   async click(elementId: string): Promise<void> {
     await this.#call('POST', `/element/${elementId}/click`);
   }

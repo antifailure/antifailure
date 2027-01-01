@@ -87,6 +87,10 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     },
 
     parse(source: string): AxNode {
+      const owners = [...source.matchAll(/\spackage="([^"]+)"/g)];
+      if (owners.length && !owners.some(match => match[1] === target.appPackage)) {
+        throw new Error('Another application is in front.');
+      }
       return fromAndroid(source, target.appPackage);
     },
 
@@ -479,6 +483,13 @@ async function stopRecording(
     const short = RECORDER_MINIMUM_MS - (Date.now() - startedAt);
     if (short > 0) await new Promise((resolve) => setTimeout(resolve, short));
 
+    // Let a slow recorder write its first frame without opening the home screen.
+    for (let retry = 0; retry < 3 && child.exitCode === null; retry++) {
+      const size = await deviceOutput(serial, ['shell', 'stat', '-c', '%s', remote]).catch(() => '');
+      if (size.trim() !== '0') break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+
     await run(adbPath(), ['-s', serial, 'shell', stopOnDevice(remote)])
       .catch(() => undefined);
 
@@ -658,6 +669,18 @@ export async function prepareAndroid(
       }
       stage = 'verify the installed APK';
       await assertInstalled(serial, doc.id, hash);
+    }
+    // A slow emulator can cover every app with a system error dialog.
+    // Crash checks use the event log, not these dialogs.
+    const dialogs = ['global', 'hide_error_dialogs'];
+    const previous = (await adb(serial, ['shell', 'settings', 'get', ...dialogs]).catch(() => '')).trim();
+    if (previous === 'null' || previous === '0') {
+      const restore = previous === 'null' ? ['delete', ...dialogs] : ['put', ...dialogs, previous];
+      await keeper.owe({
+        name: 'emulator error dialogs',
+        run: on('shell', 'settings', ...restore),
+      });
+      await adb(serial, ['shell', 'settings', 'put', ...dialogs, '1']).catch(() => undefined);
     }
     stage = 'connect the local test port';
     if (endpoint) {

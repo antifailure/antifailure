@@ -16,7 +16,7 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
+import { judgeAll, failureSentence, DeterministicPlanner, freshIdentity, anchored, namedControls,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
@@ -136,7 +136,12 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   } finally {
     left = await job.platform.release?.();
   }
-  if (left?.length) throw new Error('Android cleanup incomplete: ' + left.join(', '));
+  if (left?.length) {
+    const warning = ' Android cleanup incomplete: ' + left.join(', ') + '.';
+    return results.map(result => ({
+      ...result, outcome: { ...result.outcome, detail: result.outcome.detail + warning },
+    }));
+  }
   return results;
 }
 
@@ -341,7 +346,7 @@ async function runOneMobile(
           continue;
         }
         stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
-        if (platform.further && stopped.cause !== 'application-error' && stopped.cause !== 'succeeded') {
+        if (platform.further && !failureSentence(settled.snapshot.text) && stopped.cause !== 'application-error' && stopped.cause !== 'succeeded') {
           checkTime();
           const scroll = await platform.further(session, source);
           if (scroll) {
@@ -403,13 +408,20 @@ async function runOneMobile(
         break;
       }
 
-      checkTime();
+      const checkTarget = async () => {
+        checkTime();
+        if (node?.owner && await opened.elementPackage(element) !== node.owner) {
+          throw new Error('The Android control changed applications.');
+        }
+        checkTime();
+      };
+      await checkTarget();
       if (action.kind === 'fill') {
         // Cleared first: sendKeys appends, so filling a field twice without
         // clearing produces a value nobody typed and a validation error that
         // looks like the application rejecting a correct answer.
         await session.clear(element);
-        checkTime();
+        await checkTarget();
         await session.sendKeys(element, action.value);
         await platform.typed?.(session);
         record(android ? 'Fill a field' : `Type ${JSON.stringify(action.value)} into ${target}`, 'fill');

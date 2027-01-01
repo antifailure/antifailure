@@ -17,6 +17,8 @@ test('Android: exercise the driver against a disposable local probe', async t =>
   const adb = (...args: string[]) => execFileSync(adbPath(), ['-s', serial, ...args], { encoding: 'utf8' });
   const present = () => adb('shell', 'pm', 'list', 'packages', '-u').split(/\s+/).includes('package:' + id);
   assert.ok(!present(), 'Use an emulator without the probe installed');
+  const dialogs = () => adb('shell', 'settings', 'get', 'global', 'hide_error_dialogs').trim();
+  const previous = dialogs();
   let answered = false;
   const server = createServer((req, res) => {
     if (req.url !== '/message') return res.writeHead(404).end();
@@ -48,6 +50,7 @@ test('Android: exercise the driver against a disposable local probe', async t =>
     adb('reverse', '--remove', local);
   }
   const platform = await prepareAndroid({ id, app }, { serial }, base);
+  assert.equal(dialogs(), '1');
   const existing = await prepareAndroid({ id, app, activity: '.MainActivity' }, { serial }, base);
   assert.deepEqual(await existing.release!(), []);
   assert.ok(present(), 'Existing installation removed');
@@ -57,6 +60,7 @@ test('Android: exercise the driver against a disposable local probe', async t =>
     settle: { budgetMs: 2500 },
     workflows: cases.map(([name, description, expected]) => ({ name, description, expect: [expected] })),
   });
+  assert.equal(dialogs(), previous);
   assert.ok(!present(), 'Probe left installed');
   assert.ok(!adb('reverse', '--list').includes('tcp:' + port), 'Port still forwarded');
   for (const [index, [name, , , verdict]] of cases.entries()) {
