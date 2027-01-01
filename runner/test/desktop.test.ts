@@ -1092,6 +1092,23 @@ test('a new error beside a receipt fails both approved choices', async () => {
   assert.deepEqual(result!.controlVerdicts, ['fail', 'fail']);
 });
 
+test('approved choices can read paraphrased receipts without planning extra input', async () => {
+  let reads = 0;
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, settle: FAST,
+    workflows: [{ ...fulfillment, expect: ['The customer placed an order'] }],
+    planner: {
+      async next() { assert.fail('no extra action'); },
+      async read() { reads++; return { judgement: 'met', answers: [] }; },
+    },
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }), screen({ text: 'Your purchase is complete.' }),
+    ]),
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(result!.controlVerdicts, ['pass', 'pass']);
+});
+
 test('an explicit Electron profile cannot override choice isolation', async () => {
   let opened = false;
   const [result] = await serviceFree({

@@ -908,7 +908,8 @@ async function attemptOnce(
     if (newPlatformError(workflow, after, before)) {
       return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
     }
-    return finalJudgement(workflow, after, choice.why, taken, undefined, job.hide);
+    const reading = await (job.planner?.read?.(workflow, after) ?? reader?.read(workflow.expect, after.text));
+    return finalJudgement(workflow, after, choice.why, taken, reading, job.hide);
   }
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {

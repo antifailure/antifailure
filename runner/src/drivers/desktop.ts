@@ -188,7 +188,7 @@ export async function runDesktop(job: DesktopJob): Promise<WorkflowResult[]> {
 
 async function driveChoice(
   job: DesktopJob, workflow: Workflow, choice: ApprovedChoice, deadline: number,
-  labels: readonly string[], steps: string[], sink: LiveSink,
+  labels: readonly string[], steps: string[], sink: LiveSink, reader: ExpectationReader | undefined,
 ) {
   const blocked = (detail: string, cause: Cause = 'environment-incomplete') => ({ cause, detail, output: '' });
   const expired = () => blocked('The shared time budget ran out.', 'budget-exhausted');
@@ -241,7 +241,8 @@ async function driveChoice(
     if (newPlatformError(workflow, receipt, opening)) {
       return { cause: 'expectation-not-met' as const, detail: 'A new error appeared after input.', output: fingerprint(receipt) };
     }
-    const { cause, detail } = finalJudgement(workflow, receipt, 'Observed the result of the approved choice.', steps, undefined, job.hide);
+    const reading = await (job.planner?.read?.(workflow, receipt) ?? reader?.read(workflow.expect, receipt.text));
+    const { cause, detail } = finalJudgement(workflow, receipt, 'Observed the result of the approved choice.', steps, reading, job.hide);
     return { cause, detail, output: fingerprint(receipt) };
   } catch (err) {
     const ended = await surface?.ended?.().catch(() => undefined);
@@ -279,7 +280,7 @@ async function runOneDesktop(
     } else {
       sink.agent(desc, 'live');
       const result = await exploreControls('desktop', labels, end, job.path,
-        choice => driveChoice(job, workflow, choice, end, labels, steps, sink));
+        choice => driveChoice(job, workflow, choice, end, labels, steps, sink, reader));
       controlVerdicts = result.controlVerdicts;
       attempts.push({ cause: result.outcome.cause, detail: result.outcome.detail, durationMs: Date.now() - started });
     }
