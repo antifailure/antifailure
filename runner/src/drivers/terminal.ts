@@ -1125,6 +1125,10 @@ async function driveOnAScreen(
   if (forbidden !== undefined) {
     return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
   }
+  if (opening?.next && stepsSent === 1 && ended && (ended.code !== 0 || ended.signal)) {
+    const reason = ended.signal ? `signal ${ended.signal}` : `code ${ended.code}`;
+    return { cause: 'application-error', detail: `The program exited with ${reason} before the second choice.`, output: transcript };
+  }
   if (workflow.control && (blockedMenu || ranOutOfTime || !stepsSent)) {
     return { cause: 'environment-incomplete', detail: 'Could not select a unique approved menu entry.', output: transcript };
   }

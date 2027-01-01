@@ -302,3 +302,21 @@ test('each delivery option needs its own matching service copy before even the f
     assert.deepEqual(stopped.result.controlLeaves?.map(leaf => leaf.status), ['pass', 'blocked', 'not-run']);
   });
 });
+
+async function secondPrompt(script: string) {
+  const [result] = await serviceFree({ workflows: [{
+    name: 'nested', command: process.execPath, args: ['-e', `
+      process.stdin.setRawMode(true);
+      console.log('1. Delivery');
+      process.stdin.once('data', () => { ${script} });
+    `], control: 'Delivery', nestedControls: { after: 'Delivery', controls: ['Standard', 'Express'] },
+    screen: { rows: 24, cols: 80 }, expect: ['"Saved"'], maxMs: 8000,
+  }] });
+  return result!;
+}
+
+test('a crash before the second menu is an application failure', async () => {
+  const result = await secondPrompt('process.exit(17)');
+  assert.deepEqual(result.controlVerdicts, ['fail', 'fail']);
+  assert.match(result.outcome.detail, /code 17/);
+});
