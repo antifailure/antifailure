@@ -32,6 +32,18 @@ test('terminal discovery reads visible keys, not the order of the checks', () =>
   }
 });
 
+test('an ignored key cannot join the bottom and top of a menu into a result', async () => {
+  const [result] = await runTerminal({
+    requiredOpening: 'Reader\n3. Next page',
+    workflows: [{
+      name: 'Next page', screen: { rows: 24, cols: 80 }, command: process.execPath,
+      args: ['-e', "process.stdin.setRawMode(true).once('data', () => process.stdin.pause()); console.log('Reader\\n3. Next page')"],
+      input: ['3'], expect: ['"Next page Reader"'], maxMs: 5000,
+    }],
+  });
+  checkOutcome('fail', result!.outcome);
+});
+
 test('terminal replay refuses changed screens and untrusted instructions', async () => {
   const app = shop(80, false);
   const saved = await discoverMenu(app);

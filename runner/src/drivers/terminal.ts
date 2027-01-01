@@ -889,6 +889,9 @@ async function driveOnAScreen(
     }
     return undefined;
   };
+  // Replay checks one response. Joining snapshots can invent a phrase
+  // from the bottom of the menu and the top of the next copy.
+  const evidence = (text: string) => requiredOpening === undefined ? [...shown, text].join('\n') : text;
   let judgedFor = 0;
   const lastWord = async (): Promise<LastWord> => {
     for (;;) {
@@ -899,7 +902,7 @@ async function driveOnAScreen(
         judgedFor = lastDataAt;
         await drawn(deadline);
         if (forbiddenIn() !== undefined) return 'quiet';
-        if (!watching && meetsAll(workflow.expect, [...shown, screen.everything()].join('\n'))) return 'quiet';
+        if (!watching && meetsAll(workflow.expect, evidence(screen.everything()))) return 'quiet';
       }
       await sleep(10);
     }
@@ -956,7 +959,7 @@ async function driveOnAScreen(
   const behind = received - queue.parsedBytes;
   const written = received;
   const everything = screen.everything();
-  const transcript = [...shown, everything].join('\n');
+  const transcript = evidence(everything);
   capture();
   const forbidden = forbiddenIn();
 
