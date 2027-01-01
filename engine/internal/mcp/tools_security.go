@@ -485,9 +485,13 @@ func securityFindingsOf(run Run, families []string, ask securityQuestion) []secu
 		if !safe {
 			rule = security.Prefix() + family
 		}
+		fix := "Change the code at this location, then run the check that found it again."
+		if _, line, ok := strings.Cut(f.Fix, "\n"); ok && family == "cloud_setup" {
+			fix = cloudFix(rule, line)
+		}
 		kept = append(kept, securityFinding{
 			Rule: rule, Family: family, Level: f.Level, Title: securityTitle(f.Rule, family),
-			Fix:   "Change the code at this location, then run the check that found it again.",
+			Fix:   fix,
 			Where: where, TargetRef: where, Count: f.Count,
 		})
 	}

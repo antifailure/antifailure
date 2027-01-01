@@ -50,10 +50,11 @@ import { HEADER_MENUS } from "../../../www/lib/nav.ts";
  * the menu exactly, with no Tailwind breakpoint name in sight, because `md`
  * and `lg` are the two values that are wrong here.
  *
- * GitHub is the exception and stays at `lg`. At 800px the row measures 890px
- * with it and 749px without, so keeping it would push the sign up button off
- * the edge, which is the bug this file already fixed once. It is in the mobile
- * menu below 50rem and in the footer of every marketing page.
+ * GitHub is the exception and goes below 1100px, on the site too: with it the
+ * row is too long, which pushes the last button off the edge, the bug this
+ * file already fixed once. It is in the mobile menu below 50rem and in the
+ * footer of every marketing page. "Book a demo" goes below 58rem for the same
+ * reason, and the banner above the header has that link at every width.
  *
  * The dropdown panels from the marketing header are deliberately not here.
  * They are hover-driven React state, and the documentation already has a
@@ -120,12 +121,12 @@ const nav = HEADER_MENUS.map((item) => ({
                     <summary>{item.text}</summary>
                     <div class="af-drop">
                       {item.sections.map((section) => (
-                        <div>
+                        <div class={section.variant === "tools" ? "af-tools" : undefined}>
                           <p>{section.title}</p>
                           {section.items.map((entry) => (
                             <a href={entry.href}>
                               <b>{entry.title}</b>
-                              <span>{entry.description}</span>
+                              {entry.description && <span>{entry.description}</span>}
                             </a>
                           ))}
                         </div>
@@ -155,7 +156,7 @@ const nav = HEADER_MENUS.map((item) => ({
     </div>
 
     <div class="flex items-center gap-x-8 max-[50rem]:hidden">
-      <div class="flex items-center gap-x-6 max-lg:hidden">
+      <div class="flex items-center gap-x-6 max-[1100px]:hidden">
         <a
           href="https://github.com/antifailure/antifailure"
           data-cms-href="header.github.href"
@@ -181,14 +182,14 @@ const nav = HEADER_MENUS.map((item) => ({
           href="/signin"
           data-cms-key="header.actions.signin.text"
           data-cms-href="header.actions.signin.href"
-          class="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-black/40 bg-black/[0.02] px-[18px] text-sm font-medium tracking-extra-tight text-black transition-colors duration-200 hover:border-black"
+          class="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-full border border-black/40 bg-black/[0.02] px-[18px] text-sm font-medium tracking-extra-tight text-black transition-colors duration-200 hover:border-black"
           >Log in</a
         >
         <a
           href="/request-demo"
           data-cms-key="header.actions.demo.text"
           data-cms-href="header.actions.demo.href"
-          class="inline-flex h-9 cursor-pointer items-center justify-center rounded-full bg-black px-[18px] text-sm font-medium tracking-extra-tight text-white transition-colors duration-200 hover:bg-[#292929]"
+          class="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-full bg-black px-[18px] text-sm font-medium tracking-extra-tight text-white transition-colors duration-200 hover:bg-[#292929]"
           >Book a demo</a
         >
       </div>
