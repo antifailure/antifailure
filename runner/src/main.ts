@@ -35,7 +35,7 @@ import { runDesktop } from './drivers/desktop.ts';
 import { blockedMobile, runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
-  androidPlatform, avds, bootEmulator, devices, emulatorSerial, installApk, toolsPresent,
+  androidPlatform, avds, bootEmulator, devices, disposableAndroidPlatform, emulatorSerial, installApk, toolsPresent,
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
 import { openAsOthers, type OthersReport } from './others.ts';
@@ -45,7 +45,7 @@ const exec = promisify(execFile);
 
 // Register a surface only when its driver enforces every opening choice.
 // Terminal workflows are dispatched separately, even in mixed jobs.
-const supportedControlAlternatives = new Set<Surface>(['desktop', 'web']);
+const supportedControlAlternatives = new Set<Surface>(['desktop', 'web', 'android']);
 
 
 /** Where an Appium server listens unless a job says otherwise. The port is
@@ -63,7 +63,7 @@ const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
  *  jobs and errors during boot or installation still throw.
  */
 async function mobilePlatformFor(
-  surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string,
+  surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string, alternatives = false,
 ): Promise<MobilePlatform | string> {
   if (!doc?.id) {
     throw new Error(
@@ -123,13 +123,21 @@ async function mobilePlatformFor(
     }
     serial = await bootEmulator(avd);
   }
-  if (doc.app) await installApk(serial, doc.app);
-  return androidPlatform({
+  const target = {
     serial,
     appPackage: doc.id,
     ...(doc.activity ? { appActivity: doc.activity } : {}),
     ...(doc.app ? { app: doc.app } : {}),
-  });
+  };
+  if (alternatives) {
+    try {
+      return await disposableAndroidPlatform(target);
+    } catch {
+      return 'Android choices need a matching test APK, SDK build-tools and a clean emulator without the app installed.';
+    }
+  }
+  if (doc.app) await installApk(serial, doc.app);
+  return androidPlatform(target);
 }
 
 /** The document the engine reads back. */
@@ -381,7 +389,10 @@ async function runJob(doc: JobDocument): Promise<number> {
     // Accumulated rather than assigned, the same way the desktop branch does
     // it, so a run that also declared a deploy command keeps both sets of
     // results instead of the later one erasing the earlier.
-    const platform = await mobilePlatformFor(surface, doc.mobile, doc.base_url);
+    const alternatives = workflows.some(w => w.alternativeControls !== undefined);
+    const platform = alternatives && doc.choiceService !== 'none' && doc.choiceService !== 'local-v1'
+      ? 'Mobile choices require a verified service selection.'
+      : await mobilePlatformFor(surface, doc.mobile, doc.base_url, alternatives);
     if (typeof platform === 'string') {
       missingTools = true;
       process.stderr.write(`af-runner: ${platform}\n`);
@@ -393,13 +404,17 @@ async function runJob(doc: JobDocument): Promise<number> {
         }));
       }
     } else {
-      results.push(...await runMobile({
-        ...(path ? { path } : {}),
-        platform, workflows,
-        serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
-        artifacts: doc.artifacts,
-        live,
-      }));
+      try {
+        results.push(...await runMobile({
+          ...(path ? { path } : {}),
+          platform, workflows,
+          serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
+          artifacts: doc.artifacts,
+          live,
+        }));
+      } finally {
+        await platform.dispose?.();
+      }
     }
     driven = true;
   }

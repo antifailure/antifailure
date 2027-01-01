@@ -85,7 +85,8 @@ export function iosPlatform(target: IOSTarget): MobilePlatform {
   return {
     surface: 'ios',
 
-    capabilities(): Record<string, unknown> {
+    capabilities(choice): Record<string, unknown> {
+      if (choice) throw new Error('Native iOS alternatives are not supported.');
       const wda = target.wdaLaunchTimeoutMs ?? DEFAULT_WDA_TIMEOUT_MS;
       return {
         platformName: 'iOS',

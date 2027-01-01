@@ -3,6 +3,7 @@
     package="dev.antifailure.probe">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
   <application android:label="Probe" android:theme="@android:style/Theme.Material.Light">
+    <activity android:name=".FulfillmentActivity" android:exported="true" />
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
