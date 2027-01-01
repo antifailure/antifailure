@@ -31,6 +31,7 @@
 // configuration and this is not the tool. And it cannot leave an organization
 // with no owner, which is the state it exists to get out of.
 
+import { reasonFor } from './operator-input.ts'
 import { createPool, appendAudit, sql, type Pool } from '@antifailure/db'
 import { ROLES, type Role } from './permissions.ts'
 
@@ -197,20 +198,6 @@ async function assertUnrestricted(pool: Pool): Promise<void> {
         'with BYPASSRLS.',
     )
   }
-}
-
-/**
- * The database's own words, not the driver's.
- *
- * drizzle wraps a failure as "Failed query: <sql>" and hangs the server's
- * message off `cause`. The server's is the one that says "query would be
- * affected by row-level security policy for table members", which is the whole
- * diagnosis, and the wrapper's says nothing at all.
- */
-function reasonFor(error: unknown): string {
-  const cause = (error as { cause?: unknown }).cause
-  if (cause instanceof Error && cause.message) return cause.message
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function findOrganization(pool: Pool, needle: string): Promise<{ id: string; slug: string }> {

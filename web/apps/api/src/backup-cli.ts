@@ -16,6 +16,7 @@
 // same person on the same night, and a second entry point would be a second
 // thing to remember exists.
 
+import { flag } from './operator-input.ts'
 import { writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { backup, rehearse, restore } from './backup.ts'
@@ -146,17 +147,6 @@ completed and does not match the backup, which is the one that matters, or a
 re-seal left rows that could not be opened, 4 the restore was sound and slower
 than the budget it was given.`)
   process.exit(2)
-}
-
-function flag(argv: string[], name: string): string | undefined {
-  const i = argv.indexOf(`--${name}`)
-  if (i === -1) return undefined
-  const value = argv[i + 1]
-  if (value === undefined || value.startsWith('--')) {
-    console.error(`--${name} needs a value.`)
-    process.exit(2)
-  }
-  return value
 }
 
 function required(argv: string[], name: string): string {
