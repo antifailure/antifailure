@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSessionContext } from "@/components/session";
 import { mutate, query, useApi, type ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
+import { useOrigin } from "@/lib/use-origin";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
@@ -80,16 +81,6 @@ import {
  * words in place. It respects prefers-reduced-motion, and motioncheck reads
  * the built export to confirm nothing on it loops.
  */
-
-/** The origin this console is served from, once there is a window to ask.
- *  The same wait as the command line page, for the same reason: the export is
- *  built with no window, and a command that names the origin holds its place
- *  for a frame rather than rendering wrong and then correcting itself. */
-function useOrigin(): string | null {
-  const [origin, setOrigin] = useState<string | null>(null);
-  useEffect(() => setOrigin(window.location.origin), []);
-  return origin;
-}
 
 const USE_ICONS: Record<Path, (props: { className?: string }) => ReactNode> = {
   ci: IconPullRequest,
