@@ -224,7 +224,9 @@ func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 	// belongs to nobody but the command. So the detail names the check and its
 	// status only; the output stays in the report's own fenced section.
 	detail := fmt.Sprintf("The check %q exited with status %d.", first.Name, first.ExitCode)
-	if strings.HasPrefix(first.Detail, "timed out") {
+	if first.JourneyFailure != "" {
+		detail = fmt.Sprintf("The check %q failed. Its %s.", first.Name, first.JourneyFailure)
+	} else if strings.HasPrefix(first.Detail, "timed out") {
 		detail = fmt.Sprintf("The check %q timed out.", first.Name)
 	} else if strings.HasPrefix(first.Detail, "exited on a signal") {
 		detail = fmt.Sprintf("The check %q was killed before it finished.", first.Name)

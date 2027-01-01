@@ -396,6 +396,17 @@ In a mixed project, checks keep their declared order. If a command fails
 or lacks evidence, later checks run again even if the cache holds a pass.
 
 
+An infrastructure edit can select all declared journeys when the diff
+does not identify a narrower starting point. In the receipt example a
+deadline change starts checkout because the project declares that task.
+Remove the workflow and there is no browser submission. Remove the receipt
+check and the engine has no retry to select. The service adapter sends
+the retry when selected. Worker inspection only reads the results.
+
+In the CI report, `MustHappen` lists the expected writes by name. A write
+can happen even when a later worker check fails. Read the failed path
+and counts in the finding. `Invariants` lists rules about bad rows.
+
 A passing journey answers only the checks it ran. The overall report may
 still say it could not tell if the change is ready to merge. For example,
 outside a Git checkout the engine may be unable to list files for a
