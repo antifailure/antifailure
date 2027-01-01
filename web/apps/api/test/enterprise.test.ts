@@ -909,9 +909,12 @@ describe(
           files: Record<string, string>
           repositories: { fullName: string; goldenVersions: { version: string }[] }[]
         }>(body)
-        assert.match(doc.files['egress.yaml']!, /shared.example.test/)
-        assert.doesNotMatch(doc.files['egress.yaml']!, /api.stripe.com/)
-        assert.doesNotMatch(doc.files[`repositories/${org.repository}/egress.yaml`]!, /shared.example.test/)
+        const shared = doc.files['egress.yaml']!
+        const local = doc.files[`repositories/${org.repository}/egress.yaml`]!
+        assert.ok(shared.includes('shared.example.test'))
+        assert.ok(!shared.includes('api.stripe.com'))
+        assert.ok(local.includes('api.stripe.com'))
+        assert.ok(!local.includes('shared.example.test'))
         assert.equal(doc.files[`repositories/${other}/egress.yaml`], undefined)
         assert.equal(doc.files[`repositories/${other}/masking.yaml`], undefined)
         assert.deepEqual(doc.repositories.find((r) => r.fullName === other)!.goldenVersions.map((g) => g.version), ['new', 'old'])
