@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/replay"
@@ -148,27 +149,43 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		return replayError(err)
 	}
 	result := "Saved decisions"
+	difference, incomplete := "", ""
 	if read != "" {
-		if diff := expected.difference(got); diff != "" {
-			if e.Out.Format == FormatJSON {
-				if err := e.Out.JSON(map[string]string{"comparison": "different", "firstDifference": diff, "verdict": got.Verdict}); err != nil {
-					return err
-				}
-			} else {
-				e.Out.Printf("First difference: %s. App result: %s.\n", diff, got.Verdict)
-			}
-			return replayExit(&replay.Report{Verdict: "FAIL"})
-		}
+		difference = expected.difference(got)
 		result = "Decisions match"
+		if difference != "" {
+			result = "different"
+		} else if incomplete = expected.incompleteWrites(got); incomplete != "" {
+			result = "unverified"
+		}
 	} else if err := got.write(save); err != nil {
 		return replayError(err)
 	}
+	events := len(got.Browser)
 	if e.Out.Format == FormatJSON {
-		if err := e.Out.JSON(map[string]any{"comparison": result, "verdict": got.Verdict, "events": len(got.Browser)}); err != nil {
+		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if difference != "" {
+			summary["firstDifference"] = difference
+		} else if incomplete != "" {
+			summary["incompleteReason"] = incomplete
+		}
+
+		if err := e.Out.JSON(summary); err != nil {
 			return err
 		}
 	} else {
+		if difference != "" {
+			result = "First difference: " + difference
+		} else if incomplete != "" {
+			result = "Comparison unverified: " + incomplete
+		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+	}
+	if difference != "" {
+		return replayExit(&replay.Report{Verdict: "FAIL"})
+	}
+	if incomplete != "" && got.Verdict != report.VerdictFail {
+		return silent(aferrors.Coded(aferrors.AFAGT007, "detail", incomplete))
 	}
 	if out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
@@ -366,6 +383,23 @@ var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][
 
 var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
 
+// Check limitations only after all comparable evidence has matched.
+func (f decisionFile) incompleteWrites(g decisionFile) string {
+	for i := range min(len(f.Writes), len(g.Writes)) {
+		a, b := f.Writes[i], g.Writes[i]
+		if a.Before == "unavailable" || b.Before == "unavailable" {
+			return fmt.Sprintf("expected write %d: starting row evidence unavailable", i+1)
+		}
+		if a.Observed == "unavailable" || b.Observed == "unavailable" {
+			return fmt.Sprintf("expected write %d: final row evidence unavailable", i+1)
+		}
+		if strings.HasPrefix(b.Before, "count-only:") || strings.HasPrefix(b.Observed, "count-only:") {
+			return fmt.Sprintf("expected write %d: only counts available above 20000 rows, row comparison incomplete", i+1)
+		}
+	}
+	return ""
+}
+
 func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
@@ -378,7 +412,7 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a.Definition != b.Definition {
 			return fmt.Sprintf("expected write %d: rule definition changed", i+1)
 		}
-		if a.Before != b.Before {
+		if a.Before != b.Before && a.Before != "unavailable" && b.Before != "unavailable" {
 			return fmt.Sprintf("expected write %d: starting row evidence changed", i+1)
 		}
 	}
@@ -393,17 +427,9 @@ func (f decisionFile) difference(g decisionFile) string {
 		}
 	}
 	for i := range min(len(f.Writes), len(g.Writes)) {
-		if g.Writes[i].Observed == "unavailable" {
-			return fmt.Sprintf("expected write %d: final row evidence unavailable", i+1)
-		}
-		if f.Writes[i].Observed != g.Writes[i].Observed {
+		a, b := f.Writes[i].Observed, g.Writes[i].Observed
+		if a != b && a != "unavailable" && b != "unavailable" {
 			return fmt.Sprintf("expected write %d: observed row evidence changed", i+1)
-		}
-		if g.Writes[i].Before == "unavailable" {
-			return fmt.Sprintf("expected write %d: starting row evidence unavailable", i+1)
-		}
-		if strings.HasPrefix(g.Writes[i].Before, "count-only:") || strings.HasPrefix(g.Writes[i].Observed, "count-only:") {
-			return fmt.Sprintf("expected write %d: only counts available above 20000 rows, row comparison incomplete", i+1)
 		}
 	}
 	if len(f.Writes) != len(g.Writes) {
