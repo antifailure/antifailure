@@ -107,14 +107,18 @@ func TestNotificationRequiresStoredOrderAndRecipient(t *testing.T) {
 		label, verdict string
 		row            *Notification
 	}{
-		{"matched", VerdictPass, &Notification{key, key, 37, 1}},
-		{"wrong order", VerdictFail, &Notification{key, key, 88, 1}},
-		{"wrong recipient", VerdictFail, &Notification{key, "private-other", 37, 1}},
-		{"changed target", VerdictFail, &Notification{"private-other", "private-other", 37, 1}},
+		{"matched", VerdictPass, &Notification{key, key, new(int64(37)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(88)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(0)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(-1)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(65536)), 1}},
+		{"unverified", VerdictBlocked, &Notification{key, key, nil, 1}},
+		{"wrong recipient", VerdictFail, &Notification{key, "private-other", new(int64(37)), 1}},
+		{"changed target", VerdictFail, &Notification{"private-other", "private-other", new(int64(37)), 1}},
 		{"missing delivery", VerdictFail, &Notification{Intended: key}},
-		{"duplicate delivery", VerdictFail, &Notification{key, key, 37, 2}},
+		{"duplicate delivery", VerdictFail, &Notification{key, key, new(int64(37)), 2}},
 		{"unverified", VerdictBlocked, nil},
-		{"unverified", VerdictBlocked, &Notification{key, "", 37, 1}},
+		{"unverified", VerdictBlocked, &Notification{key, "", new(int64(37)), 1}},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			service := &recordingService{}

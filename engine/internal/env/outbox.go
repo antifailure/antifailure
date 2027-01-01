@@ -77,14 +77,15 @@ func (o *Orchestrator) inspectOutbox(ctx context.Context, notification bool) (re
         SELECT id, recipient FROM ONLY public.notifications LIMIT 2
     )
     SELECT (SELECT CASE WHEN id=$1 THEN recipient END FROM ONLY public.orders LIMIT 2),
-        count(*), coalesce(min(id),0), coalesce(min(recipient),'')
+        count(*), min(id), coalesce(min(recipient),'')
     FROM sent
     HAVING (SELECT count(*) FROM pg_catalog.pg_class
         WHERE oid IN ('public.orders'::regclass,'public.notifications'::regclass)
         AND relkind='r' AND NOT relrowsecurity AND NOT relhassubclass)=2`, result.Slot).Scan(&n.Intended, &n.Count, &n.Order, &n.Actual)
-	if err != nil {
-		return check.Outbox{}, err
+	// Keep the independently readable counts even when the worker left
+	// the recipient evidence unreadable. A nil notification blocks a pass.
+	if err == nil {
+		result.Notification = &n
 	}
-	result.Notification = &n
 	return result, nil
 }
