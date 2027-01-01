@@ -286,7 +286,7 @@ export class DeterministicPlanner implements Planner {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
       const label = quoted || snapshot.controls.some(name => anchored(target).test(name))
-        ? target : target.replace(/\s+to\s+(?:start|begin|finish)\s+\w+ing\b.*$/i, '');
+        ? target : target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|\w+\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       opening = goalChoice(label, snapshot, []);
       if (!opening) {
         return {

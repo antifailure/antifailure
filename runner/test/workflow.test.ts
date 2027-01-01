@@ -605,3 +605,10 @@ test('a missing Send to review action never selects Send', async () => {
     assert.equal(action.kind, 'stuck');
   }
 });
+
+test('a purpose with an explicit object follows the opening label', async () => {
+  const task = { ...review, description: 'Press Continue to confirm your order.' };
+  const action = await next(task, page({ controls: ['Continue'] }));
+  assert.equal(action.kind, 'click');
+  if (action.kind === 'click') assert.match('Continue', action.control);
+});
