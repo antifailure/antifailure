@@ -16,6 +16,31 @@ test('the engine supplies the answer, even when a check passed beside a failure'
   assert.equal(factsOf({ conclusion: { answer: 'new' } }).answer, 'could_not_tell')
 })
 
+for (const level of ['fail', 'warn']) {
+  test(`a failed check appears once at its policy level: ${level}`, async () => {
+    const cases = JSON.parse(await readFile(new URL('./fixtures/engine-reports/conclusions.json', import.meta.url), 'utf8'))
+    const { report } = cases.find(({ name }: { name: string }) => name === `${level}, checks: only a failed one`)
+    const facts = factsOf(report)
+    assert.deepEqual(facts.broke, [{ rule: 'check', title: 'lint', level, count: 1 }])
+    assert.deepEqual(facts.ran, [{ kind: 'check', name: 'lint', result: 'fail' }])
+    assert.equal(facts.answer, level === 'fail' ? 'not_ready' : 'ready')
+  })
+}
+
+test('one summary covers multiple failed checks and survives missing details', () => {
+  const Findings = [{ Rule: 'check_failed', Level: 'warn', Count: 2, Title: '2 checks failed.' }]
+  const Checks = ['lint', 'unit'].map(Name => ({ Name, Verdict: 'fail' }))
+  assert.deepEqual(factsOf({ Findings, Checks }).broke, [
+    { rule: 'check', title: 'lint', level: 'warn', count: 1 },
+    { rule: 'check', title: 'unit', level: 'warn', count: 1 },
+  ])
+  for (const partial of [[], Checks.slice(0, 1)]) {
+    assert.deepEqual(factsOf({ Findings, Checks: partial }).broke, [
+      { rule: 'check_failed', title: '2 checks failed.', level: 'warn', count: 2 },
+    ])
+  }
+})
+
 test('bad elements leave the rest visible and private evidence stays out', () => {
   const facts = factsOf({
     Golden: 'copy-1', drafted: true, old_database: 'Earlier version',
