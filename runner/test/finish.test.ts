@@ -113,6 +113,18 @@ test('the desktop driver', async () => {
 });
 test('the mobile driver', async () => {
   const heard: string[] = []; const live = quiet({ ...nullSink(), step: (_, e) => { heard.push(e.text); } }, known);
-  const [raw] = await runMobile({ platform: { surface: 'android' } as never, workflows: [{ name: 'w', description: 'Open it.', expect: ['"x"'] }] as never, serverURL: `http://app:${DB}@127.0.0.1:1/${KEY}`, artifacts: '/tmp', live });
-  assert.ok(readable(JSON.stringify(raw)), 'the control: the driver itself does not hide it'); const said = JSON.stringify(finish(raw!, known)); assert.match(said, /Appium/); assert.equal(readable(said), undefined, said);
+  const job = {
+    platform: { surface: 'android' } as never,
+    workflows: [{ name: 'w', description: 'Open it.', expect: ['"x"'] }] as never,
+    artifacts: '/tmp', live,
+  };
+  await assert.rejects(runMobile({ ...job, serverURL: `http://app:${DB}@127.0.0.1:1/${KEY}` }), /local Android test endpoint/);
+  const [raw] = await runMobile({ ...job, serverURL: `http://127.0.0.1:1/${KEY}` });
+  assert.ok(raw);
+  assert.equal(raw.outcome.verdict, 'blocked');
+  assert.match(raw.outcome.detail, /Appium server is listening at http:\/\/127\.0\.0\.1:1,/);
+  assert.equal(readable(JSON.stringify([raw, heard])), undefined);
+  const said = JSON.stringify(finish(raw, known));
+  assert.match(said, /Appium/);
+  assert.equal(readable(said), undefined);
 });
