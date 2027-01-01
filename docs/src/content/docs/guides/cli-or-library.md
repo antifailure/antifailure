@@ -351,6 +351,16 @@ For the allowed words and selection rules see `engine/internal/check/journey.go`
 A run stops after 64 calls per check or at its timeout. The timeline
 counts completed paths separately from the calls that built them.
 
+When more than 64 branches are waiting, the engine follows the first
+allowed action for up to eight calls in a row, counting the current call.
+If the path still has work, the engine pauses it. It takes turns between
+the oldest paused path and a fresh branch, favoring first actions that
+have had fewer turns. Other branches stay pending. A run can still reach
+its limit before every first action gets a finished path.
+The pending count is not a count of all possible endings. After upgrading,
+start a new recording because the order can change and older checkpoints
+will not be used.
+
 To resume a local host check, list its adapter, settings and synthetic
 data in `inputs`. For example, use `inputs: [adapter.py, settings.json]`
 for the queue. After an interruption, repeat the same command in the
@@ -382,6 +392,42 @@ input and cache requirements above still apply. Recording and replay
 keep separate checkpoints. A changed recording starts a new comparison.
 Use `-o json` to see completed paths, new calls, restored prefixes,
 interruptions and pending branches for each journey under `journeys`.
+
+To reproduce one completed path while other branches are still pending,
+select one local journey check. Add a second, new file to the recording
+command. Use the same full recording path to pick up an existing checkpoint.
+
+```sh
+af test --scope app --save-decisions ../run.json --save-journey ../path.json
+af test --scope app --replay-journey ../path.json
+```
+
+The first command saves the first completed failure, or the first completed
+pass if no path failed. Add `--journey-number 3` to choose the third ending
+instead. The selected path must fit in 64 calls, including the root.
+An interrupted command or a blocked path does not count. Pending
+work still prevents a full recording and a successful exit.
+
+The second command starts at the root (step 0) and follows only that path
+on fresh copies. It stops at the first changed observation. A matching
+failure still exits 8. This checks one path, not the whole app, and neither
+uses nor changes the checkpoint. Use only trusted local adapters with
+synthetic data. The file contains action names, fingerprints and the path
+result, not the adapter command or its output.
+
+For a browser task followed by a service journey, both commands start
+a fresh app and database. With cache reads on, a passing browser task
+and verified expected writes can establish the same starting point.
+The service image, browser events and earlier checks must match. Each
+saved call runs again in order on this copy. The engine checks each
+observation before continuing. A difference stops the journey.
+Only use this with isolated services. The engine can check reported
+effects, not changes the adapter leaves out.
+
+For example, after 64 calls with nine left, `rebuilt` counts the 64
+verified calls and `started` counts the nine new ones. A completed path
+counts once, even if it ran on both copies. This does not resume an
+outbox inspection or an unverified browser task.
 
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
@@ -525,6 +571,28 @@ A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
+
+To check a stored notification as well as the counts, replace
+`--af-follow-outbox` with `--af-follow-notification`. Use a disposable
+copy with one synthetic order and a notification table dedicated to that
+order. Keep the same queue view and worker. The engine also reads two
+ordinary PostgreSQL tables without row security or inheritance:
+
+- `public.orders(id, recipient)` holds the source order.
+- `public.notifications(id, recipient)` holds the notifications. Here
+  `id` is the order slot in both tables. Use a nonempty synthetic text
+  key for each recipient.
+
+The engine reads the intended recipient before calling the worker.
+It checks the entire destination table, so a row for another order
+cannot disappear behind a filter. A wrong order or recipient fails
+even if the view reports one delivery. Missing keys or unreadable tables
+block verification. Count checks still work without these tables.
+
+Replay compares the result of the match, not the recipient keys.
+If both keys change together between runs, replay cannot tell.
+The project writes both tables. The engine checks their stored rows
+directly, not whether a message reached an outside provider or inbox.
 
 Browser discovery records observed outcomes for comparison. A matching
 screen and a verified order write can still hide a lost or repeated

@@ -2287,3 +2287,10 @@ func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
 		require.Contains(t, run.Decisions[1].Why, "alternative 1")
 	}
 }
+
+func TestRecordNamedRecovery(t *testing.T) {
+	tree := runTree{checkPlan{}, &report.Run{}, &schema.Manifest{}}
+	tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Steps: []string{"private", "A named recovery action followed a new application error."}}}}, false)
+	require.Contains(t, tree.run.Decisions, report.Decision{Action: "Task 1 attempted recovery", Why: "a new application error appeared before the named recovery action"})
+	require.NotContains(t, fmt.Sprint(tree.run.Decisions), "private")
+}

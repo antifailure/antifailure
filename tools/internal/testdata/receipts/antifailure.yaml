@@ -29,7 +29,7 @@ checks:
   - name: order-delivery
     service: web
     command: python3
-    args: [/app/app.py, --af-follow-outbox, --af-journey-v1]
+    args: [/app/app.py, --af-follow-notification, --af-journey-v1]
 policy:
   must_happen: fail
 

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
@@ -309,9 +310,17 @@ func quoteJSON(s string) string {
 	return b.String()
 }
 
+// TaskPlan joins the overall verdict to the same run as the check history.
+type TaskPlan struct {
+	ID, Scope, Verdict, Summary, Repeat string
+	Started                             time.Time
+	History                             report.History
+}
+
 // ReportTaskPlan adds the overall result after the last check, including work
 // that finished after the browser. A checks-only plan has no browser run.
-func (o *Orchestrator) ReportTaskPlan(ctx context.Context, id, verdict, summary string, started time.Time) {
+func (o *Orchestrator) ReportTaskPlan(ctx context.Context, plan TaskPlan) {
+	id, started := plan.ID, plan.Started
 	rs := o.openReporting(ctx)
 	if rs == nil {
 		return
@@ -323,8 +332,14 @@ func (o *Orchestrator) ReportTaskPlan(ctx context.Context, id, verdict, summary 
 		o.reportRunStarted(rs, id, "workflows", started, 1)
 	}
 	fields := append(o.runFields(id, "workflows"),
-		events.F("workflow", "Overall checks"), events.F("value", verdict), events.F("summary", summary))
-	o.event(rs, events.AgentVerdict, "Overall checks: "+verdict, fields...)
+		events.F("workflow", "Overall checks ("+plan.Scope+")"), events.F("value", plan.Verdict), events.F("summary", plan.Summary),
+		events.F("reproduction", jsonStrings([]string{plan.Repeat, "This repeats the scope, not the saved decisions. The current change and cached results can change which checks run."})))
+	o.event(rs, events.AgentVerdict, "Overall checks: "+plan.Verdict, fields...)
+	run := o.beginChecks("", "")
+	run.id, run.started, run.commit = id, started, run.head
+	if body, err := o.checkPayload(run, plan.History); err == nil {
+		o.emitChecks(rs, body, len(plan.History.Checks))
+	}
 	if standalone {
 		o.reportRunFinished(rs, id, started, nil, "complete")
 	}

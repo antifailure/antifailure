@@ -78,7 +78,7 @@ export type Action = { readonly reason?: string; readonly openingAction?: boolea
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
   | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
-  | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
+  | { readonly kind: 'click'; readonly recovery?: boolean; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
   | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean });
@@ -289,23 +289,52 @@ export class DeterministicPlanner implements Planner {
     const instruction = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
       ?.trim();
     const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
-    const target = quoted?.[2] ?? instruction;
+    // Browser snapshots carry form ownership. A later named action needs
+    // the same owner checks as the first, even if a receipt is visible.
+    const lastClick = history.findLastIndex(action => action.kind === 'click');
+    const pending = snapshot.submitForms && lastClick >= 0
+      ? pendingPlatformLabel(workflow, snapshot, history) : undefined;
+    const fieldName = pending && fieldInstruction.exec(pending)?.[1];
+    if (pending && fieldName && !snapshot.controls.some(name => anchored(pending).test(name))) {
+      const fields = snapshot.fields.filter(field => anchored(fieldName).test(field.name) && !field.filled);
+      if (fields.length === 1 && !CHOSEN_TYPES.has(fields[0]!.type)) {
+        const field = fields[0]!;
+        const answer = answerFor(workflow, field.name);
+        const value = answer ?? FIELD_VALUES.find(rule => rule.match.test(field.name))?.pick(this.#identity);
+        if (value !== undefined) {
+          return { kind: 'fill', openingAction: true, field: anchored(field.name), value,
+            ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+            reason: answer === undefined ? 'known-field' : 'workflow-answer',
+            why: 'Fill the field named in the task.' };
+        }
+      }
+      return { kind: 'stuck', missingControl: true, reason: 'no-control', why: 'The named field is missing or ambiguous.' };
+    }
+    const target = pending ?? quoted?.[2] ?? instruction;
     let opening: Action | undefined;
-    if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
+    if (target && (pending || history.every(action => action.kind === 'fill' || action.kind === 'check'))) {
+      // A field with the same name on the previous form is not this answer.
+      if (pending) history = history.slice(lastClick + 1);
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
-      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+      const first = target.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|(?:confirm|view)\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       const submitters = Object.keys(snapshot.submitForms ?? {});
-      const label = quoted ? target : [target, purpose].find(candidate =>
+      const candidates = pending ? [purpose, target] : [target, first, purpose].sort((a, b) => b.length - a.length);
+      const label = !pending && quoted ? target : candidates.find(candidate =>
         [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
-        purpose.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+        (first.length < purpose.length ? first : purpose);
       const matches = anchored(label);
       const buttons = snapshot.controls.filter(name => matches.test(name));
       const forms = submitters.filter(name => matches.test(name));
       const choice = goalChoice(label, snapshot, []);
-      opening = choice ? { ...choice, openingAction: true, reason: 'named-control' } : {
+      opening = choice ? {
+        ...choice, openingAction: true, reason: 'named-control',
+        why: pending ? 'Follow the next control named in the task.' : choice.why,
+      } : {
         kind: 'stuck', reason: 'no-control', missingControl: true,
-        why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+        why: pending ? 'The next named control is missing or ambiguous.'
+          : 'The requested opening control is missing or ambiguous. Check the label and availability.',
       };
       const submit = buttons[0] ?? forms[0];
       if (!submit || (!choice && (buttons.length || forms.length !== 1))) return opening;
@@ -569,6 +598,8 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
   return best;
 }
 
+const fieldInstruction = /^(?:enter|fill(?: in)?|type)\s+(?:your|the|a|an)\s+(.+)$/i;
+
 /** Keep a written sequence of platform labels ahead of a stale receipt.
  * Only enter the sequence after matching its first label exactly. */
 export function pendingPlatformLabel(
@@ -581,10 +612,20 @@ export function pendingPlatformLabel(
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
     /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
-  const clicks = history.filter(action => action.kind === 'click');
-  if (!clicks.length && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
-  if (clicks.some((action, i) => !labels[i] || !action.control.test(labels[i]!))) return undefined;
-  return labels[clicks.length];
+  let index = 0;
+  for (const action of history) {
+    const label = labels[index];
+    if (!label) return undefined;
+    if (action.kind === 'click') {
+      if (!action.control.test(label)) return undefined;
+      index++;
+    } else if (page.submitForms && action.kind === 'fill') {
+      const field = fieldInstruction.exec(label)?.[1];
+      if (field && action.field.test(field)) index++;
+    }
+  }
+  if (!index && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
+  return labels[index];
 }
 
 export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Snapshot): boolean {
@@ -595,7 +636,16 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
     // A payment status can be an entry in the history the user requested.
     if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
         && judgeAll(workflow.expect, page.text) === 'met') return false;
-    return !workflow.expect.some(e => expectsFailure(e) && judge(e, line) === 'met');
+    return !workflow.expect.some(e => {
+      if (!expectsFailure(e)) return false;
+      if (judge(e, line) === 'met') return true;
+      // The rest of an expected message can be elsewhere, such as a Retry button.
+      // Require the failure itself on this line so another outage still counts.
+      return judge(e, page.text) === 'met' && FAILURE_SIGNALS.some(signal => {
+        const phrase = signal.exec(e)?.[0];
+        return phrase !== undefined && shows(line, phrase);
+      });
+    });
   });
 }
 
@@ -606,8 +656,8 @@ export async function nextPlatformChoice(
   if (!label) return undefined;
   // Do not let a later click erase an unexpected failure. A retry must
   // itself be named in this sequence, even when a generic button is visible.
-  if (history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening)
-      && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
+  const recovery = history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening);
+  if (recovery && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
     return { kind: 'stuck', reason: 'no-control', why: 'An error interrupted the named actions.' };
   }
   // Run the usual field rules before an enabled submitter. The sequence
@@ -627,7 +677,7 @@ export async function nextPlatformChoice(
     return { kind: 'stuck', reason: 'no-control', missingControl: true,
       why: 'The next named control is missing or ambiguous.' };
   }
-  return { kind: 'click', control, reason: 'named-control', why: 'Follow the next control named in the task.' };
+  return { kind: 'click', control, recovery, reason: 'named-control', why: 'Follow the next control named in the task.' };
 }
 
 

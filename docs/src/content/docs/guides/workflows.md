@@ -143,6 +143,11 @@ choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
 native app remain unobserved even when a separate check verifies a result.
+A test that forwards a tap to a service shows what the service received.
+With the default warning policy, a missing row can leave the command
+with exit code zero. Set `policy.must_happen: fail` to fail the run when
+a successful query confirms the row is missing. If the query cannot run,
+the report marks the check as unavailable.
 
 An advisory `af explore` command can exit zero with a blocked goal.
 Check each goal's result and whether it was reached. A plain `af test`

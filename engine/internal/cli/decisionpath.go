@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -94,7 +95,7 @@ func (f decisionFile) validPath(commands bool) bool {
 	return (f.Version == 1 || f.Version == 2) && validBrowser(f.Browser) && len(f.Outcomes) > 0
 }
 
-func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
+func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string, journey journeyOptions) error {
 	if fork := forkGate(e); fork.Refused {
 		return refuseFork(fork)
 	}
@@ -136,7 +137,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		guard.Expected = expected.Browser
 		baseline = pathID(string(body))
 	}
-	if m.ChecksOnly() && !opts.NoCache && !opts.Fresh {
+	if journey.read == "" && !opts.NoCache && !opts.Fresh {
 		// Never share work between an ordinary check, a recording and a replay.
 		file := save
 		if read != "" {
@@ -153,6 +154,22 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
 	if err != nil {
 		return err
+	}
+	var adapter string
+	if journey.save != "" || journey.read != "" {
+		adapter, err = selectedAdapter(m, plan)
+		if err != nil {
+			return replayError(err)
+		}
+		if journey.read != "" {
+			return replayJourney(ctx, e, o, adapter, opts.Scope, journey.read)
+		}
+		a, err := filepath.Abs(save)
+		b, other := filepath.Abs(journey.save)
+		if err != nil || other != nil || a == b {
+			return replayError(fmt.Errorf("choose separate files for a journey and full decisions"))
+		}
+		plan.pathSelection = &check.PathSelection{Number: journey.number}
 	}
 	target := liveTarget{Orchestrator: o, getenv: offline, workingTree: true}
 	if opts.Scope == "change" {
@@ -188,6 +205,20 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			pending = pending || c.Journey.Pending > 0
 		}
 	}
+	var pathNote string
+	if selection := plan.pathSelection; selection != nil {
+		if pending && selection.Saved == nil {
+			pathNote = "No path saved: the selected journey has not completed"
+		} else if selection.Saved == nil || !selection.Saved.Valid() {
+			return replayError(fmt.Errorf("no such completed path to save"))
+		} else {
+			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if err := writeDecisionFile(journey.save, record); err != nil {
+				return replayError(err)
+			}
+			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
+		}
+	}
 	result := "Saved decisions"
 	difference, incomplete := "", ""
 	if pending {
@@ -208,6 +239,11 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	for _, decision := range got.Follow {
+		if strings.HasSuffix(decision.Action, " attempted recovery") {
+			source = strings.TrimSpace(source + " " + decision.Action + " after a new application error.")
+		}
+	}
 	if got.PlatformCallsUnobserved {
 		source = strings.TrimSpace(source + " Limited replay of observed UI decisions. Outside calls from the platform app were unobserved.")
 	}
@@ -221,6 +257,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if pathNote != "" {
+			summary["savedJourney"] = pathNote
+		}
 		if len(journeys) > 0 {
 			summary["journeys"] = journeys
 		}
@@ -242,8 +281,11 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			result = "Comparison unverified: " + incomplete
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		if pathNote != "" {
+			e.Out.Printf("%s.\n", pathNote)
+		}
 		for i, c := range journeys {
-			e.Out.Printf("Journey %d: %s, %d restored.\n", i+1, c.Summary(), c.Restored)
+			e.Out.Printf("Journey %d: %s, %d restored, %d rebuilt on this copy.\n", i+1, c.Summary(), c.Restored, c.Rebuilt)
 			if c.Next != "" {
 				e.Out.Printf("%s\n", c.Next)
 			}
@@ -384,7 +426,7 @@ func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return runChangeCheck(ctx, e, o, m, checkOptions{command: "af test", plan: p, runner: opts.Runner, timeout: budget, decisions: guard,
-		throwaway: true, fresh: true, noCache: p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
+		throwaway: true, fresh: true, noCache: !m.ChecksOnly() || p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
 }
 
 // Keep the policy exit separate from the application result. Missing
@@ -554,11 +596,24 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 }
 
 func (f decisionFile) write(path string) error {
+	return writeDecisionFile(path, f)
+}
+
+func writeDecisionFile(path string, f any) error {
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil || len(b) > replay.MaxBytes {
 		return fmt.Errorf("decision file exceeds the size limit")
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if _, single := f.(journeyFile); single && os.IsExist(err) {
+		// Continuing a recording can select the same completed path again.
+		// Preserve the original bytes and refuse any different destination.
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			if existing, readErr := readReplayFile(path); readErr == nil && bytes.Equal(existing, b) {
+				return nil
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("choose a new, writable decision file")
 	}
@@ -594,6 +649,21 @@ func deliveryObservation(reason string) string {
 
 var outboxView = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} pending=[0-9]{1,19} delivered=[0-9]{1,19} view=([a-f0-9]{64})(?:,| )`)
 
+var notificationResult = regexp.MustCompile(`, notification=(matched|wrong order|wrong recipient|changed target|duplicate delivery|missing delivery|pending|unverified|count mismatch)(?:,| [(])`)
+
+func notificationObservation(reason string) string {
+	if reason == "order or notification evidence unavailable (blocked)" {
+		return "unverified"
+	}
+	if !outboxView.MatchString(reason) {
+		return ""
+	}
+	if m := notificationResult.FindStringSubmatch(reason); m != nil {
+		return m[1]
+	}
+	return "counts only"
+}
+
 var outboxCounts = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} (pending=[0-9]{1,19} delivered=[0-9]{1,19})(?:,| )`)
 
 var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(?:, job=([0-9]{1,5}))?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
@@ -622,6 +692,11 @@ func (f decisionFile) incompleteWrites(g decisionFile) string {
 		}
 		if strings.HasPrefix(b.Before, "count-only:") || strings.HasPrefix(b.Observed, "count-only:") {
 			return fmt.Sprintf("expected write %d: only counts available above 20000 rows, row comparison incomplete", i+1)
+		}
+	}
+	for i, step := range g.Follow {
+		if notificationObservation(step.Why) == "unverified" {
+			return fmt.Sprintf("notification at follow-up %d: order or recipient evidence unavailable", i+1)
 		}
 	}
 	return ""
@@ -694,6 +769,10 @@ func (f decisionFile) difference(g decisionFile) string {
 		oldCounts, newCounts := outboxCounts.FindStringSubmatch(before.Why), outboxCounts.FindStringSubmatch(after.Why)
 		if oldCounts != nil && newCounts != nil && oldCounts[1] != newCounts[1] {
 			return fmt.Sprintf("PostgreSQL view at follow-up %d: expected %s, got %s", i+1, oldCounts[1], newCounts[1])
+		}
+		oldNotification, newNotification := notificationObservation(before.Why), notificationObservation(after.Why)
+		if oldNotification != "" && newNotification != "" && oldNotification != newNotification {
+			return fmt.Sprintf("notification at follow-up %d: expected %s, got %s", i+1, oldNotification, newNotification)
 		}
 		worker := strings.HasSuffix(after.Action, ": inspect-worker") || strings.HasSuffix(after.Action, " / inspect-worker")
 		if before.Action == after.Action && worker {

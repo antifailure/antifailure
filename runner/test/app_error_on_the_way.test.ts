@@ -23,6 +23,7 @@ async function open(startPath: string, more: Partial<Job> = {}) {
   const other = `http://localhost:${(elsewhere.address() as AddressInfo).port}/`;
   const app = createServer((q, r) => {
     const page = (status: number, body: string) => { r.writeHead(status, { 'content-type': 'text/html' }); r.end(body); };
+    if (q.url === '/one-link') return page(500, '<a aria-disabled="true" href="/last">Orders</a><a style="visibility:hidden" href="/last">Orders</a><a href="/orders">Orders</a>');
     if (q.url === '/reports') return page(500, '<h1>Oops</h1><a href="/orders">Orders</a>');
     if (q.url === '/submit') return page(503, '<form action="/orders"><button>Orders</button></form>');
     if (q.url === '/ambiguous') return page(500, '<button>Orders</button><a href="/orders">Orders</a>');
@@ -124,4 +125,9 @@ test('mentioning a forbidden link does not authorize recovery through it', async
   });
   assert.equal(outcome.cause, 'application-error', outcome.detail);
   assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
+});
+
+test('hidden and disabled copies do not cancel the only usable recovery link', async () => {
+  const { outcome } = await open('/one-link');
+  assert.equal(outcome.verdict, 'pass', outcome.detail);
 });

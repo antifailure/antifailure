@@ -87,6 +87,7 @@ export interface Changes {
     pull_request: number | null;
     finished_at: string | null;
   };
+  results?: { key: string; kind: CheckKind; name: string; result: Mark }[];
   problems: (Problem & { result: Mark; relation: Relation })[];
   fixed: Problem[];
   /** Did not fail this time, and comes and goes on the base branch. */

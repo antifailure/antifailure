@@ -133,6 +133,11 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	}
 	if r != nil {
 		t.explainOrder(r.Results)
+		for i, result := range r.Results {
+			if slices.Contains(result.Steps, "A named recovery action followed a new application error.") {
+				t.choose(fmt.Sprintf("Task %d attempted recovery", i+1), "a new application error appeared before the named recovery action")
+			}
+		}
 		for i, j := range r.Journeys {
 			reason := "the task offered another named view"
 			if j.Parent > 0 {

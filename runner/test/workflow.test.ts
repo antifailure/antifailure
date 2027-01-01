@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
+  DeterministicPlanner, newPlatformError, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
   keywords, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
@@ -676,4 +676,36 @@ test('a complete label containing then wins before the purpose clause', async ()
   const action = await next({ ...review, description: 'Press Save then close to confirm your changes.' },
     page({ controls: ['Save', 'Save then close'] }));
   assert.ok(action.kind === 'click' && action.control.test('Save then close'));
+});
+
+test('a follow-up purpose identifies Close and a field instruction allows filling', async () => {
+  const save = await next({ ...review, description: 'Click Save.' }, page({ controls: ['Save'] }));
+  assert.equal(save.kind, 'click');
+  const close = await next({ ...review, description: 'Click Save then click Close to confirm your changes.' },
+    page({ controls: ['Close', 'Close to confirm your changes'], submitForms: {} }), [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  const email = await next({ ...review, description: 'Click Save then enter your email.' },
+    page({ submitForms: {}, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }), [save]);
+  assert.equal(email.kind, 'fill');
+});
+
+test('a later field instruction cannot skip an intervening click or accept a stale receipt', async () => {
+  const task = { ...review, description: 'Click Save then Close then enter your email.', expect: ['"Saved"'] };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const receipt = page({ text: 'Saved', controls: ['Close'], submitForms: {} });
+  const close = await next(task, receipt, [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  assert.equal((await next(task, receipt, [save, close])).kind, 'stuck');
+  const fill = await next(task, { ...receipt, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }, [save, close]);
+  assert.equal(fill.kind, 'fill');
+  assert.equal((await next(task, receipt, [save, close, fill])).kind, 'done');
+});
+
+test('an expected error and a separate button can satisfy the same expectation', () => {
+  const task = { ...review, expect: ['"Payment declined" and "Retry"'] };
+  const text = 'Payment declined.\nRetry';
+  assert.equal(newPlatformError(task, page({ text }), page()), false);
+  assert.equal(newPlatformError(task, page({ text: text + '\nNetwork error.' }), page()), true);
 });

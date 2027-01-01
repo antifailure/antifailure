@@ -85,6 +85,12 @@ func TestHostedTasksChecksOnly(t *testing.T) {
 	require.Equal(t, "pass", res.Verdict, res.Detail)
 	require.Equal(t, "change", res.Check.Scope)
 	require.Zero(t, *res.Measured.Workflows)
+	f.checkSays = "failed"
+	res = dispatchTasks(t, f, "scope:change")
+	var output bytes.Buffer
+	renderWorkload(checkEnv(t, &output), res)
+	require.Contains(t, output.String(), "Command checks: 0 passed, 1 failed")
+	require.NotContains(t, output.String(), "0 failed")
 }
 
 func TestHostedTasksBoundDecisionEvidence(t *testing.T) {
@@ -128,6 +134,8 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	res = dispatchTasks(t, f, "")
 	require.Equal(t, "app", res.Check.Scope)
 	require.Contains(t, res.Detail, "no changed files")
+	require.Contains(t, res.Reproduce.Command, "--scope app")
+	require.Contains(t, res.Reproduce.Argv, "app")
 	require.True(t, f.didIt("migrations"))
 	f = newFakeCopy()
 	f.changeErr = errors.New("private-branch")
@@ -135,4 +143,53 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	require.Equal(t, "app", res.Check.Scope)
 	require.Contains(t, res.Detail, "could not be read")
 	require.NotContains(t, res.Detail, "private-branch")
+}
+
+func TestHostedTasksLeaveClaimedWorkloadsAlone(t *testing.T) {
+	plan, err := workload.Parse(workload.Request{Kind: "agents"})
+	require.NoError(t, err)
+	plan.RunID = "claimed-saved-run"
+	opts := workload.Options{Plan: plan}
+	hostedTasks(&opts, nil, nil, nil, "")
+	require.Nil(t, opts.Check)
+	require.Empty(t, plan.Scope)
+}
+
+func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
+	require.Equal(t, taskScopeLabel("named tasks", []string{"lint", "build"}), taskScopeLabel("named tasks", []string{"build", "lint", "build"}))
+	named := taskScopeLabel("named tasks", []string{"build"})
+	require.NotEqual(t, taskScopeLabel("app", nil), named)
+	require.NotEqual(t, taskScopeLabel("named tasks", []string{"lint"}), named)
+	require.NotEqual(t, taskScopeLabel("feature:pay", nil), taskScopeLabel("feature:profile", nil))
+}
+
+func TestHostedTaskComparison(t *testing.T) {
+	s := taskSummary(report.Run{Checks: []report.Check{
+		{Name: "ledger", Verdict: "fail", Command: "private command", Detail: "private log"},
+		{Name: "theme", Verdict: "pass"},
+		{Name: "unknown", Verdict: "blocked", Detail: "private reason"},
+	}, Invariants: []report.Invariant{{Name: "balance", Rows: [][]string{{"private record"}}}}})
+	b, err := json.Marshal(s.History)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "private")
+	results := map[string]string{}
+	for _, c := range s.History.Checks {
+		results[c.Name] = c.Result
+	}
+	require.Equal(t, map[string]string{"ledger": "fail", "theme": "pass", "unknown": "none", "balance": "fail"}, results)
+	require.Contains(t, repeatTasks("app", nil), "Whole app")
+	require.Contains(t, repeatTasks("change", nil), "This change")
+	require.Contains(t, repeatTasks("feature:profile", nil), "One feature and enter profile")
+	require.Contains(t, repeatTasks("named tasks", []string{"ledger", "theme"}), "ledger, theme")
+}
+
+func TestHostedTasksNamedService(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Database = nil
+	f.m.Checks = []schema.Check{{Name: "ledger", Service: "web", Command: "verify"}}
+	res := dispatchTasks(t, f, "ledger")
+	require.Equal(t, "pass", res.Verdict, res.Detail)
+	require.True(t, f.didIt("up"), "%v", f.calls)
+	require.True(t, f.didIt("check ledger"))
+	require.False(t, f.didIt("workflows"))
 }

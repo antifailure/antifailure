@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -171,7 +172,10 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
-	plan := check.Plan{DecisionRun: t.plan.decisionRun, Writes: t.serviceWrites(tasks)}
+	plan := check.Plan{Path: t.plan.pathSelection, DecisionRun: t.plan.decisionRun, Writes: t.serviceWrites(tasks)}
+	if plan.DecisionRun != "" && !t.manifest.ChecksOnly() {
+		plan.RebuildFrom = browserAnchor(tasks)
+	}
 	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) || check.FollowsOutbox(c.Args) })
 	if byChange && t.plan.Checks == nil && (independent || slices.ContainsFunc(checks, cacheableCommand)) {
 		profile, err := o.Change(ctx, opts)
@@ -221,4 +225,40 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 		return nil, fmt.Errorf("no selected journey returned a result")
 	}
 	return results, err
+}
+
+// Resume service work only from a verified web task on this new copy.
+// Keep the observations out of the cache key itself.
+func browserAnchor(tasks *env.TestReport) string {
+	if tasks == nil || len(tasks.Results) == 0 || !validBrowser(tasks.PathEvents) || !validBrowser(tasks.ObservedBrowser) || !strings.HasPrefix(tasks.PathEvents[0], "task ") {
+		return ""
+	}
+	for _, event := range tasks.PathEvents {
+		if strings.HasPrefix(event, "platform ") || event == "ownership-unrecorded" {
+			return ""
+		}
+	}
+	evidence := []any{tasks.PathEvents, tasks.ObservedBrowser, tasks.Journeys}
+	for _, task := range tasks.Results {
+		if task.Outcome.Verdict != "pass" || len(task.ServerErrors) > 0 {
+			return ""
+		}
+		evidence = append(evidence, task.Workflow)
+	}
+	for _, w := range tasks.MustHappen {
+		if w.Error != "" || w.NotJudged != "" || !w.Happened || !w.Evidence.Settled {
+			return ""
+		}
+		for _, value := range []string{w.Evidence.Before, w.Evidence.Observed} {
+			if value == "" || value == "unavailable" || strings.HasPrefix(value, "count-only:") {
+				return ""
+			}
+		}
+		evidence = append(evidence, w.Evidence)
+	}
+	body, err := json.Marshal(evidence)
+	if err != nil {
+		return ""
+	}
+	return pathID(string(body))
 }

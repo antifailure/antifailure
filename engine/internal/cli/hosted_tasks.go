@@ -40,6 +40,10 @@ func broadenReason(p *change.Profile, err error) string {
 // selector fits older dispatch files without adding a required workflow input.
 func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.Manifest, branch string) {
 	p := opts.Plan
+	// Saved starts and retries can acquire their ID only when claimed.
+	if p.RunID != "" {
+		return
+	}
 	switch {
 	case len(p.Select) == 0:
 		p.Scope = "change"
@@ -51,7 +55,7 @@ func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.M
 	start := opts.BringUp
 	opts.BringUp = func(ctx context.Context) (bool, string, error) {
 		if args.Scope == "" && len(args.Only) == 0 {
-			return false, "", fmt.Errorf("provide a scope after scope:")
+			return false, "", fmt.Errorf("choose a scope such as scope:app")
 		}
 		plan, err := scopePlan(m, args)
 		if err != nil {
@@ -113,7 +117,16 @@ func taskSummary(run report.Run) *workload.CheckSummary {
 	if verdict == report.VerdictPass && (len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared) {
 		verdict = report.VerdictBlocked
 	}
-	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict}
+	// Use the same keys as merge checks without sending findings, logs or rows.
+	observations := report.Run{Checks: run.Checks, Workflows: run.Workflows, Invariants: run.Invariants, Stopped: run.Stopped, Skipped: run.Skipped}
+	history := observations.History(report.HistoryOptions{})
+	for i := range history.Checks {
+		history.Checks[i].Reason = ""
+	}
+	if len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared {
+		history.Complete = false
+	}
+	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict, History: history}
 	s.Detail = fmt.Sprintf("Scope: %s. Tasks: %d. Checks: %d. Data rules: %d. Decisions: %d.", run.Scope, len(run.Workflows), len(run.Checks), len(run.Invariants), len(run.Decisions))
 	if verdict != report.VerdictPass {
 		for _, c := range run.Checks {

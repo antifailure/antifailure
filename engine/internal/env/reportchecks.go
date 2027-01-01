@@ -95,12 +95,16 @@ func (o *Orchestrator) ReportChecks(ctx context.Context, run CheckRun, h report.
 		return errors.New("this run is not being recorded")
 	}
 	defer closeSession(rs)
+	o.emitChecks(rs, body, len(h.Checks))
+	return nil
+}
+
+func (o *Orchestrator) emitChecks(rs *session, body map[string]any, count int) {
 	fields := make([]events.Field, 0, len(body))
 	for k, v := range body {
 		fields = append(fields, events.F(k, v))
 	}
-	o.event(rs, events.ChecksFinished, fmt.Sprintf("%d checks", len(h.Checks)), fields...)
-	return nil
+	o.event(rs, events.ChecksFinished, fmt.Sprintf("%d checks", count), fields...)
 }
 
 func (o *Orchestrator) checkRunFields(run CheckRun) []events.Field {
