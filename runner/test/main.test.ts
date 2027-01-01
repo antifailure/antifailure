@@ -513,13 +513,14 @@ test('saved decisions replay only a currently approved link across fresh ports',
   assert.equal(unavailable.outcome.cause, 'application-error');
   assert.deepEqual(unavailable.visits, ['/']);
   assert.equal(calls, 0);
-  const saved = await run(label, approvals);
+  const menu = Array.from({ length: 32 }, (_, i) => `<a href="/other">Other ${i}</a>`).join('');
+  const saved = await run(menu + label, approvals);
   assert.equal(calls, 1);
   assert.deepEqual(saved.visits, ['/', '/seats']);
   assert.equal(saved.outcome.cause, 'application-error');
   assert.match(saved.outcome.detail, /HTTP 503/);
   assert.ok(saved.events.some(event => /^click advised [a-f0-9]{64}$/.test(event)));
-  const replay = await run(label, approvals, saved.events);
+  const replay = await run(menu + label, approvals, saved.events);
   assert.deepEqual(replay.events, saved.events);
   assert.deepEqual(replay.visits, saved.visits);
   assert.equal(replay.outcome.cause, 'application-error');

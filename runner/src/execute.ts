@@ -838,7 +838,7 @@ async function attemptOnce(
       return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
     };
     if (!links?.length || workflow.openOnly || workflow.control) return blocked();
-    const opening = await session.snapshot(true);
+    const opening = await session.snapshot(links);
     if ((opening.status ?? 0) >= 400) return finalJudgement(workflow, opening, '', taken);
     const origin = new URL(job.baseURL).origin;
     if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
