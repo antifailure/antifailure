@@ -363,9 +363,27 @@ func TestCache_LastWriterWinsWithWholeFiles(t *testing.T) {
 	require.Equal(t, "k", got.Key)
 }
 
-// cacheService is a ServiceExecer that counts its executions and reports a digest
-// the test sets. It passes every command.
+func TestCache_ServiceEvidenceMustBeReadAgain(t *testing.T) {
+	root, _, _ := cacheRepo(t)
+	svc := &cacheService{digest: "sha256:aaa"}
+	r, _ := cacheRunner(t, root)
+	r.Service = svc
+	spec := Spec{Name: "submission", Service: "shop", Command: "inspect", Inputs: []string{"src/**/*.go"}, Args: []string{"--af-evidence-v1"}}
+	for _, tc := range []struct {
+		exit int
+		want string
+	}{{0, VerdictPass}, {2, VerdictBlocked}, {1, VerdictFail}, {0, VerdictPass}} {
+		svc.exit = tc.exit
+		got := one(t, r, spec)
+		require.Equal(t, tc.want, got.Verdict)
+		require.False(t, got.Cached)
+	}
+	require.Equal(t, 4, svc.calls)
+}
+
+// cacheService counts executions and reports the configured digest and exit code.
 type cacheService struct {
+	exit      int
 	digest    string
 	digestErr error
 	calls     int
@@ -373,7 +391,7 @@ type cacheService struct {
 
 func (c *cacheService) Exec(_ context.Context, _ string, _ []string, _ string, _ time.Duration) (ExecResult, error) {
 	c.calls++
-	return ExecResult{ExitCode: 0, ImageDigest: c.digest}, nil
+	return ExecResult{ExitCode: c.exit, ImageDigest: c.digest}, nil
 }
 
 func (c *cacheService) ImageDigest(_ context.Context, _ string) (string, error) {

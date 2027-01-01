@@ -42,6 +42,8 @@ const (
 type Spec struct {
 	journeyPrefix bool
 	deliverySink  string
+	overlapTag    string
+	overlapProbe  string
 	Name          string
 	Command       string
 	Args          []string
@@ -231,7 +233,8 @@ type Runner struct {
 	python map[string]pythonPackages
 	// prepared holds the volume made for each image and project. Run removes
 	// them when it ends.
-	prepared map[string]prepared
+	prepared       map[string]prepared
+	recordingLimit int64
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
@@ -251,7 +254,10 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 // cleanup. Observe runs before dispatching the next command and can require
 // fresh evidence for the rest of this batch.
 type Plan struct {
-	Path *PathSelection
+	verifyNotifications bool
+	Path                *PathSelection
+	OfferParts          bool
+	Part                *JourneyPart
 	// DecisionRun separates unfinished recordings and comparisons from ordinary checks.
 	DecisionRun string
 	// RebuildFrom fingerprints verified browser evidence and preceding service results.
@@ -283,9 +289,28 @@ func (p Plan) Order(specs []Spec) []Spec {
 }
 
 func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result {
+	// Serialize the read, all updates and the final checkpoint cleanup.
+	if p.DecisionRun != "" && r.cacheOn() && r.ReadCache && !r.NoCache && slices.ContainsFunc(specs, func(s Spec) bool {
+		return s.Service == "" && IsJourney(s.Args) && len(s.Inputs) > 0
+	}) {
+		guard, err := r.lockRecording(p.DecisionRun)
+		if err != nil {
+			const reason = "Cannot lock this recording. Check the cache or retry after the other command finishes."
+			blocked := make([]Result, 0, len(specs))
+			for _, s := range p.Order(specs) {
+				result := r.finish(s, outcome{blocked: reason}, r.now())
+				if IsJourney(s.Args) {
+					result.Journey = &JourneyCounts{Pending: 1, Generated: 1, Next: reason}
+				}
+				blocked = append(blocked, result)
+			}
+			return blocked
+		}
+		defer func() { _ = guard.Release() }()
+	}
 	var clearCheckpoints []func()
 	waiting := false
-	if p.DecisionRun != "" {
+	if p.DecisionRun != "" && p.Part == nil {
 		p.retain = func(c *checkpoint) {
 			dir, name := c.dir, c.entry.Name
 			clearCheckpoints = append(clearCheckpoints, func() { forgetEntry(dir, name) })
@@ -299,7 +324,8 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 	defer r.removePython()
 	defer r.closeContained()
 	results := make([]Result, 0, len(specs))
-	for _, s := range p.Order(specs) {
+	ordered := p.Order(specs)
+	for i, s := range ordered {
 		var result Result
 		switch {
 		case waiting:
@@ -313,6 +339,9 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 			result = r.followOutbox(ctx, s)
 		case IsJourney(s.Args):
 			r.NoCache = previous
+			p.verifyNotifications = s.Service != "" && slices.ContainsFunc(ordered[i+1:], func(next Spec) bool {
+				return next.Service == s.Service && FollowsOutbox(next.Args) && next.Args[len(next.Args)-2] == notificationFlag
+			})
 			result = r.journey(ctx, s, p)
 		default:
 			r.NoCache = fresh || p.Fresh[s.Name]
@@ -475,6 +504,10 @@ func (r *Runner) now() time.Time {
 	return r.Clock.Now()
 }
 
+func (s Spec) needsServiceEvidence() bool {
+	return s.Service != "" && s.ExpectExit == 0 && len(s.Args) > 0 && s.Args[len(s.Args)-1] == "--af-evidence-v1"
+}
+
 // runInService sends the check to the service's container. A nil executor is a
 // blocked check, not a failed one: a service check was declared but there is no
 // environment to run it in, which says nothing about the change.
@@ -489,6 +522,9 @@ func (r *Runner) runInService(ctx context.Context, s Spec) outcome {
 	}
 	if err != nil {
 		return outcome{blocked: err.Error()}
+	}
+	if !res.TimedOut && res.ExitCode == 2 && s.needsServiceEvidence() {
+		return outcome{blocked: "the service check could not read the required evidence", exitCode: res.ExitCode, output: res.Output, digest: res.ImageDigest}
 	}
 	return outcome{exitCode: res.ExitCode, timedOut: res.TimedOut, output: res.Output, digest: res.ImageDigest}
 }

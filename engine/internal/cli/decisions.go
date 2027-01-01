@@ -84,6 +84,9 @@ func (t runTree) start() {
 		}
 	}
 	t.run.Scope = scope
+	if t.plan.workerOnly {
+		t.choose("Check PostgreSQL delivery", "the selected worker checks read the local outbox directly")
+	}
 	if scope == "change" && t.plan.App && len(t.manifest.Workflows) > 1 {
 		t.choose("Keep all app tasks", "changed files alone cannot rule out effects on other features")
 	}

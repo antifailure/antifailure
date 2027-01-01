@@ -60,6 +60,9 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env, r.Refused)
+	if s.overlapProbe != "" {
+		cmd.Env = append(cmd.Env, "AF_OVERLAP_PROBE="+s.overlapProbe, "AF_OVERLAP_TAG="+s.overlapTag)
+	}
 	if s.deliverySink != "" {
 		cmd.Env = append(cmd.Env, "AF_DELIVERY_SINK="+s.deliverySink)
 	}

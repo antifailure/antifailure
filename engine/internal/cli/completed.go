@@ -14,8 +14,8 @@ import (
 )
 
 type journeyOptions struct {
-	save, read string
-	number     int
+	save, read, part string
+	number           int
 }
 
 // A single path is neither a continuation nor a full decision file.

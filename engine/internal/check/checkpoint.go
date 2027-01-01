@@ -22,12 +22,15 @@ type savedPrefix struct {
 }
 
 type checkpoint struct {
-	dir       string
-	entry     cacheEntry
-	key       []byte
-	saved     []savedPrefix
-	persisted bool
-	changed   bool
+	dir         string
+	entry       cacheEntry
+	key         []byte
+	saved       []savedPrefix
+	persisted   bool
+	writeFailed bool
+	storage     *runStorage
+	nested      bool
+	changed     bool
 }
 
 func (r *Runner) checkpoint(s Spec, files []inputFile, plan Plan) *checkpoint {
@@ -50,6 +53,9 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, plan Plan) *checkpoint {
 		dir:   filepath.Join(r.CacheDir, "journey-v1"),
 		entry: cacheEntry{V: cacheVersion, Name: name, Repo: r.RepoID, Key: key, At: r.now()},
 		key:   r.CacheKey,
+	}
+	if plan.DecisionRun != "" && s.Service == "" {
+		c.dir = r.localRecordingDir(plan.DecisionRun, name)
 	}
 	if ensurePrivateDir(c.dir) != nil {
 		return nil
@@ -92,11 +98,13 @@ func (c *checkpoint) save(index int, prefix savedPrefix) {
 	}
 	c.saved = append(c.saved, prefix)
 	data, err := json.Marshal(c.saved)
-	if err != nil {
+	if err != nil || c.nested && len(data) > maxSubpartBytes {
+		c.writeFailed = true
 		return
 	}
 	c.entry.Prefixes = string(data)
-	if writeEntry(c.dir, c.entry, c.key) == nil {
+	c.writeFailed = c.write(c.entry) != nil
+	if !c.writeFailed {
 		c.persisted = true
 	}
 }

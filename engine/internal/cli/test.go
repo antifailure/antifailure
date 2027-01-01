@@ -110,6 +110,9 @@ them on this machine.
 			if cmd.Flags().Changed("journey-number") && (journey.save == "" || journey.number <= 0) {
 				return &usageError{err: fmt.Errorf("use a positive --journey-number with --save-journey")}
 			}
+			if cmd.Flags().Changed("journey-part") && (journey.part == "" || savePath == "" || journey.save != "" || opts.NoCache || opts.Fresh) {
+				return &usageError{err: fmt.Errorf("use --journey-part ID:NUMBER with the original --save-decisions command and cache, without --save-journey")}
+			}
 			if journey.save != "" && savePath == "" {
 				return &usageError{err: fmt.Errorf("use --save-journey alongside --save-decisions")}
 			}
@@ -121,6 +124,7 @@ them on this machine.
 	}
 	cmd.Flags().StringVar(&savePath, "save-decisions", "", "Save web tasks and data checks from a disposable local copy to a new file")
 	cmd.Flags().StringVar(&replayPath, "replay-decisions", "", "Compare the same scope on a new local copy with a saved decision file")
+	cmd.Flags().StringVar(&journey.part, "journey-part", "", "Continue one group of waiting paths with ID:NUMBER from a stopped local recording")
 	cmd.Flags().StringVar(&journey.save, "save-journey", "", "Alongside --save-decisions, save one completed path to a separate file, preferring a failure")
 	cmd.Flags().IntVar(&journey.number, "journey-number", 0, "Choose a completed path by number, starting at 1, with --save-journey")
 	cmd.Flags().StringVar(&journey.read, "replay-journey", "", "Compare one completed path on fresh copies without continuing the full run")

@@ -285,6 +285,33 @@ func TestRun_ServiceCheckGoesThroughTheExecerWithArgvAsWritten(t *testing.T) {
 	require.Equal(t, "api", res.Service)
 }
 
+func TestServiceEvidenceUnavailable(t *testing.T) {
+	const flag = "--af-evidence-v1"
+	for _, tt := range []struct {
+		name           string
+		args           []string
+		exit, expected int
+		timeout        bool
+		want           string
+	}{
+		{"record present", []string{flag}, 0, 0, false, VerdictPass},
+		{"confirmed missing", []string{flag}, 1, 0, false, VerdictFail},
+		{"cannot read", []string{"received", flag}, 2, 0, false, VerdictBlocked},
+		{"ordinary command", nil, 2, 0, false, VerdictFail},
+		{"not final", []string{flag, "other"}, 2, 0, false, VerdictFail},
+		{"expected nonzero", []string{flag}, 2, 2, false, VerdictPass},
+		{"timeout", []string{flag}, 2, 0, true, VerdictFail},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runner(t)
+			r.Service = &fakeService{result: ExecResult{ExitCode: tt.exit, TimedOut: tt.timeout}}
+			res := one(t, r, Spec{Name: "record", Service: "shop", Command: "inspect", Args: tt.args, ExpectExit: tt.expected})
+			require.Equal(t, tt.want, res.Verdict)
+			require.Equal(t, tt.exit, res.ExitCode)
+		})
+	}
+}
+
 func TestRun_ServiceCheckNonZeroExitFails(t *testing.T) {
 	r := runner(t)
 	r.Service = &fakeService{result: ExecResult{ExitCode: 7, Output: "boom"}}

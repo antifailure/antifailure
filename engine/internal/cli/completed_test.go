@@ -165,3 +165,76 @@ fi`, offers, depth))
 		})
 	}
 }
+
+func TestFeatureJourneyBesideOrdinaryCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	files := t.TempDir()
+	full, path := filepath.Join(files, "full"), filepath.Join(files, "path")
+	project := func() string {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(`version: 1
+name: mixed
+checks:
+  - name: profiles
+    command: sh
+    args: ["-c", "echo ran > ordinary"]
+  - name: profile-save
+    command: sh
+    args: [adapter, --af-journey-v1]
+`), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "adapter"), []byte(`echo ran > selected
+printf '[{"facts":["synthetic","ready"],"offers":["save"]}'
+if test "$2" = save; then
+  if test -e changed; then
+    printf ',{"facts":["saved"],"verdict":"pass"}'
+  else
+    printf ',{"facts":["missing"],"verdict":"fail"}'
+  fi
+fi
+echo ']'
+`), 0600))
+		return dir
+	}
+	dir := project()
+	run := func(scope string, args ...string) result {
+		got := runCLI(t, dir, nil, append([]string{"test", "-o", "json", "--scope", scope}, args...)...)
+		require.NoFileExists(t, filepath.Join(dir, "ordinary"))
+		return got
+	}
+	for _, scope := range []string{"app", "change", "", "feature:", "feature:missing", "feature:profiles"} {
+		got := run(scope, "--save-decisions", full)
+		require.NotZero(t, got.code, scope)
+		require.NoFileExists(t, full)
+		require.NoFileExists(t, filepath.Join(dir, "selected"))
+	}
+	const feature = "feature:profile"
+	got := run(feature, "--save-decisions", full, "--save-journey", path)
+	require.Equal(t, 8, got.code, "%+v", got)
+	require.FileExists(t, full)
+	require.FileExists(t, path)
+	dir = project()
+	for _, replay := range []struct{ flag, file, match string }{
+		{"--replay-decisions", full, "Decisions match"},
+		{"--replay-journey", path, "Path matches"},
+	} {
+		got = run(feature, replay.flag, replay.file)
+		require.Equal(t, 8, got.code, "%+v", got)
+		require.Contains(t, got.stdout, replay.match)
+		changed := filepath.Join(dir, "changed")
+		require.NoError(t, os.WriteFile(changed, nil, 0600))
+		got = run(feature, replay.flag, replay.file)
+		require.NotZero(t, got.code)
+		require.Contains(t, got.stdout, "firstDifference")
+		require.NoError(t, os.Remove(changed))
+	}
+	dir = project()
+	manifest := filepath.Join(dir, "antifailure.yaml")
+	body, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifest, []byte(strings.Replace(string(body), "profiles", "profile-format", 1)), 0600))
+	got = run(feature, "--replay-decisions", full)
+	require.Contains(t, got.stdout, "every selected check must be a local journey adapter")
+	require.NoFileExists(t, filepath.Join(dir, "selected"))
+}
