@@ -3,11 +3,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useSessionContext } from "@/components/session";
-import { mutate, query, useApi, type ApiError } from "@/lib/api";
+import { mutate, query, useApi, ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
-import { failureText, setupResults, type TeamRun, type Finding } from "@/lib/first-result";
+import { failureText, setupResults, setupRunId, setupRunUrl, type TeamRun, type Finding } from "@/lib/first-result";
 import { runIsInFlight, tallyVerdicts } from "@/lib/runshapes";
 import { useInterval } from "@/components/load/polling";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
@@ -780,10 +780,14 @@ function FirstResult({ orgId, installUrl, watching }: {
   const watchedId = useRef<string | null>(null);
   const recent = useApi(async () => {
     const { runs } = await query<{ runs: TeamRun[] }>("runs.recent", { limit: 50 });
-    const id = watchedId.current;
+    const id = watchedId.current ?? setupRunId(window.location.href);
     if (id && !runs.some((run) => run.id === id)) {
       // A busy team can push the watched run off the first page.
-      const run = await query<Omit<TeamRun, "failing" | "proved">>("runs.get", { runId: id });
+      const run = await query<Omit<TeamRun, "failing" | "proved">>("runs.get", { runId: id }).catch((error) => {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      });
+      if (!run) return { ...setupResults(runs, null), empty: runs.length === 0 };
       const rows = runIsInFlight(run.state) ? [] : await query<Finding[]>("runs.verdicts", { runId: id });
       runs.push({
         ...run,
@@ -796,8 +800,13 @@ function FirstResult({ orgId, installUrl, watching }: {
   const watched = recent.data?.watched;
   const older = recent.data?.older;
   useEffect(() => {
-    if (watched) watchedId.current = watched.id;
-  }, [watched]);
+    if (recent.status !== "ready") return;
+    const id = watched?.id ?? null;
+    watchedId.current = id;
+    if (setupRunId(window.location.href) !== id) {
+      window.history.replaceState(null, "", setupRunUrl(window.location.href, id));
+    }
+  }, [recent.status, watched]);
   const result = recent.data?.result;
   const runId = result?.failed ? result.run.id : null;
   const details = useApi(async () => {

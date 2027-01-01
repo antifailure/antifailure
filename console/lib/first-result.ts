@@ -16,6 +16,20 @@ export interface Finding {
   summary: string | null;
 }
 
+// Preserve the installation callback and the exact run on this history entry,
+// without carrying a completed check into a fresh visit to /start.
+export function setupRunUrl(href: string, id: string | null) {
+  const url = new URL(href);
+  if (id) url.searchParams.set("setupRun", id);
+  else url.searchParams.delete("setupRun");
+  return url.href;
+}
+
+export function setupRunId(href: string) {
+  const id = new URL(href).searchParams.get("setupRun");
+  return id && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
 export function failureText({ workflow, summary }: Finding) {
   const task = workflow.trim();
   const detail = summary?.trim();

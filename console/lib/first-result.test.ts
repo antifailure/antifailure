@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { failureText, setupResults, teamResult } from "./first-result.ts";
+import { failureText, setupResults, setupRunId, setupRunUrl, teamResult } from "./first-result.ts";
 
 test("name the failing task once without losing the reason", () => {
   const format = (summary: string | null) => failureText({ workflow: "checkout", value: "fail", summary });
@@ -14,6 +14,24 @@ const run = {
   id: "one", repository: "team/shop", branch: "checkout", pull_request: 7,
   state: "complete", failing: "0", proved: "1",
 };
+
+test("reloading setup keeps passing retry #304 above earlier failure #202", () => {
+  const old = { ...run, pull_request: 202, failing: "1" };
+  const retry = { ...run, id: "00000000-0000-4000-8000-000000000304", pull_request: 304 };
+  const queued = setupResults([{ ...retry, state: "queued" }, old], null);
+  for (const path of ["/start", "/start?installation_id=1023162921"]) {
+    const original = "https://example.org" + path;
+    const saved = setupRunUrl(original, queued.watched!.id);
+    assert.equal(setupRunUrl(saved, null), original);
+    const reloaded = setupResults([retry, old], setupRunId(saved));
+    assert.equal(reloaded.result?.run.pull_request, 304);
+    assert.equal(reloaded.result?.failed, false);
+    assert.equal(reloaded.older?.run.pull_request, 202);
+    assert.equal(reloaded.older?.href, "/runs?run=one");
+    assert.equal(setupRunId(original), null);
+    assert.equal(setupRunId(setupRunUrl(original, "not-a-run")), null);
+  }
+});
 
 test("show the most recent actual failure and link to that run, not just a PR number", () => {
   const broken = { ...run, id: "two", failing: "1", state: "failed" };
