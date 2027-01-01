@@ -46,23 +46,28 @@ func (o *Orchestrator) oldPackages(ctx context.Context, from, tree, command, bin
 	if script, err := os.Lstat(filepath.Join(tree, match[1])); err != nil || !script.Mode().IsRegular() {
 		return local
 	}
-	roots, err := o.npmRoots(ctx)
+	roots, err := o.npmRoots(ctx, tree)
 	if err != nil || len(roots) == 0 {
 		return local
 	}
 	for _, file := range strings.Split(strings.TrimSuffix(found, "\x00"), "\x00") {
 		name, ok := strings.CutPrefix(file, from+":")
 		root, _, child := strings.Cut(name, "/")
-		if !ok || !child || roots[root] {
+		if !ok || !child {
 			return local
+		}
+		for dir := range roots {
+			if dir == root || strings.HasPrefix(dir, root+"/") {
+				return local
+			}
 		}
 	}
 	return o.restoreNPM(ctx, tree, bin, roots)
 }
 
-func (o *Orchestrator) npmRoots(ctx context.Context) (map[string]bool, error) {
-	// Only the names of installed roots come from this checkout. Nested
-	// node_modules belong to their workspace's install.
+func (o *Orchestrator) npmRoots(ctx context.Context, tree string) (map[string]bool, error) {
+	// Only the install locations come from this checkout. Use the outermost
+	// archived lock so a workspace's nested modules share its install.
 	out, err := o.askGit(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--", ".")
 	if err != nil {
 		return nil, err
@@ -72,10 +77,24 @@ func (o *Orchestrator) npmRoots(ctx context.Context) (map[string]bool, error) {
 		parts := strings.Split(strings.TrimSuffix(name, "/"), "/")
 		switch parts[len(parts)-1] {
 		case "node_modules":
-			if len(parts) < 2 || !fs.ValidPath(parts[0]) {
+			var root string
+			for i := 1; i < len(parts); i++ {
+				dir := strings.Join(parts[:i], "/")
+				info, err := os.Lstat(filepath.Join(tree, dir))
+				if !fs.ValidPath(dir) || err != nil || !info.IsDir() {
+					return nil, fs.ErrInvalid
+				}
+				if _, err := os.Lstat(filepath.Join(tree, dir, "package-lock.json")); err == nil {
+					root = dir
+					break
+				} else if !os.IsNotExist(err) {
+					return nil, err
+				}
+			}
+			if root == "" {
 				return nil, fs.ErrInvalid
 			}
-			roots[parts[0]] = true
+			roots[root] = true
 		case "vendor":
 			return nil, fs.ErrInvalid
 		}

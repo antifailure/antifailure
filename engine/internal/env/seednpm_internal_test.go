@@ -48,6 +48,8 @@ cp package-lock.json node_modules/db
 			p.write("deploy/users.mjs", "base")
 			p.write("web/package.json", "{}")
 			p.write("web/package-lock.json", lock)
+			p.write("sdk/typescript/package.json", "{}")
+			p.write("sdk/typescript/package-lock.json", lock)
 			switch name {
 			case "missing digest":
 				p.write(bad, strings.Replace(lock, "sha512-", "", 1))
@@ -63,6 +65,8 @@ cp package-lock.json node_modules/db
 			p.commit()
 			p.write("deploy/users.mjs", "head")
 			p.write("web/node_modules/db", "head package")
+			p.write("web/apps/api/node_modules/db", "nested workspace")
+			p.write("sdk/typescript/node_modules/db", "head SDK")
 			o := p.orchestrator()
 			o.opts.Manifest.Auth = &schema.Auth{Adapter: schema.AuthSeed, Seed: command}
 			o.opts.Manifest.Personas = []schema.Persona{{Login: schema.LoginMagicLink}}
@@ -75,6 +79,7 @@ cp package-lock.json node_modules/db
 			require.NoError(t, err)
 			defer clean()
 			require.FileExists(t, filepath.Join(tree, "web/node_modules/db"))
+			require.FileExists(t, filepath.Join(tree, "sdk/typescript/node_modules/db"))
 			require.NoFileExists(t, filepath.Join(tree, "console/node_modules/db"))
 			for path, want := range map[string]string{
 				filepath.Join(tree, "deploy/users.mjs"):      "base",
