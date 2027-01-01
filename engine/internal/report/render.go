@@ -250,7 +250,7 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
 	if len(r.MustHappen) > 0 {
-		b.WriteString("| Expected write | Result |\n| --- | --- |\n")
+		b.WriteString("| Expected write (direct database query) | Result |\n| --- | --- |\n")
 		for _, write := range r.MustHappen {
 			result := "Missing"
 			if write.Unavailable {

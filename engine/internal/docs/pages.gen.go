@@ -12026,8 +12026,12 @@ An infrastructure edit can select all declared journeys when the diff
 does not identify a narrower starting point. In the receipt example a
 deadline change starts checkout because the project declares that task.
 Remove the workflow and there is no browser submission. Remove the receipt
-check and the engine has no retry to select. The service adapter sends
-the retry when selected. Worker inspection only reads the results.
+check and the engine has no retry to select. The Python adapter sends
+the retry when selected and reports request, order and receipt counts.
+Worker inspection only reads the results. The engine queries the database
+directly for the declared order write. To confirm delivery independently,
+check the receipt table or the destination against the original events.
+A passing adapter can still give an inaccurate account of delivery.
 
 In the CI report, ` + "`" + `MustHappen` + "`" + ` lists the expected writes by name. A write
 can happen even when a later worker check fails. Read the failed path

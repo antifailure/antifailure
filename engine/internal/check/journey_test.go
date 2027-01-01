@@ -29,6 +29,7 @@ func TestJourneyRebuildsEveryPrefix(t *testing.T) {
 	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Timeout: time.Minute}
 	got := r.Run(context.Background(), []Spec{s})[0]
 	require.Equal(t, VerdictFail, got.Verdict)
+	require.Contains(t, got.Timeline[1].Why, "adapter-reported effects")
 	require.Equal(t, "retry", got.Timeline[1].Action)
 	require.Equal(t, "wait", got.Timeline[2].Action)
 	require.Empty(t, got.Output)

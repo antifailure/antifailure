@@ -370,11 +370,11 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		if len(b.path) > 0 {
 			label = strings.Join(b.path, " / ")
 		}
-		evidence := current.summary()
+		evidence := "adapter-reported effects, " + current.summary()
 		if expected > 0 && current.Verdict != "" {
 			var why string
 			current.Verdict, why = current.once(int(expected))
-			evidence = "adapter-reported effects, " + evidence + fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
+			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
 		}
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"
@@ -391,7 +391,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			gap("required evidence unavailable")
 		case VerdictFail:
 			if res.Verdict != VerdictFail {
-				res.Detail = "first failed path: " + label + ". Observed " + evidence
+				res.Detail = "first failed path: " + label + ". Evidence from " + evidence
 			}
 			res.Verdict = VerdictFail
 			completed++
