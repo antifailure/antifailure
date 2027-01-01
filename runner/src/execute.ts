@@ -632,6 +632,9 @@ async function runOne(
       // second, emptier evidence record that overwrote the good one, so a
       // passing run came back with no screenshot and no trace.
       if (job.path?.different || interrupted || cause === 'succeeded') break;
+      // A failed reply can arrive after the application accepted the write.
+      // Only an explicit recovery action should submit it again.
+      if (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method))) break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
