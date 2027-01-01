@@ -10,9 +10,6 @@ export class ActionTree {
   async next(
     task: Workflow, page: Snapshot, history: readonly Action[], rules: Planner, adviser?: Planner,
   ): Promise<Action> {
-    if ((page.status ?? 0) >= 500) {
-      return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error. Stop before sending another request.' };
-    }
     const state = createHash('sha256').update(JSON.stringify(page)).digest('hex');
     const index = history.length;
     const prior = this.#choices[index];
@@ -25,6 +22,11 @@ export class ActionTree {
 
     const choice = await rules.next(task, page, history);
     const named = namedControls(task, page);
+    if ((page.status ?? 0) >= 500) {
+      if (choice.kind === 'click' && named.some((name) =>
+        page.recoveryLinks?.includes(name) && choice.control.test(name))) return choice;
+      return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error and there is no clear link to follow.' };
+    }
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
