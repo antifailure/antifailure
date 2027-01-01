@@ -16,6 +16,9 @@ local link and click **Place order** once within three minutes. The page shows
 the confirmation, then the server stops. Check the terminal for the two saved
 orders. **PASS means the test caught the bug. Checkout is still broken.**
 
+When the script exits, it removes its Postgres container and the temporary
+volume holding its data. The reports stay in the printed folder.
+
 Run `sh examples/checkout/run.sh` for the full comparison. The command prints
 the folder where it saves each report. It starts one temporary Postgres server
 and runs these cases five times each, with a new database each time:
