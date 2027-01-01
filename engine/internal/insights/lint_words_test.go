@@ -55,6 +55,8 @@ func TestLint_ATypeChangeThatKeepsTheRowsIsNotAFinding(t *testing.T) {
 		"SET timezone = 'UTC'; ALTER TABLE orders ALTER COLUMN created_at TYPE timestamptz",
 		"SET TIME ZONE 'UTC'; ALTER TABLE orders ALTER COLUMN created_at TYPE timestamp with time zone",
 		"ALTER TABLE orders ALTER COLUMN email TYPE pg_catalog.text USING orders.email",
+		`ALTER TABLE orders ALTER COLUMN email TYPE text USING "public"."orders"."email"`,
+		"ALTER TABLE orders ALTER COLUMN email TYPE text USING orders.email::text",
 		"ALTER TABLE orders ALTER COLUMN note TYPE varchar",
 		"ALTER TABLE orders ALTER COLUMN note TYPE citext",
 		`ALTER TABLE orders ALTER COLUMN note TYPE text COLLATE "C"`,

@@ -123,8 +123,8 @@ func (a alteration) typeChange(from string) (to string, cost typeCost) {
 // onlyConverts reports whether a USING says no more than the new type says already: the
 // column itself, or the column cast to that type.
 func (l tokenList) onlyConverts(column string, to tokenList) bool {
-	if len(l) == 3 && l.at(1, ".") {
-		l = l[2:] // the table in front of it
+	for l.at(1, ".") {
+		l = l[2:] // the schema or the table in front of it
 	}
 	for len(l) > 2 && l.start("(") && l.at(len(l)-1, ")") {
 		l = l[1 : len(l)-1]

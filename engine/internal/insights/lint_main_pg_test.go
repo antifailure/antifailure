@@ -249,3 +249,32 @@ func TestLint_WhatAnEarlierFileAddsIsBuiltAgain(t *testing.T) {
 		require.Contains(t, last.Detail, "The rows stay as they are", tc.before)
 	}
 }
+
+// A USING that only names the column writes nothing, however much stands in front of the name.
+func TestLint_AColumnWithItsSchemaInFrontIsStillTheColumn(t *testing.T) {
+	db, done := requireDatabase(t, "lintusing")
+	defer done()
+	ctx := context.Background()
+	_, err := db.conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public; "+readTestdata(t, "lint_base.sql"))
+	require.NoError(t, err)
+	schema, err := insights.CaptureSchema(ctx, db.conn)
+	require.NoError(t, err)
+	for using, writes := range map[string]bool{
+		"orders.note": false, `"public"."orders"."note"`: false, "public.orders.note::text": false, "upper(public.orders.note)": true,
+	} {
+		sql := "ALTER TABLE orders ALTER COLUMN note TYPE text USING " + using
+		var was, is int64
+		const file = "SELECT pg_relation_filenode('orders'::regclass)::int8"
+		tx, err := db.conn.Begin(ctx)
+		require.NoError(t, err)
+		require.NoError(t, tx.QueryRow(ctx, file).Scan(&was))
+		_, err = tx.Exec(ctx, sql)
+		require.NoError(t, err, sql)
+		require.NoError(t, tx.QueryRow(ctx, file).Scan(&is))
+		require.NoError(t, tx.Rollback(ctx))
+		require.Equal(t, writes, was != is, "on Postgres: %s", sql)
+
+		said := insights.Lint(insights.Split("1.sql", "SET lock_timeout = '3s'; "+sql), schema, 1000)
+		require.Equal(t, writes, len(said) > 0, sql)
+	}
+}
