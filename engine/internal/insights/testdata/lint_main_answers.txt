@@ -296,3 +296,10 @@ e: 06 timestamp digits with a CHECK | 1.sql#2 | alter_column_type |
 e: 07 citext with a CHECK | 1.sql#2 | alter_column_type |
 e: 08 numeric wider, partial index only on a partition | 1.sql#2 | alter_column_type |
 e: 09 citext, plain index only on a partition | 1.sql#2 | alter_column_type |
+f: 01 citext, index from an earlier file | 2.sql#2 | alter_column_type |
+f: 02 collation, unique constraint from an earlier file | 1.sql#2 | unique_constraint_builds_index |
+f: 02 collation, unique constraint from an earlier file | 2.sql#2 | alter_column_type |
+f: 03 numeric wider, partial index from an earlier file | 2.sql#2 | alter_column_type |
+f: 04 numeric wider, a CHECK that an earlier file validates | 1.sql#1 | no_lock_timeout | main was wrong, measured on Postgres 17: reads and writes go on beside this
+f: 04 numeric wider, a CHECK that an earlier file validates | 2.sql#2 | alter_column_type |
+f: 05 citext, index from a DO block | 2.sql#2 | alter_column_type |

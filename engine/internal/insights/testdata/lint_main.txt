@@ -841,3 +841,40 @@ CREATE INDEX pay1_mail ON pay1 (mail);
 ---- this
 SET lock_timeout='3s';
 ALTER TABLE pay ALTER COLUMN mail TYPE citext;
+
+=== f: 01 citext, index from an earlier file
+CREATE EXTENSION citext;
+---- this
+CREATE INDEX CONCURRENTLY n ON orders (note);
+---- file
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note TYPE citext;
+
+=== f: 02 collation, unique constraint from an earlier file
+SET lock_timeout='3s';
+ALTER TABLE customers ADD CONSTRAINT mail_once UNIQUE (email);
+---- file
+SET lock_timeout='3s';
+ALTER TABLE customers ALTER COLUMN email TYPE text COLLATE "C";
+
+=== f: 03 numeric wider, partial index from an earlier file
+CREATE INDEX CONCURRENTLY dear ON docs (id) WHERE fee > 100;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== f: 04 numeric wider, a CHECK that an earlier file validates
+ALTER TABLE docs ADD CONSTRAINT fee_ok CHECK (fee >= 0) NOT VALID;
+---- this
+ALTER TABLE docs VALIDATE CONSTRAINT fee_ok;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== f: 05 citext, index from a DO block
+CREATE EXTENSION citext;
+---- this
+DO $$ BEGIN CREATE INDEX n ON orders (note); END $$;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note TYPE citext;

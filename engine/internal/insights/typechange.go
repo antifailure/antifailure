@@ -209,6 +209,9 @@ func (u unsure) after(st Statement) {
 		if strings.Contains(low, "alter") || strings.Contains(low, "execute") {
 			u[""] = true
 		}
+		if l.start("DO") && strings.Contains(low, "index") {
+			u[""] = true // it can build one on any column
+		}
 	case l.start("CREATE", "TABLE"):
 		name, _ := l.name(2)
 		u[name+"."] = true

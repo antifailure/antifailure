@@ -201,3 +201,51 @@ func TestLint_ANewTypeUnderACheckReadsEveryRow(t *testing.T) {
 		insights.Split("2.sql", "SET lock_timeout = '3s'; ALTER TABLE o ALTER COLUMN free TYPE numeric(12,2)")...)
 	require.Equal(t, []insights.Rule{insights.RuleAlterColumnType}, rulesIn(insights.Lint(pending, schema, 1000)), "a CHECK of an earlier file")
 }
+
+// A type change builds an index again that the database got a moment before, and a CHECK that was
+// validated a moment before makes it read every row. The rules know both only from the statements.
+func TestLint_WhatAnEarlierFileAddsIsBuiltAgain(t *testing.T) {
+	db, done := requireDatabase(t, "lintearlier")
+	defer done()
+	ctx := context.Background()
+	_, err := db.conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE EXTENSION IF NOT EXISTS citext; "+readTestdata(t, "lint_base.sql")+
+		"; INSERT INTO docs (id, fee) SELECT i, 1 FROM generate_series(1, 2000) i; ALTER TABLE docs ADD CONSTRAINT fee_ok CHECK (fee >= 0) NOT VALID")
+	require.NoError(t, err)
+	schema, err := insights.CaptureSchema(ctx, db.conn)
+	require.NoError(t, err)
+	for _, tc := range []struct{ before, change, index string }{
+		{"CREATE INDEX n ON orders (note)", "ALTER TABLE orders ALTER COLUMN note TYPE citext", "n"},
+		{"ALTER TABLE customers ADD CONSTRAINT n UNIQUE (email)", `ALTER TABLE customers ALTER COLUMN email TYPE text COLLATE "C"`, "n"},
+		{"CREATE INDEX n ON docs (id) WHERE fee > 100", "ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2)", "n"},
+		{"CREATE INDEX n ON orders (lower(note))", "ALTER TABLE orders ALTER COLUMN note TYPE varchar(200)", "n"},
+		{"ALTER TABLE docs VALIDATE CONSTRAINT fee_ok", "ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2)", ""},
+	} {
+		tx, err := db.conn.Begin(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, tc.before)
+		require.NoError(t, err, tc.before)
+		var was, is, readBefore, readAfter int64
+		const file, read = "SELECT pg_relation_filenode('n'::regclass)::int8", "SELECT pg_stat_get_xact_tuples_returned('docs'::regclass)"
+		if tc.index != "" {
+			require.NoError(t, tx.QueryRow(ctx, file).Scan(&was))
+		}
+		require.NoError(t, tx.QueryRow(ctx, read).Scan(&readBefore))
+		_, err = tx.Exec(ctx, tc.change)
+		require.NoError(t, err, tc.change)
+		require.NoError(t, tx.QueryRow(ctx, read).Scan(&readAfter))
+		if tc.index != "" {
+			require.NoError(t, tx.QueryRow(ctx, file).Scan(&is))
+			require.NotEqual(t, was, is, "Postgres kept the index: %s; %s", tc.before, tc.change)
+		} else {
+			require.EqualValues(t, 2000, readAfter-readBefore, tc.change)
+		}
+		require.NoError(t, tx.Rollback(ctx))
+
+		found := insights.Lint(append(insights.Split("1.sql", "SET lock_timeout = '3s'; "+tc.before), insights.Split("2.sql", tc.change)...), schema, 1000)
+		require.NotEmpty(t, found, tc.before)
+		last := found[len(found)-1]
+		require.Equal(t, "2.sql", last.Migration, tc.before)
+		require.Equal(t, insights.RuleAlterColumnType, last.Rule, tc.before)
+		require.Contains(t, last.Detail, "The rows stay as they are", tc.before)
+	}
+}

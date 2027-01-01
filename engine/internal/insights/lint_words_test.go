@@ -345,3 +345,72 @@ func TestLint_ANewTableBesideALockAndAChangeOfRows(t *testing.T) {
 		require.Equal(t, speaks, slices.Contains(found, insights.RuleIndexNotConcurrent), sql)
 	}
 }
+
+// The database does not have the index of an earlier statement yet, and Postgres builds it again
+// all the same. Its name is said, so that nobody has to look for it.
+func TestLint_AnIndexOfAnEarlierStatementCountsToo(t *testing.T) {
+	t.Parallel()
+	const citext, longer = "ALTER TABLE orders ALTER COLUMN note TYPE citext", "ALTER TABLE orders ALTER COLUMN email TYPE varchar(128)"
+	for _, tc := range []struct{ before, change, name string }{
+		{"CREATE INDEX CONCURRENTLY n ON orders (note)", citext, "n"},
+		{`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "N" ON public."orders" USING btree ("note")`, citext, "N"},
+		{"CREATE INDEX CONCURRENTLY ON orders (total) INCLUDE (note)", citext, "the index that an earlier statement adds"},
+		{"ALTER TABLE orders ADD CONSTRAINT once UNIQUE (total, note)", citext, "once"},
+		{"ALTER TABLE orders ADD PRIMARY KEY (note)", citext, "the index that an earlier statement adds"},
+		{"ALTER TABLE orders ADD CONSTRAINT apart EXCLUDE USING btree (note WITH =)", citext, "apart"},
+		{"CREATE INDEX CONCURRENTLY n ON orders (total) WHERE email <> ''", longer, "n"},
+		{"CREATE INDEX CONCURRENTLY n ON orders (lower(email))", longer, "n"},
+	} {
+		found := insights.Lint(append(insights.Split("1.sql", tc.before), insights.Split("2.sql", tc.change)...), namesSchema(), 1000)
+		require.NotEmpty(t, found, tc.before)
+		last := found[len(found)-1]
+		require.Equal(t, "2.sql", last.Migration, tc.before)
+		require.Equal(t, insights.RuleAlterColumnType, last.Rule, tc.before)
+		require.Contains(t, last.Detail, "Postgres builds "+tc.name+" again", tc.before)
+	}
+	for before, change := range map[string]string{
+		"CREATE INDEX CONCURRENTLY n ON orders (email)":  longer, // a longer one keeps the index
+		"CREATE INDEX CONCURRENTLY n ON orders (total)":  citext,
+		"CREATE INDEX CONCURRENTLY n ON invoices (note)": citext,
+		// An index that is gone again is not built.
+		"CREATE INDEX CONCURRENTLY n ON orders (note); DROP INDEX CONCURRENTLY IF EXISTS other, public.n":                                              citext,
+		"CREATE INDEX CONCURRENTLY n ON orders (lower(email)); DROP INDEX CONCURRENTLY n":                                                              longer,
+		"ALTER TABLE orders ADD CONSTRAINT n UNIQUE USING INDEX o; CREATE INDEX CONCURRENTLY n ON orders (note); ALTER TABLE orders DROP CONSTRAINT n": citext,
+	} {
+		schema := namesSchema()
+		schema.IndexesUsing = map[string][]string{}
+		require.Empty(t, insights.Lint(append(insights.Split("1.sql", before), insights.Split("2.sql", change)...), schema, 1000), before)
+		require.Empty(t, schema.IndexesUsing, "what one run reads is not there for the next")
+	}
+}
+
+// The index of an earlier statement is found under the name of its table, also when a function with
+// a schema in front stands in it.
+func TestLint_ADroppedIndexOfAnEarlierStatementNamesItsTable(t *testing.T) {
+	t.Parallel()
+	for range 20 { // a map has another order every time
+		found := insights.Lint(insights.Split("1.sql", "CREATE INDEX CONCURRENTLY n ON orders (app.f(email, 'x')); DROP INDEX n"), namesSchema(), 1000)
+		require.Equal(t, []insights.Rule{insights.RuleDropIndexNotConcurrent}, rulesIn(found))
+		require.Equal(t, "orders", found[0].Table)
+	}
+}
+
+// Two actions of one statement can break the same rule, and only one is said: the one that costs most.
+func TestLint_TheWorseOfTwoIsSaid(t *testing.T) {
+	t.Parallel()
+	schema := namesSchema()
+	schema.Checks = map[string][]string{"orders.email": {"short"}}
+	schema.IndexesUsing = map[string][]string{"orders.note": {"orders_note_idx"}}
+	for _, tc := range []struct{ one, two, says string }{
+		{"ALTER COLUMN email TYPE varchar(128)", "ALTER COLUMN total TYPE bigint", "Changing a column to bigint rewrites the whole table"},
+		{"ALTER COLUMN note TYPE citext", "ALTER COLUMN total TYPE bigint", "Changing a column to bigint rewrites the whole table"},
+		{"ALTER COLUMN created_at TYPE timestamptz", "ALTER COLUMN total TYPE bigint", "Changing a column to bigint rewrites the whole table"},
+		{"ADD UNIQUE (email)", "ADD COLUMN n bigserial PRIMARY KEY", "writes the whole table again first"},
+	} {
+		for _, sql := range []string{tc.one + ", " + tc.two, tc.two + ", " + tc.one} {
+			found := insights.Lint(insights.Split("1.sql", "ALTER TABLE orders "+sql), schema, 1000)
+			require.Len(t, found, 1, sql)
+			require.Contains(t, found[0].Detail, tc.says, sql)
+		}
+	}
+}

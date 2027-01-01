@@ -107,6 +107,8 @@ type LintFinding struct {
 	Later []LintFinding `json:"-"`
 	// others says that it is about more statements than this one.
 	others bool
+	// milder says that another action of the same statement can cost more under the same rule.
+	milder bool
 }
 
 // Matches requires the exact statement the linter saw. A display string
@@ -142,6 +144,8 @@ type Schema struct {
 	// Checks are the CHECK constraints that name a "table.column". A new type for it makes Postgres
 	// check every row again.
 	Checks map[string][]string
+	// unproved are the ones that are NOT VALID. They count from their VALIDATE CONSTRAINT on.
+	unproved map[string][]string
 	// below are the indexes that only a partition has.
 	below map[string][]string
 	// Columns maps every "table.column" that exists to its type name. The
@@ -188,6 +192,7 @@ func CaptureSchema(ctx context.Context, conn *pgx.Conn) (Schema, error) {
 		IndexesUsing:  map[string][]string{},
 		IndexesRemade: map[string][]string{},
 		Checks:        map[string][]string{},
+		unproved:      map[string][]string{},
 		below:         map[string][]string{},
 		Columns:       map[string]string{},
 		Collations:    map[string]string{},
@@ -299,19 +304,20 @@ JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum > 0
 WHERE n.nspname NOT IN ('pg_catalog','information_schema')
   AND (up.part = up.whole OR NOT EXISTS (SELECT FROM pg_inherits h WHERE h.inhrelid = i.oid))
 UNION
-SELECT t.relname, a.attname, c.conname, false, false, true
+SELECT t.relname, a.attname, c.conname, NOT c.convalidated, false, true
 FROM pg_constraint c
 JOIN up ON up.part = c.conrelid
 JOIN pg_class t ON t.oid = up.whole
 JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
-WHERE c.contype = 'c' AND c.convalidated AND n.nspname NOT IN ('pg_catalog','information_schema')
+WHERE c.contype = 'c' AND n.nspname NOT IN ('pg_catalog','information_schema')
 ORDER BY 1, 2, 3`)
 	if err != nil {
 		return s, err
 	}
 	for rows.Next() {
 		var table, column, index string
+		// A CHECK has no index to build again. There the first one says that it is NOT VALID.
 		var remade, below, check bool
 		if err := rows.Scan(&table, &column, &index, &remade, &below, &check); err != nil {
 			rows.Close()
@@ -319,6 +325,9 @@ ORDER BY 1, 2, 3`)
 		}
 		key := table + "." + column
 		switch {
+		case check && remade:
+			s.unproved[key] = append(s.unproved[key], index)
+			continue
 		case check:
 			s.Checks[key] = append(s.Checks[key], index)
 		case below:
@@ -350,9 +359,12 @@ func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 		out = append(out, f)
 	}
 	locking := lockingDDLPerMigration(stmts, schema)
-	schema.unsure, schema.Checks = maps.Clone(schema.unsure), maps.Clone(schema.Checks)
-	if schema.Checks == nil {
-		schema.Checks = map[string][]string{}
+	schema.unsure = maps.Clone(schema.unsure)
+	for _, m := range []*map[string][]string{&schema.Checks, &schema.IndexesUsing, &schema.IndexesRemade} {
+		// What the statements change in them is for this run only.
+		if *m = maps.Clone(*m); *m == nil {
+			*m = map[string][]string{}
+		}
 	}
 	if schema.unsure == nil {
 		schema.unsure = unsure{}
@@ -366,6 +378,7 @@ func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 		}
 		schema.unsure.after(st)
 		schema.followChecks(tokens(masked(st.SQL)))
+		schema.followIndexes(tokens(masked(st.SQL)))
 	}
 	// The identifier is stamped here rather than at each rule, so that a rule
 	// added tomorrow cannot ship a finding with an empty one by forgetting a
@@ -418,10 +431,16 @@ func lintStatement(
 		if key && a.rewrites() && !a.buildsKey() {
 			continue // the finding about the key says that too
 		}
-		// One statement can do several things, and says each kind once.
-		if f, ok := lintAction(a, st, table, schema, largeRows); ok &&
-			!slices.ContainsFunc(out, func(o LintFinding) bool { return o.Rule == f.Rule }) {
+		f, ok := lintAction(a, st, table, schema, largeRows)
+		if !ok {
+			continue
+		}
+		// One statement can do several things, and says each kind once: the one that costs most.
+		switch i := slices.IndexFunc(out, func(o LintFinding) bool { return o.Rule == f.Rule }); {
+		case i < 0:
 			out = append(out, f)
+		case out[i].milder && !f.milder:
+			out[i] = f
 		}
 	}
 	return out
@@ -437,6 +456,10 @@ func lintAction(a alteration, st Statement, table string, schema Schema, largeRo
 	find := func(rule Rule, detail, fix string) (LintFinding, bool) {
 		return LintFinding{Rule: rule, Migration: st.Migration, Statement: st.SQL,
 			Table: table, Rows: rows, Detail: detail, Fix: fix}, true
+	}
+	milder := func(f LintFinding, ok bool) (LintFinding, bool) {
+		f.milder = true
+		return f, ok
 	}
 	key := table + "." + a.column
 	switch {
@@ -479,25 +502,27 @@ func lintAction(a alteration, st Statement, table string, schema Schema, largeRo
 		}
 		if cost == keepsRows {
 			if checks := schema.Checks[key]; len(checks) > 0 {
-				return find(RuleAlterColumnType, fmt.Sprintf(
+				return milder(find(RuleAlterColumnType, fmt.Sprintf(
 					"The rows stay as they are, but Postgres reads every one again for the CHECK %s, under an ACCESS EXCLUSIVE "+
 						"lock, so nothing can read or write %s until that is done.", strings.Join(checks, ", "), table)+schema.holds("This table", table),
-					"Drop the CHECK, change the type, and add the CHECK again with NOT VALID. Run VALIDATE CONSTRAINT in a later migration.")
+					"Drop the CHECK, change the type, and add the CHECK again with NOT VALID. Run VALIDATE CONSTRAINT in a later migration."))
 			}
 			indexes := schema.IndexesRemade[key]
 			if newOrder {
 				indexes = slices.Concat(schema.IndexesUsing[key], schema.below[key])
 			}
 			if len(indexes) > 0 {
-				return find(RuleAlterColumnType, fmt.Sprintf(
+				return milder(find(RuleAlterColumnType, fmt.Sprintf(
 					"The rows stay as they are, but Postgres builds %s again under an ACCESS EXCLUSIVE lock, "+
 						"so nothing can read or write %s until that is done.", strings.Join(indexes, ", "), table)+schema.holds("This table", table),
-					schema.cure(formType, st, table))
+					schema.cure(formType, st, table)))
 			}
 			break
 		}
 		detail, fix := typeWords(a, st, to, cost, schema, table)
-		return find(RuleAlterColumnType, detail, fix)
+		f, ok := find(RuleAlterColumnType, detail, fix)
+		f.milder = cost == keepsRowsInUTC
+		return f, ok
 
 	case a.kind == alterNotNull:
 		return find(RuleSetNotNull, fmt.Sprintf(
@@ -524,12 +549,12 @@ func lintAction(a alteration, st Statement, table string, schema Schema, largeRo
 	// firing on it would warn somebody about the safe form of the change
 	// they made to avoid the unsafe one.
 	case a.kind == alterUnique && !a.rest.start("USING", "INDEX"):
-		return find(RuleUniqueConstraint, fmt.Sprintf(
+		return milder(find(RuleUniqueConstraint, fmt.Sprintf(
 			"A unique constraint is an index with a catalogue entry, and adding one "+
 				"builds that index in place, without CONCURRENTLY, under an ACCESS "+
 				"EXCLUSIVE lock held for the whole build. Nothing can read or write %s "+
 				"until it finishes.", table)+schema.holds("It", table),
-			schema.cure(formUnique, st, table))
+			schema.cure(formUnique, st, table)))
 
 	case a.kind == alterRenameColumn:
 		users := append(append([]string{}, schema.ViewsUsing[key]...), schema.IndexesUsing[key]...)
@@ -559,7 +584,76 @@ func lintAction(a alteration, st Statement, table string, schema Schema, largeRo
 	return LintFinding{}, false
 }
 
-// followChecks learns which CHECK an earlier statement adds or drops.
+// followIndexes learns which index an earlier statement adds or drops. The database does not have it yet, and
+// a new type for its column makes Postgres build it again all the same.
+func (s Schema) followIndexes(l tokenList) {
+	add := func(table, name string, over tokenList) {
+		depth, remade := 0, over.has("WHERE")
+		for i := range over {
+			switch {
+			case over.at(i, "("):
+				depth++
+				remade = remade || depth > 1 // an expression
+			case over.at(i, ")"):
+				depth--
+			}
+		}
+		for _, t := range over {
+			if t.literal || !t.quoted && !isIdentByte(t.name[0]) && t.name[0] < 0x80 {
+				continue // no name of a column
+			}
+			key := table + "." + t.name
+			s.IndexesUsing[key] = append(slices.Clone(s.IndexesUsing[key]), name)
+			if remade {
+				s.IndexesRemade[key] = append(slices.Clone(s.IndexesRemade[key]), name)
+			}
+		}
+	}
+	drop := func(name string) {
+		for _, m := range []map[string][]string{s.IndexesUsing, s.IndexesRemade} {
+			for key, names := range m {
+				m[key] = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == name })
+			}
+		}
+	}
+	if l.start("DROP", "INDEX") {
+		for _, name := range l.targets(2) {
+			drop(name)
+		}
+		return
+	}
+	const unnamed = "the index that an earlier statement adds"
+	if on := l.find("ON"); on > 0 && (l.start("CREATE", "INDEX") || l.start("CREATE", "UNIQUE", "INDEX")) {
+		name := unnamed
+		if given, next := l.name(l.find("INDEX")); next == on-1 {
+			name = given
+		}
+		table, next := l.name(on)
+		add(table, name, l.from(next))
+		return
+	}
+	table, _ := l.altered()
+	if table == "" {
+		return
+	}
+	_, next := l.name(2)
+	for _, a := range l.from(next).actions() {
+		if a.start("DROP", "CONSTRAINT") {
+			name, _ := a.name(a.find("CONSTRAINT"))
+			drop(name)
+		}
+		if !a.start("ADD") || a.has("USING", "INDEX") || !a.has("UNIQUE") && !a.has("PRIMARY", "KEY") && !a.has("EXCLUDE") {
+			continue
+		}
+		name := unnamed
+		if i := a.find("CONSTRAINT"); i > 0 {
+			name, _ = a.name(i)
+		}
+		add(table, name, a.from(a.find("(")-1))
+	}
+}
+
+// followChecks learns which CHECK an earlier statement adds, validates or drops.
 func (s Schema) followChecks(l tokenList) {
 	table, _ := l.altered()
 	if table == "" {
@@ -576,6 +670,12 @@ func (s Schema) followChecks(l tokenList) {
 			for key, checks := range s.Checks {
 				if strings.HasPrefix(key, table+".") {
 					s.Checks[key] = slices.DeleteFunc(slices.Clone(checks), func(c string) bool { return c == name })
+				}
+			}
+		case a.start("VALIDATE", "CONSTRAINT"):
+			for key, checks := range s.unproved {
+				if strings.HasPrefix(key, table+".") && slices.Contains(checks, name) {
+					s.Checks[key] = append(slices.Clone(s.Checks[key]), name)
 				}
 			}
 		case a.start("ADD") && a.has("CHECK"):
