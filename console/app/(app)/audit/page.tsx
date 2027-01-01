@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mutate, query, useApi, usePages } from "@/lib/api";
 import { auditReason, scheduledSupportEnd } from "@/lib/audit-reason";
-import { when } from "@/lib/format";
 import { debounce } from "@/lib/debounce";
 import { useSessionContext } from "@/components/session";
 import { More } from "@/components/pagination";
@@ -240,7 +239,7 @@ function Audit() {
                             ) : null}
                             {scheduledEnd ? (
                               <span className="block whitespace-normal font-sans text-[12.5px] text-muted">
-                                Scheduled end: <time dateTime={scheduledEnd}>{when(scheduledEnd)}</time>
+                                Scheduled end: <time dateTime={scheduledEnd.iso}>{scheduledEnd.label}</time>
                               </span>
                             ) : null}
                           </Td>

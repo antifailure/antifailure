@@ -8,10 +8,12 @@ export function auditReason(detail: unknown, origin?: string, action?: string, t
   if (origin === "admin" && (action === "impersonation.started" || action === "impersonation.ended")) {
     const fields = detail && typeof detail === "object" ? detail as Record<string, unknown> : {};
     const login = typeof fields.githubLogin === "string" ? fields.githubLogin.trim() : "";
-    const account = login || targetId || "this user";
+    const memberId = targetId?.trim();
     if (action === "impersonation.ended") {
-      return `Antifailure support signed out of ${account}’s account. Changes made during the session remain.`;
+      const account = login ? `${login}’s account` : memberId ? `the account for member ID ${memberId}` : "this user’s account";
+      return `Antifailure support signed out of ${account}. Changes made during the session remain.`;
     }
+    const account = login || (memberId ? `the member with ID ${memberId}` : "this user");
     const notice = `Antifailure support signed in as ${account}.`;
     const reason = fields.reason;
     return typeof reason === "string" && reason.trim() ? `${notice} Reason: ${reason}` : notice;
@@ -21,10 +23,12 @@ export function auditReason(detail: unknown, origin?: string, action?: string, t
   return typeof why === "string" && why !== "" ? `New account: ${why}` : null;
 }
 
-export function scheduledSupportEnd(entry: { origin: string; action: string; detail: unknown }): string | null {
+export function scheduledSupportEnd(entry: { origin: string; action: string; detail: unknown }) {
   if (entry.origin !== "admin" || entry.action !== "impersonation.started") return null;
   const detail = entry.detail;
   if (!detail || typeof detail !== "object" || !("endsAt" in detail)) return null;
   const end = detail.endsAt;
-  return typeof end === "string" && Number.isFinite(Date.parse(end)) ? end : null;
+  if (typeof end !== "string" || !/(Z|[+-]\d{2}:\d{2})$/i.test(end) || !Number.isFinite(Date.parse(end))) return null;
+  const iso = new Date(end).toISOString();
+  return { iso, label: `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` };
 }

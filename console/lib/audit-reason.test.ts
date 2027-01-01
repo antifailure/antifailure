@@ -16,17 +16,20 @@ test("support access explains the start, customer-visible reason and end", () =>
 test("support records fall back to the affected member ID without a usable login", () => {
   for (const githubLogin of [null, " ", 42]) {
     assert.equal(auditReason({ githubLogin }, "admin", "impersonation.started", "user-1"),
-      "Antifailure support signed in as user-1.");
+      "Antifailure support signed in as the member with ID user-1.");
+    assert.match(auditReason({ githubLogin }, "admin", "impersonation.ended", "user-1")!, /account for member ID user-1\./);
   }
 });
 
 test("only support starts show a scheduled end, never an inferred sign-out", () => {
   const endsAt = "2027-01-01T11:30:00.000Z";
   const start = { origin: "admin", action: "impersonation.started", detail: { endsAt } };
-  assert.equal(scheduledSupportEnd(start), endsAt);
+  const expected = { iso: endsAt, label: "2027-01-01 11:30 UTC" };
+  assert.deepEqual(scheduledSupportEnd(start), expected);
+  assert.deepEqual(scheduledSupportEnd({ ...start, detail: { endsAt: "2027-01-02T00:30:00+13:00" } }), expected);
   assert.equal(scheduledSupportEnd({ ...start, action: "impersonation.ended" }), null);
   assert.equal(scheduledSupportEnd({ ...start, origin: "api" }), null);
-  for (const detail of [null, {}, { endsAt: "bad" }, { endsAt: 7 }]) {
+  for (const detail of [null, {}, { endsAt: "bad" }, { endsAt: 7 }, { endsAt: "2027-01-01T11:30:00" }]) {
     assert.equal(scheduledSupportEnd({ ...start, detail }), null);
   }
 });

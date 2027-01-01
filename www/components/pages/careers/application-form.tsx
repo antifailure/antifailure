@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { controlPlaneUrl } from "@/lib/control-plane-routes";
 import { cn } from "@/utils/cn";
+import { applicationError, RETRY } from "./application-error";
 
 import {
   Checkbox,
@@ -58,17 +59,13 @@ import {
  * round trip. It still enforces exactly those constraints and still focuses
  * that control; constraintProblems in form-kit reads the same validity the
  * bubble did and writes the sentence under the field in the page's own type.
- * Everything the browser cannot check, which is the work link's scheme beyond
- * being a URL, the hidden field, the rate limit and a refused write, still
- * renders in the alert above the button, in the control plane's own words.
+ * Server validation errors appear above the button in the server's own words.
  *
  * tools/sitesmoke reads two sentences out of this file, "Application
  * received." and "Try it again", and drives this form on the deployed site by
  * its labels, "Link to your work" among them. Renaming any of them is a change
  * to tools/sitesmoke/workflows.go in the same commit.
  */
-
-const RETRY = "To avoid a duplicate, retry on this page without reloading or changing your answers.";
 
 const ROLES = [
   { value: "founding_engineer", label: "Founding engineer" },
@@ -201,23 +198,8 @@ const ApplicationForm = () => {
       return;
     }
 
-    if (response.status === 429) {
-      setState({ kind: "failed", message: `Wait a minute before trying again. ${RETRY}` });
-      return;
-    }
-
     if (!response.ok) {
-      // The server's own sentence when it gave one: its refusals name the
-      // field to fix, and a generic message here would hide that.
-      let message = `We couldn’t confirm your application. ${RETRY}`;
-      try {
-        const body = (await response.json()) as { error?: unknown };
-        if (typeof body.error === "string" && body.error) message = body.error;
-      } catch {
-        // Keep the default. A body that is not JSON says nothing the status
-        // has not already said.
-      }
-      setState({ kind: "failed", message });
+      setState({ kind: "failed", message: await applicationError(response) });
       return;
     }
 
