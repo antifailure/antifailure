@@ -15,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -26,20 +27,21 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
-	PlatformCallsUnobserved bool              `json:"platformCallsUnobserved,omitempty"`
-	Version                 int               `json:"version"`
-	Scope                   string            `json:"scope"`
-	Attempts                int               `json:"attempts"`
-	Start                   []report.Decision `json:"start"`
-	ObservedBrowser         []string          `json:"observedBrowser,omitempty"`
-	Browser                 []string          `json:"browser"`
-	PageErrors              []string          `json:"pageErrors,omitempty"`
-	Services                []string          `json:"services"`
-	State                   []string          `json:"state"`
-	Outcomes                []string          `json:"outcomes"`
-	Follow                  []report.Decision `json:"follow"`
-	Checks                  []string          `json:"checks"`
-	Verdict                 string            `json:"verdict"`
+	Writes                  []invariant.WriteEvidence `json:"writes,omitempty"`
+	PlatformCallsUnobserved bool                      `json:"platformCallsUnobserved,omitempty"`
+	Version                 int                       `json:"version"`
+	Scope                   string                    `json:"scope"`
+	Attempts                int                       `json:"attempts"`
+	Start                   []report.Decision         `json:"start"`
+	ObservedBrowser         []string                  `json:"observedBrowser,omitempty"`
+	Browser                 []string                  `json:"browser"`
+	PageErrors              []string                  `json:"pageErrors,omitempty"`
+	Services                []string                  `json:"services"`
+	State                   []string                  `json:"state"`
+	Outcomes                []string                  `json:"outcomes"`
+	Follow                  []report.Decision         `json:"follow"`
+	Checks                  []string                  `json:"checks"`
+	Verdict                 string                    `json:"verdict"`
 }
 
 func pathID(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -441,6 +443,7 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 		f.Outcomes = append(f.Outcomes, pathID(w.Workflow)+" "+w.Outcome.Verdict+" "+pathID(w.Outcome.Cause))
 	}
 	for _, v := range r.MustHappen {
+		f.Writes = append(f.Writes, v.Evidence)
 		f.State = append(f.State, fmt.Sprintf("write %s before=%d happened=%t error=%t skipped=%t", pathID(v.Name), v.WasThere, v.Happened, v.Error != "", v.NotJudged != ""))
 	}
 	for _, v := range r.Invariants {
@@ -519,6 +522,18 @@ func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
 	}
+	if f.Writes == nil && len(g.Writes) > 0 {
+		return "no saved expected-write evidence. Save new decisions on the original checkout before comparing"
+	}
+	for i := range min(len(f.Writes), len(g.Writes)) {
+		a, b := f.Writes[i], g.Writes[i]
+		if a.Definition != b.Definition {
+			return fmt.Sprintf("expected write %d: rule definition changed", i+1)
+		}
+		if a.Before != b.Before {
+			return fmt.Sprintf("expected write %d: starting row evidence changed", i+1)
+		}
+	}
 	for _, part := range []struct {
 		name string
 		a, b []string
@@ -528,6 +543,14 @@ func (f decisionFile) difference(g decisionFile) string {
 		if diff := firstEvent(part.name, part.a, part.b); diff != "" {
 			return diff
 		}
+	}
+	for i := range min(len(f.Writes), len(g.Writes)) {
+		if f.Writes[i].Observed != g.Writes[i].Observed {
+			return fmt.Sprintf("expected write %d: observed row evidence changed", i+1)
+		}
+	}
+	if len(f.Writes) != len(g.Writes) {
+		return "expected write evidence missing or extra"
 	}
 	for i := range min(len(f.Follow), len(g.Follow)) {
 		before, after := f.Follow[i], g.Follow[i]

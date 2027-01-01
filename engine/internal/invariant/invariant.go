@@ -74,6 +74,7 @@ const DefaultMaxRows = 5
 
 // Options tunes a run.
 type Options struct {
+	wholeRowID bool // Expected writes compare all projected values before rendering.
 	// Timeout is the per invariant limit. Zero means DefaultTimeout.
 	Timeout time.Duration
 	// MaxRows is how many violating rows to keep. Zero means DefaultMaxRows.
@@ -540,11 +541,15 @@ func query(ctx context.Context, tx pgx.Tx, sql string, o Options, args ...any) (
 		}
 	}
 	if len(names) > 0 {
-		// The last column says which row it is, by all of the first value. Not md5: a
+		// The last column says which row it is, by default using the first value. Not md5: a
 		// server in FIPS mode refuses it, and only when there is a broken row to show.
 		// The collation is named for a value that has none of its own.
-		sql = fmt.Sprintf("SELECT %s, hashtextextended(c1::text COLLATE \"C\", 0)::text FROM (%s\n) AS %s(%s)",
-			strings.Join(values, ", "), sql, StatementMark, strings.Join(names, ", "))
+		identity := "c1"
+		if o.wholeRowID {
+			identity = StatementMark
+		}
+		sql = fmt.Sprintf("SELECT %s, hashtextextended(%s::text COLLATE \"C\", 0)::text FROM (%s\n) AS %s(%s)",
+			strings.Join(values, ", "), identity, sql, StatementMark, strings.Join(names, ", "))
 	}
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {

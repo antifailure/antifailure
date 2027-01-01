@@ -2,7 +2,10 @@ package invariant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +35,7 @@ type Expected struct {
 	// WasThere is how many rows the statement returned before the workflows.
 	WasThere int64
 
+	observed  []string
 	before    *before
 	beforeErr error
 	pace      pace
@@ -43,6 +47,43 @@ type before struct {
 	count int64
 	// digests is one number a row, nil when there were too many to keep.
 	digests []int64
+}
+
+// WriteEvidence compares the rule and its observations without saving SQL,
+// individual row hashes or report cells. A count alone has no row identity.
+type WriteEvidence struct {
+	Definition string `json:"definition"`
+	Before     string `json:"before"`
+	Observed   string `json:"observed"`
+}
+
+func (e Expected) Evidence() WriteEvidence {
+	fingerprint := func(value any) string {
+		data, _ := json.Marshal(value) // only strings and integer slices below
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	rule := e.Invariant
+	evidence := WriteEvidence{
+		Definition: fingerprint([]string{rule.Name, rule.SQL, rule.Wait, rule.Timeout}),
+		Before:     "unavailable", Observed: "unavailable",
+	}
+	if e.before != nil {
+		if e.before.count > maxDigests {
+			evidence.Before = "count-only"
+		} else {
+			ids := slices.Clone(e.before.digests)
+			slices.Sort(ids)
+			evidence.Before = fingerprint(ids)
+		}
+	}
+	if len(e.observed) > 0 {
+		rows := slices.Clone(e.observed)
+		slices.Sort(rows)
+		evidence.Observed = fingerprint(rows)
+	} else if e.Met {
+		evidence.Observed = "count-only"
+	}
+	return evidence
 }
 
 // maxDigests bounds what is remembered. The comparison is a hashed lookup in
@@ -129,6 +170,7 @@ func (e *Expected) ask(ctx context.Context, s *session, o Options) {
 	var got answer
 	few := o
 	few.MaxRows = DefaultMaxRows
+	few.wholeRowID = true
 	met := false
 	sql := e.Invariant.SQL
 	e.Err = s.read(ctx, e.Invariant.Name, o.timeout(), func(ctx context.Context, tx pgx.Tx) error {
@@ -163,6 +205,7 @@ func (e *Expected) ask(ctx context.Context, s *session, o Options) {
 		e.Err = fmt.Errorf("it could not be asked before the workflows, so whether these rows are new is not known: %w", e.beforeErr)
 		return
 	}
+	e.observed = got.ids
 	e.Met, e.At, e.Columns, e.Rows = true, time.Now(), got.columns, got.rows
 }
 
