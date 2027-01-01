@@ -137,7 +137,8 @@ func (o observation) valid() bool {
 
 func observe(body string, b branch) ([]observation, string) {
 	var history []observation
-	if len(body) > 16384 || json.Unmarshal([]byte(body), &history) != nil || len(history) != len(b.path)+1 {
+	// Two lists of 65535 decimal slots fit below one MiB, including separators.
+	if len(body) > 1<<20 || json.Unmarshal([]byte(body), &history) != nil || len(history) != len(b.path)+1 {
 		return nil, "missing or malformed journey evidence"
 	}
 	var lastTick uint16
