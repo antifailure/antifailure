@@ -167,3 +167,11 @@ test('a slow Android session close cannot hide a wrong receipt', async t => {
   assert.equal(result.verdict, 'fail');
   assert.equal(result.cause, 'expectation-not-met');
 });
+
+test('Android stops checking for a crash when time runs out', async t => {
+  const result = await phone(t, android, ANDROID('Pay'), {
+    after: { source: ANDROID('Phone') }, state: 1, maxMs: 900,
+  });
+  assert.equal(result.cause, 'budget-exhausted');
+  assert.equal(result.asked.length, 1);
+});
