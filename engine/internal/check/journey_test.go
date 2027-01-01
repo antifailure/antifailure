@@ -192,6 +192,8 @@ func TestJourneyMalformedServiceSibling(t *testing.T) {
 	got := r.RunPlanned(t.Context(), specs, plan)[0]
 	require.Equal(t, VerdictBlocked, got.Verdict)
 	require.Equal(t, 3, service.calls)
+	require.Equal(t, 1, got.Journey.Pending)
+	require.Contains(t, got.Journey.Next, "start over")
 	require.Equal(t, 1, got.Journey.Completed)
 	require.Equal(t, 1, got.Journey.Interrupted)
 }
