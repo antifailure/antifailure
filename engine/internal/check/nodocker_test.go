@@ -2,12 +2,9 @@ package check
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -33,11 +30,8 @@ var dockerAway = map[string]string{
 }
 
 // prints is a check that prints output and ends with status.
-func prints(t *testing.T, output string, status, expect int) Spec {
-	t.Helper()
-	file := filepath.Join(t.TempDir(), "output")
-	require.NoError(t, os.WriteFile(file, []byte(output), 0o600))
-	return shellSpec("images", fmt.Sprintf("cat '%s'; exit %d", file, status), expect, time.Minute)
+func prints(output string, status, expect int) Spec {
+	return helperSpec("images", expect, "exit", strconv.Itoa(status), output)
 }
 
 // withDocker is a runner whose engine finds Docker down, or answering.
@@ -53,7 +47,7 @@ func withDocker(t *testing.T, down bool) *Runner {
 func TestCheck_ACommandThatCannotReachDockerCouldNotRun(t *testing.T) {
 	for name, output := range dockerAway {
 		for _, status := range []int{1, 5} {
-			res := one(t, withDocker(t, true), prints(t, output, status, 0))
+			res := one(t, withDocker(t, true), prints(output, status, 0))
 			require.Equal(t, VerdictBlocked, res.Verdict, "%s, exit %d", name, status)
 			require.Equal(t, "it needs Docker, and Docker could not be reached", res.Detail,
 				"the same words for each, so that several read as one cause")
@@ -68,7 +62,7 @@ func TestCheck_ACommandThatCannotReachDockerCouldNotRun(t *testing.T) {
 func TestCheck_ItsOwnWordsAboutDockerDoNotExcuseACommand(t *testing.T) {
 	for name, output := range dockerAway {
 		for _, r := range []*Runner{withDocker(t, false), runner(t)} {
-			res := one(t, r, prints(t, output, 1, 0))
+			res := one(t, r, prints(output, 1, 0))
 			require.Equal(t, VerdictFail, res.Verdict, name)
 			require.Contains(t, res.Detail, "exited 1, expected 0")
 		}
@@ -77,7 +71,7 @@ func TestCheck_ItsOwnWordsAboutDockerDoNotExcuseACommand(t *testing.T) {
 
 // A check that is meant to exit 1 would otherwise pass because Docker is away.
 func TestCheck_AnExpectedStatusIsNoPassWithoutDocker(t *testing.T) {
-	res := one(t, withDocker(t, true), prints(t, dockerAway["docker 29"], 1, 1))
+	res := one(t, withDocker(t, true), prints(dockerAway["docker 29"], 1, 1))
 	require.Equal(t, VerdictBlocked, res.Verdict)
 }
 
@@ -86,13 +80,13 @@ func TestCheck_AnExpectedStatusIsNoPassWithoutDocker(t *testing.T) {
 // goes on after the message stopped for another reason.
 func TestCheck_AFailureThatOnlyMentionsDockerStaysAFailure(t *testing.T) {
 	says := dockerAway["docker 27"]
-	suite := one(t, withDocker(t, true), prints(t, "--- FAIL: TestUpload (0.01s)\n    a_test.go:9: "+says, 1, 0))
+	suite := one(t, withDocker(t, true), prints("--- FAIL: TestUpload (0.01s)\n    a_test.go:9: "+says, 1, 0))
 	require.Equal(t, VerdictFail, suite.Verdict)
 
-	ok := one(t, withDocker(t, true), prints(t, says+"skipping the images\n", 0, 0))
+	ok := one(t, withDocker(t, true), prints(says+"skipping the images\n", 0, 0))
 	require.Equal(t, VerdictPass, ok.Verdict)
 
-	lint := one(t, withDocker(t, true), prints(t, says+strings.Repeat("src/a.ts: error\n", 40), 1, 0))
+	lint := one(t, withDocker(t, true), prints(says+strings.Repeat("src/a.ts: error\n", 40), 1, 0))
 	require.Equal(t, VerdictFail, lint.Verdict)
 }
 
@@ -110,7 +104,7 @@ func TestCheck_AnErrorAfterTheDockerMessageIsAFailureOfTheChange(t *testing.T) {
 		"between two npm messages": "npm error code 1\nsrc/a.ts: error\nnpm error code 1\n",
 	} {
 		for _, version := range []string{"docker 29", "docker 27", "af", "af, folded"} {
-			res := one(t, withDocker(t, true), prints(t, dockerAway[version]+found, 1, 0))
+			res := one(t, withDocker(t, true), prints(dockerAway[version]+found, 1, 0))
 			require.Equal(t, VerdictFail, res.Verdict, "%s after %s", name, version)
 			require.Contains(t, res.Detail, "exited 1, expected 0")
 		}
