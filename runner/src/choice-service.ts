@@ -20,6 +20,7 @@ export function verifiedCopies(): number {
 interface Receipt {
   digest: string;
   effect: string | undefined;
+  store: string | undefined;
 }
 
 function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: number, label?: string): Promise<Receipt | undefined> {
@@ -33,10 +34,11 @@ function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: num
     }, res => {
       const digest = res.headers['af-choice-digest'];
       const effect = res.headers['af-choice-effect'];
+      const store = res.headers['af-choice-store'];
       const valid = res.statusCode === 204 && res.headers['af-choice-copy'] === id &&
         typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest);
       res.destroy();
-      resolve(valid && !Array.isArray(effect) ? { digest, effect } : undefined);
+      resolve(valid && !Array.isArray(effect) && !Array.isArray(store) ? { digest, effect, store } : undefined);
     });
     req.on('error', () => resolve(undefined));
     req.end();
@@ -50,7 +52,9 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
     if (!selection) return;
     if (selection.choiceService === 'none') return drive(choice, deadline - Date.now());
     const base = selection.base_url;
-    if (selection.choiceService !== 'local-v1' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) ||
+    const postgres = selection.choiceService === 'postgres-v1';
+    if (postgres && (choice.count !== 2 || choice.next)) return;
+    if ((!postgres && selection.choiceService !== 'local-v1') || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) ||
         Number(base.split(':')[2]) > 65535) return;
     const id = randomUUID();
     const before = await receipt(base, 'open', id, deadline, choice.label);
@@ -61,6 +65,8 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
     let after: Receipt | undefined;
     let result: Observation;
     try {
+      if (postgres ? before.store !== 'postgres-v1' || !required : before.store !== undefined) return;
+      if (postgres) key.push('postgres-v1');
       if (before.digest !== baseline.digest || before.effect !== baseline.effect || (!required && before.effect !== undefined)) return;
       if (required) key.push('checked');
       if (path?.platform(surface, 'setup', ...key, before.digest) === false) return;
@@ -70,7 +76,7 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
     } finally {
       after = await receipt(base, 'seal', id, deadline);
     }
-    if (!after || Date.now() > deadline) {
+    if (!after || after.store !== before.store || Date.now() > deadline) {
       if (result.cause === 'expectation-not-met' || result.cause === 'application-error') {
         return { ...result, stop: true, detail: result.detail + ' The service copy could not be verified.' };
       }

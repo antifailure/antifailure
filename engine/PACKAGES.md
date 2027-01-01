@@ -135,6 +135,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/workload` runs a hosted workload definition through the engine.
 - `engine/pkg/afcli` is how a build outside this module runs the engine.
 - `engine/pkg/airgap` is the one place this product can open a connection to something it did not create.
+- `engine/pkg/choicecopy` supports a disposable, single-client local service whose synthetic state lives in one file or PostgreSQL.
 - `engine/pkg/edition` is how a binary says which edition it is.
 - `engine/pkg/emulator` declares the third party emulators this build can start.
 - `engine/pkg/extension` is where the community engine lets something else in.

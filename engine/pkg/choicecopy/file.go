@@ -1,5 +1,5 @@
 // Package choicecopy supports a disposable, single-client local service whose
-// entire synthetic state lives in one file. It is not for shared servers,
+// synthetic state lives in one file or PostgreSQL. It is not for shared servers,
 // background writers, live databases or services with external effects.
 package choicecopy
 

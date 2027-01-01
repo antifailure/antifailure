@@ -91,3 +91,49 @@ test('a refused seal stops further choices without hiding forbidden output', asy
   assert.deepEqual(result.controlVerdicts, ['fail']);
   assert.match(result.outcome.detail, /Forbidden output/);
 });
+
+test('PostgreSQL requires a checked copy on open and seal for exactly two choices', async t => {
+  let opens = 0;
+  let drives = 0;
+  let requireEffect = false;
+  let postgres = false;
+  const server = createServer((req, res) => {
+    const opening = req.url?.endsWith('/open');
+    if (opening) {
+      opens++;
+      if (postgres) res.setHeader('AF-Choice-Store', 'postgres-v1');
+      if (requireEffect) res.setHeader('AF-Choice-Effect', 'required');
+    } else {
+      res.setHeader('AF-Choice-Effect', 'match');
+    }
+    res.writeHead(204, {
+      'AF-Choice-Copy': req.headers['af-choice-copy'],
+      'AF-Choice-Digest': 'a'.repeat(64),
+    }).end();
+  });
+  t.after(() => { server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base_url = 'http://127.0.0.1:' + address.port;
+  const run = (labels: string[]) => withChoiceService({ base_url, choiceService: 'postgres-v1' }, () =>
+    exploreControls('terminal', labels, Date.now() + 5000, new DecisionPath(), async () => {
+      drives++;
+      return { cause: 'succeeded', detail: '', output: 'Order confirmed' };
+    }));
+  assert.deepEqual((await run(['A', 'B', 'C'])).controlVerdicts, ['blocked']);
+  assert.equal(opens, 0);
+  assert.deepEqual((await run(['A', 'B'])).controlVerdicts, ['blocked']);
+  assert.equal(drives, 0);
+  requireEffect = true;
+  assert.deepEqual((await run(['A', 'B'])).controlVerdicts, ['blocked']);
+  assert.equal(drives, 0);
+  postgres = true;
+  requireEffect = false;
+  assert.deepEqual((await run(['A', 'B'])).controlVerdicts, ['blocked']);
+  assert.equal(drives, 0);
+  requireEffect = true;
+  assert.deepEqual((await run(['A', 'B'])).controlVerdicts, ['blocked']);
+  assert.equal(drives, 1);
+});

@@ -362,9 +362,9 @@ not run. Run again without replay to check all paths after a repair.
 Chromium and Electron can also try approved opening buttons in separate
 browser sessions or profiles. A new client does not reset the server.
 For any platform, the engine must confirm there is no service or verify
-a fresh copy for each choice. Unknown setups and databases block the check.
-The only supported service is one disposable local web service with all
-state in a single synthetic file. Use the Go `choicecopy.File` handler,
+a fresh copy for each choice. Unknown setups block the check.
+For one disposable local web service with all state in a single synthetic
+file, use the following setup. Use the Go `choicecopy.File` handler,
 set `database.provider: none` and add `{name: AF_CHOICE_COPIES, value: local-v1}`
 to the service's `env`. Do not share it with other clients or background
 writers. The handler must read and write only the file it receives.
@@ -373,6 +373,14 @@ declare no service. To check what the app saved as well as what it showed,
 use `choicecopy.CheckedFile`. Its callback compares the saved bytes with
 the approved opening label, not a second menu label. A mismatch fails
 the check. Unreadable evidence blocks a pass.
+
+For exactly two opening choices, an adapted local service can instead use
+`choicecopy.Postgres` with `AF_CHOICE_COPIES=postgres-v1`. It requires a
+disposable Docker PostgreSQL cluster with one primary store, no source URL
+and an idle synthetic `af_choice_seed` database. The service must provide
+its own snapshot and saved-result checks. The CLI does not prepare that
+template or adapt an existing application. Nested menus are not supported
+by this adapter. Discard the cluster after the run.
 
 To follow menus in the same process, add `follow_controls: [Index, History]`
 beside `control: Contents`. This is a set of permitted labels, not a script.

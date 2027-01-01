@@ -1281,7 +1281,7 @@ func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, v
 					return false
 				}
 				if job.ChoiceService != "none" {
-					if job.ChoiceService != "local-v1" || verified < len(r.ControlVerdicts) {
+					if (job.ChoiceService != "local-v1" && job.ChoiceService != "postgres-v1") || verified < len(r.ControlVerdicts) {
 						return false
 					}
 					verified -= len(r.ControlVerdicts)

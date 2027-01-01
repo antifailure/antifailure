@@ -22,9 +22,9 @@ a saved agent scenario, not a runner report.
 ## Independent opening choices
 
 Restarting the client does not undo orders or other writes. When a workflow
-uses `alternative_controls`, the engine must confirm either no service
+uses `alternative_controls` or `nested_controls`, the engine must confirm either no service
 (`choiceService: "none"`) or a supported copy. Missing information blocks
-the check. A single opening control needs no adapter.
+the check. A single choice without branches needs no adapter.
 
 For one disposable local Go service with all state in a synthetic file, use
 `engine/pkg/choicecopy.File` as the HTTP handler. Pass the initial bytes,
@@ -51,6 +51,23 @@ For structured data, parse the file and check the intended fields. Return
 `false, nil` for a wrong order or an error for unreadable evidence. The former
 fails the choice; the latter blocks the run. The file and error text stay in
 the service.
+
+### Two choices with PostgreSQL
+
+For two opening choices on one local service, set `database.provider: docker`
+and `AF_CHOICE_COPIES=postgres-v1` in the service environment. Use only a
+disposable cluster with one primary store, no source URL and no other writers.
+This is an explicit service adapter, not automatic isolation for existing apps.
+
+Prepare an idle `af_choice_seed` database with small synthetic tables. Use
+`choicecopy.Postgres.Handler()` with a pgx admin config for `postgres` on
+`127.0.0.1` (no fallback hosts, role with CREATEDB). Each choice gets a new
+database cloned from that seed. Serve requests only through the connection
+provided to `Serve`. Have `Snapshot` read the relevant rows in a stable order
+and `Check` compare those bytes with the approved choice as above.
+The adapter reads committed rows on a new connection before dropping the copy.
+Missing proof blocks the check; a file receipt is not enough. Discard the
+whole cluster after the job, even on interruption.
 
 ### A second terminal menu
 
