@@ -208,6 +208,11 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	for _, decision := range got.Follow {
+		if strings.HasSuffix(decision.Action, " attempted recovery") {
+			source = strings.TrimSpace(source + " " + decision.Action + " after a new application error.")
+		}
+	}
 	if got.PlatformCallsUnobserved {
 		source = strings.TrimSpace(source + " Limited replay of observed UI decisions. Outside calls from the platform app were unobserved.")
 	}
