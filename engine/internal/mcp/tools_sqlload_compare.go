@@ -181,7 +181,7 @@ func describeSQLComparison(c *sqlComparison, hypothesis string) (string, *Result
 		breaches := res.CandidateSQL.Breaches(c.MeanIncrease, c.ErrorRate)
 		for _, b := range breaches {
 			doc.Breaches = append(doc.Breaches, sqlBreachDoc{
-				What: b.What, Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
+				What: crossedLimit(b.What), Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
 			})
 		}
 		if len(breaches) > 0 {
