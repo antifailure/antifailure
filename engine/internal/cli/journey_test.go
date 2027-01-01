@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,4 +26,15 @@ func TestJourneyChangeOrderKeepsConsumers(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"check queue-worker"}, f.calls)
 	}
+}
+
+func TestCommandFailureChangesFollowUp(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Checks = []schema.Check{{Name: "worker", Command: "true"}}
+	f.checkSays = "private"
+	_, out, err := afTest(t, t.Context(), f, CheckOptions{})
+	require.Error(t, err)
+	require.True(t, f.didIt("queries"))
+	require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private")
+	require.Contains(t, fmt.Sprint(out.Run.Decisions), "a command check failed")
 }

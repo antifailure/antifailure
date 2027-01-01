@@ -709,10 +709,7 @@ func runPhases(
 	// single named check must go through Up so an older copy is refused
 	// before any project command runs with its old credentials.
 	pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
-	serviceCheck := pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
-		return c.Service != "" && (plan.Checks == nil || slices.Contains(plan.Checks, c.Name))
-	})
-	if m.ChecksOnly() || (!plan.copyNeeded() && !serviceCheck) {
+	if !tree.setup(pgurl) {
 		tornDown = true
 		runChecks()
 		finish()
@@ -844,8 +841,9 @@ func runPhases(
 	// What becomes of the services from here on. Each look is told what the base
 	// twin gets of the part of the run before it. A run of named workflows has no
 	// base and does not answer for the change, so nothing follows them there.
+	work := tree.work(opts.throwaway)
 	var services serviceWatch
-	if plan.App && whole {
+	if work.monitor {
 		services = steps.watchServices(ctx)
 		defer services.Close()
 	}
@@ -853,14 +851,14 @@ func runPhases(
 	// Decided once, here, so the paths below cannot disagree about whether load
 	// runs and where it runs.
 	browserCtx := ctx
-	if plan.AutomaticLoad {
+	if work.recordVisits {
 		browserCtx = visits.Record(ctx)
 	}
 	baseCtx := browserCtx
 	if cfg := loadComparisonConfig(m); cfg != nil && ((cfg.Enabled != nil && !*cfg.Enabled) || cfg.BaseRef != "" || cfg.Baseline == schema.BaselineRef) {
 		baseCtx = ctx
 	}
-	concurrentLoad := plan.Load && !plan.AutomaticLoad && loadDuringAgents(m, opts.loadWithAgents)
+	concurrentLoad := work.load && loadDuringAgents(m, opts.loadWithAgents)
 
 	// The environment the security phase compares this one with, brought up and
 	// driven while this one is.
@@ -902,7 +900,7 @@ func runPhases(
 	// Before the workflows, not after. The scan is about what came out of the
 	// golden, and an agent that types a plausible email address into a signup form
 	// would otherwise be indistinguishable from a masking rule that missed.
-	if plan.Masking {
+	if work.mask {
 		_ = rec.Run("verify-masking", func() error {
 			run.Verification = steps.verifyMasking(ctx, e, gate, run)
 			return nil
@@ -950,7 +948,7 @@ func runPhases(
 		services.Look(ctx, servicehealth.Repeated)
 	}
 
-	driveTasks := plan.App && (!opts.throwaway || run.Declared > 0 || len(m.Invariants) > 0)
+	driveTasks := work.drive
 	if driveTasks {
 		e.Out.Section("Running tasks")
 	}
@@ -1035,7 +1033,7 @@ func runPhases(
 		services.Look(ctx, partOfAgents(concurrentLoad))
 	}
 	next := tree.afterTasks(out.Test, out.TestErr != nil)
-	if next.queries {
+	readQueries := func() {
 		out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
 		_ = rec.Run("query-statistics", func() error {
 			err := steps.readQueries(ctx, run)
@@ -1045,10 +1043,18 @@ func runPhases(
 			return err
 		})
 	}
+	if next.queries {
+		readQueries()
+	}
 	if next.fresh {
 		o.MarkNoCache()
 	}
 	runChecks()
+	after := tree.afterChecks(next, out.Checks, out.ChecksErr != nil)
+	if after.queries && !next.queries {
+		readQueries()
+	}
+	next = after
 
 	// Joined here, after the agents have returned and before anything else reads or
 	// writes the run. Waiting is unconditional: the load is not cancelled when the
@@ -1067,7 +1073,7 @@ func runPhases(
 
 	// After the workflows, because the query regression and the plan statements come
 	// from what this environment actually ran.
-	if plan.Migration {
+	if work.migrate {
 		_ = rec.Run("db-insights", func() error {
 			migration = steps.readDatabase(ctx, e, gate,
 				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline, queries.compares)
@@ -1075,7 +1081,7 @@ func runPhases(
 		})
 	}
 
-	if plan.Load && !plan.AutomaticLoad && !concurrentLoad {
+	if work.load && !concurrentLoad {
 		_ = rec.Run("load", func() error {
 			e.Out.Section("Generating load")
 			p95, errorRate := o.Thresholds()
@@ -1175,7 +1181,7 @@ func runPhases(
 
 	// Run faults only after the checks that need an undisturbed copy.
 	faults := false
-	if plan.Faults {
+	if work.faults {
 		_ = rec.Run("chaos", func() error {
 			chaos, cErr := o.RunChaos(ctx, gate)
 			faults = cErr != nil || chaos != nil && chaos.Report.Skipped == ""
