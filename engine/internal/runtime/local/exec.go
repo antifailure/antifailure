@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"io"
 	"path"
 	"time"
@@ -108,11 +109,13 @@ func (r *Runtime) ExecInContainer(
 	// the command having exited: the daemon can report Running for a moment after
 	// that. Reading the exit code at that point would report a status for a process
 	// still running, so the status is only taken once Running is false.
+	started := false
 	exit, timedOut, err := waitExit(ectx, func(c context.Context) (bool, int, error) {
 		inspected, err := r.cli.ExecInspect(c, created.ID, client.ExecInspectOptions{})
 		if err != nil {
 			return false, 0, err
 		}
+		started = started || inspected.PID > 0
 		return inspected.Running, inspected.ExitCode, nil
 	}, execInspectInterval)
 	if err != nil {
@@ -126,6 +129,11 @@ func (r *Runtime) ExecInContainer(
 			return ExecOutcome{ImageID: image}, ctx.Err()
 		}
 		return ExecOutcome{ImageID: image, TimedOut: true}, nil
+	}
+	// The daemon may attach successfully but then fail to launch argv.
+	// Status 127 alone is ambiguous: a real process can return it too.
+	if !started && (exit == 126 || exit == 127) {
+		return ExecOutcome{ImageID: image}, errors.New("the configured program could not start in the service container")
 	}
 	return ExecOutcome{ExitCode: exit, ImageID: image}, nil
 }
