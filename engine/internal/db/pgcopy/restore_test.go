@@ -12,6 +12,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRestoreFrom_StoredArchiveNeedsANewerReader(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binaries are shell scripts")
+	}
+	ctx, _, target := noDatabase(t)
+	newer := fakeTools(t, "", `#!/bin/sh
+if [ "$1" = --version ]; then echo 'pg_restore (PostgreSQL) 17.10'; exit 0; fi
+read -r archive && [ "$archive" = "stored dump" ]
+`)
+	fakeTools(t, "", `#!/bin/sh
+if [ "$1" = --version ]; then echo 'pg_restore (PostgreSQL) 14.25'; exit 0; fi
+echo 'pg_restore: error: unsupported version (1.16) in file header' >&2
+exit 1
+`)
+	restore := func() error {
+		return RestoreFrom(ctx, target, strings.NewReader("stored dump\n"))
+	}
+	require.ErrorContains(t, restore(), "unsupported version (1.16) in file header")
+	searchDirs = []string{newer}
+	require.NoError(t, restore())
+}
+
 // What pg_restore 17 and 18 write into a server before 17, as they wrote it.
 const (
 	refusal = "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"\nCommand was: SET transaction_timeout = 0;\n"
