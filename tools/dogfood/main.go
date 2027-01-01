@@ -983,6 +983,9 @@ func (r *runner) afterCI(run *Run, ci Step) {
 		// Neither a kept environment nor the load scenarios can share the
 		// disposable lease the comparison takes on both database branches.
 		branch := "dogfood-oracle-" + rand.Text()
+		if r.keep {
+			fmt.Fprintf(os.Stderr, "dogfood: Oracle candidate: af status --branch %s; remove with af down --branch %s\n", branch, branch)
+		}
 		argv := []string{r.af, "oracle", "--no-color", "--branch", branch, "--baseline", r.oracleBaseline}
 		if r.oracleReport != "" {
 			argv = append(argv, "--report", r.oracleReport)
