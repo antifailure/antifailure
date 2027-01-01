@@ -136,7 +136,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		guard.Expected = expected.Browser
 		baseline = pathID(string(body))
 	}
-	if m.ChecksOnly() && !opts.NoCache && !opts.Fresh {
+	if !opts.NoCache && !opts.Fresh {
 		// Never share work between an ordinary check, a recording and a replay.
 		file := save
 		if read != "" {
@@ -243,7 +243,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
 		for i, c := range journeys {
-			e.Out.Printf("Journey %d: %s, %d restored.\n", i+1, c.Summary(), c.Restored)
+			e.Out.Printf("Journey %d: %s, %d restored, %d rebuilt on this copy.\n", i+1, c.Summary(), c.Restored, c.Rebuilt)
 			if c.Next != "" {
 				e.Out.Printf("%s\n", c.Next)
 			}
@@ -384,7 +384,7 @@ func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return runChangeCheck(ctx, e, o, m, checkOptions{command: "af test", plan: p, runner: opts.Runner, timeout: budget, decisions: guard,
-		throwaway: true, fresh: true, noCache: p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
+		throwaway: true, fresh: true, noCache: !m.ChecksOnly() || p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
 }
 
 // Keep the policy exit separate from the application result. Missing

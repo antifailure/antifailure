@@ -369,6 +369,20 @@ keep separate checkpoints. A changed recording starts a new comparison.
 Use `-o json` to see completed paths, new calls, restored prefixes,
 interruptions and pending branches for each journey under `journeys`.
 
+For a browser task followed by a service journey, both commands start
+a fresh app and database. With cache reads on, a passing browser task
+and verified expected writes can establish the same starting point.
+The service image, browser events and earlier checks must match. Each
+saved call runs again in order on this copy. The engine checks each
+observation before continuing. A difference stops the journey.
+Only use this with isolated services. The engine can check reported
+effects, not changes the adapter leaves out.
+
+For example, after 64 calls with nine left, `rebuilt` counts the 64
+verified calls and `started` counts the nine new ones. A completed path
+counts once, even if it ran on both copies. This does not resume an
+outbox inspection or an unverified browser task.
+
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
 `--replay` to compare a new build with the saved decisions. A repeated
