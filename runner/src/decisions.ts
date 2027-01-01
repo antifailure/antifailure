@@ -44,7 +44,11 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     case 'fill': return page.fields.some((f) =>
       action.field.source === anchored(f.name).source && answerFor(task, f.name) !== undefined);
     case 'check': return page.fields.some((f) => f.required && f.type === 'checkbox' && action.field.test(f.name));
-    case 'click': return named.length === 1 && action.control.test(named[0]!);
+    case 'click': {
+      if (named.length !== 1 || !action.control.test(named[0]!)) return false;
+      const instruction = task.description.trim().split(/[.!?]/, 1)[0]!.toLowerCase();
+      return ['press', 'click', 'tap'].some((verb) => instruction === verb + ' ' + named[0]!.toLowerCase());
+    }
     default: return false;
   }
 }

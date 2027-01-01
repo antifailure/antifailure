@@ -51,3 +51,11 @@ test('a loose text match still needs confirmation', async () => {
     } });
   assert.equal(action.kind, 'click');
 });
+
+test('a forbidden button is not an instruction to press it', async () => {
+  const action = await new ActionTree().next({ ...task, description: 'Do not press Apply.' },
+    page, [], rules, { async next() {
+      return { kind: 'stuck', why: 'no permitted choice' };
+    } });
+  assert.equal(action.kind, 'stuck');
+});
