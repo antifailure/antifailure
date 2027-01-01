@@ -691,6 +691,11 @@ type JourneyCounts struct {
 	Next        string `json:"next,omitempty"`
 }
 
+// RestoredLimit reports a full checkpoint with no new adapter work.
+func (c *JourneyCounts) RestoredLimit() bool {
+	return c != nil && c.Restored == maxJourneyPrefixes && c.Pending > 0 && c.Started == 0 && c.Rebuilt == 0
+}
+
 func (c JourneyCounts) Summary() string {
 	return fmt.Sprintf("%d completed paths, %d distinct actions, %d prefixes generated, %d started, %d interrupted, %d alternatives skipped by rules, %d pending", c.Completed, c.Actions, c.Generated, c.Started, c.Interrupted, c.Skipped, c.Pending)
 }

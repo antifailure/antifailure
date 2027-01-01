@@ -28,6 +28,8 @@ func TestWideJourneyDecisions(t *testing.T) {
 		{9, 2, 9, 9},
 	} {
 		t.Run(fmt.Sprintf("%dx%d", tc.width, tc.depth), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
 			dir := t.TempDir()
 			record := filepath.Join(t.TempDir(), "record.json")
 			write := func(name, body string) {
@@ -127,6 +129,17 @@ fi`, offers, tc.depth+1))
 				require.Equal(t, completed, c.Completed)
 				require.Positive(t, c.Pending)
 				require.Contains(t, c.Next, "Split")
+				reports := func() []string {
+					files, err := filepath.Glob(filepath.Join(home, ".antifailure", "state", "*", "last-run-*.json"))
+					require.NoError(t, err)
+					return files
+				}
+				before := reports()
+				require.NotEmpty(t, before)
+				again, restored := run("save")
+				require.Empty(t, again)
+				require.Equal(t, c, restored)
+				require.Equal(t, before, reports())
 			} else {
 				require.Equal(t, 81, completed)
 				a, _ := run("replay")
