@@ -1,45 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, FIELD, CONTROL, type Page, type Persona } from '../src/login.ts';
-import type { InboxSource, Message, SessionBundle, Match } from '../src/inbox.ts';
+import { FakePage } from './login_fake.ts';
+import { signIn, FIELD, type Persona } from '../src/login.ts';
+import type { InboxSource, Message } from '../src/inbox.ts';
 import { CommandInbox, EngineOutputError, InboxTimeout } from '../src/inbox.ts';
-
-/** FakePage records what was typed and pressed, and answers with whatever the
- *  test says the application would show. */
-class FakePage implements Page {
-  filled: Record<string, string> = {};
-  clicked: string[] = [];
-  visited: string[] = [];
-  outcome: RegExp | null;
-  current = 'https://app.test/login';
-  callOrder: string[] = [];
-
-  constructor(outcome: RegExp | null) { this.outcome = outcome; }
-
-  signInAt: readonly string[] | null = null;
-
-  async goto(url: string) { this.visited.push(url); this.current = url; }
-  async fill(field: RegExp, value: string) { this.filled[field.source] = value; this.callOrder.push(`fill:${field.source}`); }
-  checked: string[] = [];
-  async check(field: RegExp) { this.checked.push(field.source); }
-  async has(_field: RegExp) {
-    if (this.signInAt === null) return true;
-    return this.signInAt.some((p) => this.current.endsWith(p));
-  }
-  onClick: (() => void) | undefined;
-
-  async click(control: RegExp) {
-    this.clicked.push(control.source);
-    this.callOrder.push(`click:${control.source}`);
-    this.onClick?.();
-  }
-  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
-    if (this.outcome === null) return null;
-    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
-  }
-  async text() { return ''; }
-  url() { return this.current; }
-}
 
 class FakeInboxWithIssue implements InboxSource {
   messages: Message[];
@@ -128,7 +92,6 @@ test('floor is read before the click: list < click < issue order', async () => {
     baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
   });
 
-  // The callOrder tracks fill, click, etc. We need to verify the inbox call order.
   // The sequence is: watermark calls list() -> click sendLink -> issue()
   assert.ok(inbox.listCalls.length >= 1, 'list must have been called');
   assert.equal(inbox.issueCalls.length, 1, 'issue must have been called once');
