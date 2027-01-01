@@ -99,7 +99,8 @@ export function detailParts(lines: string[]): (string | string[])[] {
       continue;
     }
     const start = i++;
-    while (i + 1 < lines.length && isTableRow(lines[i + 1]!)) i++;
+    // Blank lines between tables are stripped when collecting details.
+    while (i + 1 < lines.length && isTableRow(lines[i + 1]!) && !isRule(lines[i + 2] ?? "")) i++;
     parts.push(lines.slice(start, i + 1));
   }
   return parts;
@@ -110,8 +111,8 @@ function cells(line: string): string[] {
     .trim()
     .replace(/^\|/, "")
     .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, "|"));
 }
 
 /**

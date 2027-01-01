@@ -148,3 +148,16 @@ test("bold labels show the task name without code delimiters", () => {
     { kind: "bold", text: "How to see checkout yourself" },
   ]);
 });
+
+test("adjacent task and command tables keep their own headers", () => {
+  const tasks = ["| Task | Result |", "| --- | --- |", "| checkout | passed |"];
+  const checks = ["| Check | Result |", "| --- | --- |", "| build | failed |"];
+  assert.deepEqual(detailParts([...tasks, ...checks]), [tasks, checks]);
+});
+
+test("a pipe inside a task detail is not another table column", () => {
+  const md = "| Task | Detail |\n| --- | --- |\n| checkout | paid \\| pending |";
+  assert.deepEqual(parseReport(md), [
+    { kind: "table", header: ["Task", "Detail"], rows: [["checkout", "paid | pending"]] },
+  ]);
+});
