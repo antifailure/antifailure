@@ -11987,8 +11987,10 @@ counts completed paths separately from the calls that built them.
 
 When more than 64 branches are waiting, the engine follows the first
 allowed action for up to eight calls in a row, counting the current call.
-It then returns to the oldest waiting branch. This lets some paths finish
-without spending the whole run on one choice. Other branches stay pending.
+If the path still has work, the engine pauses it. It takes turns between
+the oldest paused path and a fresh branch, favoring first actions that
+have had fewer turns. Other branches stay pending. A run can still reach
+its limit before every first action gets a finished path.
 The pending count is not a count of all possible endings. After upgrading,
 start a new recording because the order can change and older checkpoints
 will not be used.

@@ -30,7 +30,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, decision string) *checkpo
 	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
 		return nil
 	}
-	key := cacheKey(s, files, "journey-turns-v4", r.envPrints(s))
+	key := cacheKey(s, files, "journey-turns-v5", r.envPrints(s))
 	name := s.Name
 	if decision != "" {
 		name = "decision:" + decision + ":" + name

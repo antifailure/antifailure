@@ -286,21 +286,62 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
-// Once the queue exceeds a batch, follow the preferred action toward an
-// ending. Yield after eight calls even if a path keeps offering more work.
-// All siblings keep their queue positions. Replaying the observations
-// rebuilds the same turns without consulting the remaining run budget.
+const turnLimit = 8
+
+// Reconstruct the schedule from validated observations, including restored
+// ones. Neither batch boundaries nor the remaining time affect the order.
+type journeySchedule struct {
+	turns      map[string]int
+	resumeNext bool
+}
+
+// During a turn the preferred child is already first. Between turns,
+// alternate the oldest paused path with a new path under a first action
+// that has had the fewest turns. Queue order breaks ties.
+func (s *journeySchedule) take(queue []branch) (branch, []branch) {
+	if len(queue) <= maxPrefixes {
+		queue[0].turn = 0
+		return queue[0], queue[1:]
+	}
+	if queue[0].turn > 0 && queue[0].turn < turnLimit {
+		if queue[0].turn == 1 {
+			// Count only turns that actually followed an action.
+			s.turns[queue[0].path[0]]++
+		}
+		return queue[0], queue[1:]
+	}
+	fresh, paused := -1, -1
+	for i, b := range queue {
+		if b.turn == turnLimit {
+			if paused < 0 {
+				paused = i
+			}
+		} else if fresh < 0 || s.turns[b.path[0]] < s.turns[queue[fresh].path[0]] {
+			fresh = i
+		}
+	}
+	pick := fresh
+	if fresh < 0 || paused >= 0 && s.resumeNext {
+		pick = paused
+	}
+	s.resumeNext = pick == fresh && paused >= 0
+	b := queue[pick]
+	b.turn = 0
+	return b, slices.Delete(queue, pick, pick+1)
+}
+
 func (b branch) expand(frontier []branch, history []observation, next []string) []branch {
-	const turnLimit = 8
-	follow := len(frontier)+len(next) > maxPrefixes && b.turn+1 < turnLimit
+	wide := len(frontier)+len(next) > maxPrefixes
 	for i, action := range next {
 		child := branch{path: append(slices.Clone(b.path), action), before: history}
-		if i == 0 && follow {
+		if i == 0 && wide {
 			child.turn = b.turn + 1
-			frontier = slices.Insert(frontier, 0, child)
-		} else {
-			frontier = append(frontier, child)
+			if child.turn < turnLimit {
+				frontier = slices.Insert(frontier, 0, child)
+				continue
+			}
 		}
+		frontier = append(frontier, child)
 	}
 	return frontier
 }
@@ -365,6 +406,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 	}
 	resumed := 0
 	frontier := []branch{{}}
+	schedule := journeySchedule{turns: make(map[string]int)}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
 	distinct := map[string]bool{}
 	gap := func(reason string) {
@@ -383,8 +425,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
-		b := frontier[0]
-		frontier = frontier[1:]
+		var b branch
+		b, frontier = schedule.take(frontier)
 		history, deliveries, restored := checkpoint.restore(resumed+started, b)
 		if restored {
 			resumed++
