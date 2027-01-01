@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { run } from '../src/execute.ts';
-import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
+import { cases, checkSetup, rounds } from './platform-cases.ts';
+import { shopRoundCheck } from './shop-rounds.ts';
 
 const workflows = cases.map(({ name, action, expected }) => ({
   name, description: action, expect: [`"${expected}"`], startPath: '/' + name, independent: true,
@@ -38,6 +39,7 @@ test('web: five working and five broken flows, three times', async t => {
   t.after(() => rmSync(artifacts, { recursive: true, force: true }));
 
   assert.equal(cases.length, 10);
+  const checkRound = shopRoundCheck('web');
   for (const round of rounds) {
     submitted.clear();
     const results = await run({
@@ -49,7 +51,7 @@ test('web: five working and five broken flows, three times', async t => {
         const result = results.find(r => r.workflow === item.name);
         assert.ok(result);
         const { outcome, steps, evidence } = result;
-        checkOutcome(item.verdict, outcome);
+        checkRound(round, item, outcome);
         assert.ok(submitted.has(item.name), 'The shop never received the action');
         assert.ok(steps.some(s => s.includes(item.action)), steps.join('\n'));
         assert.ok(statSync(evidence.trace!).size > 0);
