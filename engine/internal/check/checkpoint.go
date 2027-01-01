@@ -16,6 +16,7 @@ const maxJourneyPrefixes = 4 * maxPrefixes
 
 type savedPrefix struct {
 	Path       []string
+	Exit       int `json:",omitempty"`
 	Result     observation
 	Deliveries []uint16
 }
@@ -59,7 +60,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, plan Plan) *checkpoint {
 	}
 	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) <= maxJourneyPrefixes {
 		for _, prefix := range c.saved {
-			if !prefix.Result.valid() {
+			if prefix.Exit < 0 || prefix.Exit == 0 && !prefix.Result.valid() {
 				c.saved = nil
 				break
 			}
@@ -85,11 +86,11 @@ func (c *checkpoint) restore(index int, b branch) ([]observation, []uint16, bool
 
 // Write after each validated prefix so even a killed process leaves an atomic
 // checkpoint. A reported block is evidence. Missing output leaves a hole.
-func (c *checkpoint) save(index int, path []string, o observation, deliveries []uint16) {
+func (c *checkpoint) save(index int, prefix savedPrefix) {
 	if c == nil || index != len(c.saved) || index >= maxJourneyPrefixes {
 		return
 	}
-	c.saved = append(c.saved, savedPrefix{Path: path, Result: o, Deliveries: deliveries})
+	c.saved = append(c.saved, prefix)
 	data, err := json.Marshal(c.saved)
 	if err != nil {
 		return

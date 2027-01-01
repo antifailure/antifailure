@@ -380,7 +380,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		b := frontier[0]
 		frontier = frontier[1:]
 		verifying := service && started < len(checkpoint.saved)
-		history, deliveries, restored := checkpoint.restore(resumed+started, b)
+		index := resumed + started
+		history, deliveries, restored := checkpoint.restore(index, b)
 		if verifying && !restored {
 			checkpoint.clear()
 			checkpoint = nil
@@ -388,14 +389,15 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			gap("service path changed before the next action")
 			break
 		}
+		var raw outcome
 		if restored && !service {
+			raw.exitCode = checkpoint.saved[index].Exit
 			resumed++
 		} else {
 			request := s
 			request.journeyPrefix = true
 			request.Args = append(slices.Clone(args), b.path...)
 			started++
-			var raw outcome
 			if direct {
 				raw, deliveries = r.runWithSink(ctx, request)
 			} else {
@@ -410,27 +412,45 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			if ctx.Err() != nil {
 				raw = outcome{timedOut: true}
 			}
-			if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
-				interrupted++
-				// Preserve normal command semantics without reporting adapter output.
-				raw.output, raw.seam, raw.setupNote = "", "", ""
-				failure := r.finish(s, raw, start)
-				if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
-					res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
-				}
-				if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
-					gap("the adapter could not run")
-				} else {
-					gap(failure.Detail)
-				}
-				if verifying {
-					checkpoint.clear()
-					checkpoint = nil
-					frontier = append([]branch{b}, frontier...)
-					break
-				}
-				continue
+		}
+		// A nonzero process exit ends this branch without a JSON observation.
+		// Preserve the exit alone so later siblings can occupy their slots.
+		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+			interrupted++
+			// Preserve normal command semantics without reporting adapter output.
+			raw.output, raw.seam, raw.setupNote = "", "", ""
+			failure := r.finish(s, raw, start)
+			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
 			}
+			if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+				gap("the adapter could not run")
+			} else {
+				gap(failure.Detail)
+			}
+			if raw.exitCode > 0 && raw.blocked == "" && raw.signal == "" && !raw.timedOut {
+				if !restored {
+					if len(frontier) > 0 {
+						checkpoint.save(index, savedPrefix{Path: b.path, Exit: raw.exitCode})
+					}
+					continue
+				}
+				if !service || checkpoint.saved[index].Exit == raw.exitCode {
+					if service {
+						rebuilt++
+					}
+					continue
+				}
+			}
+			if verifying {
+				checkpoint.clear()
+				checkpoint = nil
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			continue
+		}
+		if !restored || service {
 			var why string
 			if verifying {
 				// Verify the current step as well as its parents. Never skip a
@@ -519,7 +539,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 		}
 		if !restored && (len(frontier) > 0 || service) {
-			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
+			checkpoint.save(index, savedPrefix{Path: b.path, Result: history[len(b.path)], Deliveries: deliveries})
 		}
 	}
 	if resumed > 0 {

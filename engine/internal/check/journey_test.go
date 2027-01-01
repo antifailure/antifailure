@@ -274,11 +274,12 @@ esac`
 
 func TestJourneyResumeAcrossBudget(t *testing.T) {
 	for _, verdict := range []string{VerdictFail, VerdictBlocked} {
-		t.Run(verdict, func(t *testing.T) { resumeAcrossBudget(t, verdict) })
+		t.Run(verdict, func(t *testing.T) { resumeAcrossBudget(t, verdict, false) })
 	}
+	t.Run("exit", func(t *testing.T) { resumeAcrossBudget(t, VerdictFail, true) })
 }
 
-func resumeAcrossBudget(t *testing.T, verdict string) {
+func resumeAcrossBudget(t *testing.T, verdict string, processExit bool) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX adapter")
 	}
@@ -294,6 +295,9 @@ case "$#" in
    if test "$2/$3" = option-1/option-1; then verdict=` + verdict + `; fi
    printf '[%s,%s,{"facts":["ready"],"verdict":"%s"}]' "$node" "$node" "$verdict" ;;
 esac`
+	if processExit {
+		script = strings.Replace(script, "then verdict=fail", "then exit 7", 1)
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
 	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
 	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
@@ -311,7 +315,11 @@ esac`
 	require.Equal(t, first.Detail, second.Detail)
 	require.Contains(t, second.CacheNote, "Resumed 64")
 	completed := "64 completed paths"
-	if verdict == VerdictBlocked {
+	if processExit {
+		require.Equal(t, 7, second.ExitCode)
+		require.Equal(t, 1, second.Journey.Interrupted)
+	}
+	if verdict == VerdictBlocked || processExit {
 		completed = "63 completed paths"
 	}
 	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, completed)
@@ -335,7 +343,7 @@ func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
 		c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
 		path = append(path, "wait")
 	}
-	c.save(len(c.saved), path, o, nil)
+	c.save(len(c.saved), savedPrefix{Path: path, Result: o})
 	got := r.Run(t.Context(), []Spec{s})[0]
 	require.Equal(t, VerdictBlocked, got.Verdict)
 	require.Contains(t, got.Detail, "hard limit")
@@ -477,7 +485,7 @@ func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
 	s := Spec{Name: "sink", Inputs: []string{"input"}}
 	for _, slots := range [][]uint16{nil, {}, {1, 1}, {1, 2}} {
 		c := r.checkpoint(s, nil, Plan{})
-		c.save(0, nil, observation{Facts: []string{"ready"}, Verdict: VerdictPass}, slots)
+		c.save(0, savedPrefix{Result: observation{Facts: []string{"ready"}, Verdict: VerdictPass}, Deliveries: slots})
 		_, got, ok := r.checkpoint(s, nil, Plan{}).restore(0, branch{})
 		require.True(t, ok)
 		require.Equal(t, slots, got)
