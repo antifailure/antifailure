@@ -1338,10 +1338,15 @@ export class Session {
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
-          const url = new URL(el.hasAttribute('formaction') ? el.formAction : el.form.action, location.href);
+          const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
+          const url = URL.parse(destination, location.href);
           // The local copy receives a fresh address on replay.
-          const origin = url.origin === location.origin ? 'local' : url.origin;
-          submissions.set(name, JSON.stringify([method, origin, url.pathname, url.search]));
+          if (url) {
+            const origin = url.origin === location.origin ? 'local' : url.origin;
+            submissions.set(name, JSON.stringify([method, origin, url.pathname, url.search]));
+          } else {
+            submissions.set(name, JSON.stringify([method, 'invalid', destination]));
+          }
         }
         // Two controls with one name are one to whoever presses by name, so what
         // either of them says counts.

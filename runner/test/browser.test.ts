@@ -1762,7 +1762,8 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       res.end(receipt);
       return;
     }
-    res.end(`<form method="post" action="/checkout"><button>Add another</button>
+    res.end(`<form action="http://["><button>Other</button></form>
+      <form method="post" action="/checkout"><button>Add another</button>
       <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
