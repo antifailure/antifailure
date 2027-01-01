@@ -149,7 +149,7 @@ export default function ApplicationsPage() {
   return (
     <AdminPage
       href="/admin/administration/applications"
-      lede="Applications for the founding roles, oldest first. This data is kept apart from customers, analytics and mailing lists."
+      lede="Founding roles, oldest applications first. We keep applications separate from customer data and out of analytics and mailing lists."
     >
       <Card>
         <FilterBar
@@ -161,8 +161,8 @@ export default function ApplicationsPage() {
           }
         />
         <p className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-dim">
-          Mark an application reviewed when you have read it. No email is sent. Every
-          application is deleted after 180 days, reviewed or not.
+          Marking an application as reviewed doesn’t email the applicant. We automatically
+          delete each application after 180 days, even if nobody has reviewed it.
         </p>
         {state.refreshError ? (
           <p role="alert" className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-fail">
@@ -184,13 +184,13 @@ export default function ApplicationsPage() {
                 <EmptyList
                   title={
                     queue === "reviewed"
-                      ? "Nothing has been reviewed yet"
-                      : "No application is waiting"
+                      ? "No reviewed applications yet"
+                      : "No applications need review"
                   }
                 >
                   {queue === "reviewed"
-                    ? "Applications you mark reviewed move here from the waiting queue."
-                    : "Nothing has come in through the careers page since the last one was reviewed or removed."}
+                    ? "When you mark an application as reviewed, it moves here."
+                    : "New applications from the careers page will appear here."}
                 </EmptyList>
               }
               footer={
@@ -274,7 +274,7 @@ export default function ApplicationsPage() {
                 },
                 {
                   label: "Compensation",
-                  value: "Acknowledged on submission. The form cannot be sent without it.",
+                  value: "The applicant confirmed the pay terms before applying.",
                 },
                 { label: "Reference", value: open.id, mono: true },
               ]}
@@ -312,11 +312,11 @@ export default function ApplicationsPage() {
         }}
       >
         <p>
-          The name, address and answers are deleted from the live database. The operator log
-          keeps the action and the reference only.
+          This removes the applicant’s name, email and answers from the live database. The operator log
+          keeps only the deletion record and application reference.
         </p>
         <p>
-          Backups keep a copy until they expire. You cannot undo this.
+          You cannot undo this. Backup copies remain until the backups expire.
         </p>
       </Confirm>
     </AdminPage>

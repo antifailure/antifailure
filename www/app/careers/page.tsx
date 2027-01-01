@@ -113,18 +113,18 @@ export default function Page() {
         <Ask
           id="apply"
           title="Show us your work."
-          lead="A short introduction is enough. No account and no resume. Please leave out confidential work, passwords, and anything sensitive about you that we do not ask for."
+          lead="A few sentences are enough. You don’t need an account or a resume. Leave out passwords, confidential work and private details we haven’t asked for."
           form={<ApplicationForm />}
         >
           <dl className="ask-list">
             <div>
-              <dt>Read in private</dt>
-              <dd>Your application is deleted after 180 days. You can ask us to delete it sooner.</dd>
+              <dt>Who reads my application?</dt>
+              <dd>Only our hiring team reviews it. We automatically delete it after 180 days. To ask us to delete it sooner, send us your application reference privately.</dd>
             </div>
             <div>
-              <dt>What we keep about you</dt>
+              <dt>What happens to my details?</dt>
               <dd>
-                How we store, read and delete it is in our <a href="/privacy">privacy policy</a>.
+                For details about what we keep and how we handle backups, read our <a href="/privacy">privacy policy</a>.
               </dd>
             </div>
             <div>

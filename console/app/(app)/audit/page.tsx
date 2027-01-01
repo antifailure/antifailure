@@ -67,13 +67,13 @@ function Integrity() {
     <Loaded state={state} line skeleton={<Bar className="h-5 w-56" />}>
       {(chain) => (
         <div className="flex flex-wrap items-center gap-3">
-          <Badge tone={chain.ok ? "pass" : "fail"}>{chain.ok ? "log verified" : "log altered"}</Badge>
+          <Badge tone={chain.ok ? "pass" : "fail"}>{chain.ok ? "No changes detected" : "Log check failed"}</Badge>
           <span className="text-[12.5px] text-muted">
             {chain.entries.toLocaleString()} entries
             {chain.head ? (
               <>
                 {" "}
-                &middot; latest <span className="font-mono">{chain.head.slice(0, 12)}</span>
+                &middot; latest entry hash <span className="font-mono">{chain.head.slice(0, 12)}</span>
               </>
             ) : null}
           </span>
@@ -125,13 +125,13 @@ function Exporter() {
             a.click();
             URL.revokeObjectURL(url);
           } catch (e) {
-            setError(e instanceof Error ? e.message : "The export failed.");
+            setError(e instanceof Error ? e.message : "We couldn’t download the audit log. Try again.");
           } finally {
             setBusy(false);
           }
         }}
       >
-        {busy ? "Exporting" : "Export as JSON"}
+        {busy ? "Preparing download" : "Download full log (JSON)"}
       </Button>
     </div>
   );
@@ -176,18 +176,18 @@ function Audit() {
   return (
     <Page
       title="Audit"
-      lede="Every action this organization has taken, in a log that shows if an entry was changed."
+      lede="See who did what and when, including when Antifailure support signed in as a member of your organization."
       actions={mayExport ? <Exporter /> : null}
     >
       {mayExport ? <div className="mb-5">{<Integrity />}</div> : null}
 
       <Card
         title="Entries"
-        note="Newest first."
+        note="Newest first. Filter by any part of an action name."
         actions={
           <input
             aria-label="Filter by action"
-            placeholder="filter by action"
+            placeholder="For example, impersonation"
             value={typed}
             onChange={(e) => {
               setTyped(e.target.value);
@@ -201,15 +201,15 @@ function Audit() {
           {(rows) =>
             rows.length === 0 ? (
               <Empty
-                title={action ? "No entries with that action" : "Nothing recorded yet"}
+                title={action ? "No matching actions" : "Nothing recorded yet"}
                 // The prose told the reader to clear the filter and left them to
                 // find the box themselves. The operator console's identical case
                 // hands over the control, so this one does too.
                 action={action ? <Button onClick={clearFilter}>Clear the filter</Button> : undefined}
               >
                 {action
-                  ? "Clear the filter to see every entry."
-                  : "Actions by people and machines in this organization appear here."}
+                  ? "Try a shorter action name or clear the filter."
+                  : "Actions by your team and automated tools will appear here."}
               </Empty>
             ) : (
               <>
@@ -219,37 +219,40 @@ function Audit() {
                     <tr>
                       <Th numeric>No.</Th>
                       <Th>Action</Th>
-                      <Th>Actor</Th>
-                      <Th>Target</Th>
-                      <Th>Origin</Th>
+                      <Th>Who</Th>
+                      <Th>Affected item</Th>
+                      <Th>Source</Th>
                       <Th>When</Th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((e) => (
-                      <Row key={e.seq}>
-                        <Td label="No." numeric mono>{e.seq}</Td>
-                        <Td mono className="max-sm:order-first">
-                          {e.action}
-                          {auditReason(e.detail) ? (
-                            <span className="block font-sans text-[12.5px] text-muted">{auditReason(e.detail)}</span>
-                          ) : null}
-                        </Td>
-                        <Td label="Actor">{e.actor_label}</Td>
-                        <Td label="Target" className="max-w-[28ch] truncate">
-                          {e.target_type}
-                          {e.target_id ? (
-                            <span className="text-dim"> {e.target_id}</span>
-                          ) : null}
-                        </Td>
-                        <Td label="Origin">
-                          <Badge>{e.origin}</Badge>
-                        </Td>
-                        <Td label="When">
-                          <When value={e.occurred_at} />
-                        </Td>
-                      </Row>
-                    ))}
+                    {rows.map((e) => {
+                      const reason = auditReason(e.detail, e.origin, e.action);
+                      return (
+                        <Row key={e.seq}>
+                          <Td label="No." numeric mono>{e.seq}</Td>
+                          <Td mono className="max-sm:order-first">
+                            {e.action}
+                            {reason ? (
+                              <span className="block max-w-[40ch] break-words whitespace-normal font-sans text-[12.5px] text-muted">{reason}</span>
+                            ) : null}
+                          </Td>
+                          <Td label="Who">{e.actor_label}</Td>
+                          <Td label="Affected item" className="max-w-[28ch] truncate">
+                            {e.target_type}
+                            {e.target_id ? (
+                              <span className="text-dim"> {e.target_id}</span>
+                            ) : null}
+                          </Td>
+                          <Td label="Source">
+                            <Badge>{e.origin}</Badge>
+                          </Td>
+                          <Td label="When">
+                            <When value={e.occurred_at} />
+                          </Td>
+                        </Row>
+                      );
+                    })}
                   </tbody>
                 </Table>
               </TableWrap>

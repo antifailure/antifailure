@@ -500,8 +500,8 @@ workflows:
     persona: owner
     start_path: /audit
     expect:
-      - "Every action this organization has taken"
-      - "Actor"
+      - "See who did what and when"
+      - "Who"
     tags: [smoke, audit]
 
   - name: a-viewer-cannot-edit-policy
@@ -620,7 +620,7 @@ workflows:
       # quoted form makes that a failure. A seed that wrote no row cannot pass
       # this vacuously: personas.mjs exits non zero when the application is not
       # waiting, and provisioning failing stops the run before any workflow.
-      - '"Nothing has come in through the careers page since the last one was reviewed or removed."'
+      - '"New applications from the careers page will appear here."'
     tags: [rbac, csrf, operator]
 
   # The launch day surfaces, which nothing above visited.

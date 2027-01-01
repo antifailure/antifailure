@@ -125,12 +125,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
           "Every organization, its plan, its people, and whether it is suspended.",
       },
       {
-        label: "Support & Impersonation",
+        label: "Support access",
         href: "/admin/customers/support",
         Icon: IconSupport,
         permission: "admin.users.read",
         summary:
-          "See the product as a customer sees it, and every time an operator has done so.",
+          "Sign in as a customer to help them. Their organization can see who signed in and why.",
       },
       {
         label: "Billing & Stripe",
