@@ -31,7 +31,7 @@ for tool in xcrun plutil codesign; do
   command -v "$tool" >/dev/null || blocked "Install Xcode on a Mac to provide $tool."
 done
 xcrun -sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 ||
-  blocked "Install the iOS Simulator SDK in Xcode."
+  blocked "Select Xcode instead of Command Line Tools and install the iOS Simulator SDK if missing."
 xcrun -sdk iphonesimulator --find swiftc >/dev/null 2>&1 ||
   blocked "Select Xcode with the iOS Simulator SDK and Swift compiler installed."
 

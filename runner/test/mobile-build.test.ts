@@ -47,6 +47,8 @@ test('missing Xcode blocks the probe, but a compiler error does not', { skip: pr
     writeFileSync(join(root, cmd), '#!/bin/bash\n[[ "$*" == *--find* || "$*" == *--show-sdk-path* ]] || exit 42\n', { mode: 0o755 });
   }
   assert.equal(build('ios').status, 42);
+  writeFileSync(join(root, 'xcrun'), '#!/bin/bash\nexit 1\n');
+  build('ios', /Select Xcode.*Simulator SDK/);
 });
 
 test('Android names the missing dependency even when the SDK is empty', { skip: process.platform === 'win32' }, t => {
