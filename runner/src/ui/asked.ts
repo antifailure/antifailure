@@ -136,15 +136,17 @@ const hash = (seed: string, s: string): string => fnv1a(`${seed}|${s}`).toString
 
 /** question is everything that was met of one finding, so that it can be looked
  *  for again. A person of the crowd and a walk are only asked about when no check
- *  met it, because a check goes to the page and they wander there. */
+ *  met it, unless the same script also threw during the interaction. */
 export function question(all: readonly Met[], at: string, seed: string): Ask | undefined {
   const worst = all.filter((m) => m.o.severity === 'defect');
   const plain = worst.filter((m) => m.origin && m.origin.by !== 'user' && m.origin.by !== 'walk');
-  const use = plain.length > 0 ? plain : worst.filter((m) => m.origin);
+  const shared = plain.length > 0 && oneError(worst, seed) !== undefined;
+  const use = plain.length > 0 && !shared ? plain : worst.filter((m) => m.origin);
   const first = use[0]; if (!first) return undefined;
   const by = new Map<string, { viewport: string; says: string; parts: Set<string>; size: number[]; places: Set<string>; times: number; lists: number; from: Origin[] }>();
   for (const m of use) {
-    const [viewport, words] = [screenOf(m), hash(seed, says(m.o))]; const key = `${viewport}|${words}`;
+    const [viewport, words] = [screenOf(m), hash(seed, says(m.o))];
+    const key = JSON.stringify([viewport, words, shared ? m.origin!.by : '']);
     const s = by.get(key) ?? { viewport, says: words, parts: new Set<string>(), size: [], places: new Set<string>(), times: 0, lists: 0, from: [] };
     for (const p of m.o.parts ?? []) s.parts.add(hash(seed, partOf(p)));
     s.size = sizeOf(m.o).map((x, i) => Math.max(x, s.size[i] ?? 0));
