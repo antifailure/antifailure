@@ -273,7 +273,7 @@ func (v *validator) boundsMapping(root, n *bounds, node *yaml.Node, path string,
 		if keys[want] || excepted(path, "required="+want) {
 			continue
 		}
-		v.boundsAdd(spoken, node, join(path, want),
+		v.boundsAdd(spoken, node, joinPath(path, want),
 			fmt.Sprintf("%s is required and is not set.", want), boundsHint)
 	}
 	if n.MaxProperties != nil && len(keys) > *n.MaxProperties {
@@ -290,7 +290,7 @@ func (v *validator) boundsMapping(root, n *bounds, node *yaml.Node, path string,
 		if child == nil {
 			continue
 		}
-		v.walkBounds(root, child, val, join(path, key), spoken, depth+1)
+		v.walkBounds(root, child, val, joinPath(path, key), spoken, depth+1)
 	}
 }
 
@@ -423,11 +423,4 @@ func scalarString(v any) string {
 
 func number(f float64) string {
 	return strconv.FormatFloat(f, 'f', -1, 64)
-}
-
-func join(path, key string) string {
-	if path == "" {
-		return key
-	}
-	return path + "." + key
 }
