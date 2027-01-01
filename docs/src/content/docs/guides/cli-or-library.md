@@ -298,6 +298,10 @@ a change to the gateway can move checkout and its stock service ahead
 of other checks. These checks run in manifest order.
 The engine still runs the other checks because they may use the same data.
 A name match says nothing about what the cloud would do with that file.
+If a file only matches a broad infrastructure rule, the engine runs all
+declared journeys in order. An unrelated file in the same directory can
+produce the same plan. The engine needs a task or a check to submit an order.
+It cannot infer a checkout from a deadline alone.
 App scope uses manifest order. Feature scope selects the named group.
 
 A check inside a running service can inspect the results of browser tasks.
@@ -368,6 +372,9 @@ An observation can include a `state` object with whole numbers from 0 to
 65535. Use stable synthetic numbers for `actor`, `permission`, `goal`,
 `personality`, `tick`, `pending`, `seed`, `response`, `rule`, `service`,
 `job` and `revision`. Use `posts`, `retries` and `rows` for observed counts.
+When payment is pending and the bank is unavailable, set `personality`
+before offering both actions. A value of 1 tries a retry first and 2 tries
+waiting first. The engine keeps the other choice for comparison.
 Keep the mapping with the adapter. A clock tick
 cannot go backwards. The engine compares these values on each rebuilt
 prefix, so two identical screens can lead to different checks. Leave

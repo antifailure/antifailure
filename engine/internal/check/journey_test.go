@@ -309,3 +309,15 @@ func TestJourneyClockAcrossMissingObservations(t *testing.T) {
 	_, why = observe(first+gap+reversed, b)
 	require.Equal(t, "clock moved backwards at step 2", why)
 }
+
+func TestBankPreferencesKeepBothChoices(t *testing.T) {
+	for personality, want := range map[uint16][]string{1: {"retry", "wait"}, 2: {"wait", "retry"}} {
+		current := observation{Facts: []string{"pending", "unavailable"}, Offers: []string{"wait", "retry"}, State: map[string]uint16{"personality": personality}}
+		next, why := nextActions([]observation{current})
+		require.Equal(t, want, next)
+		require.Contains(t, why, "first")
+		current.Offers = []string{"wait"}
+		next, _ = nextActions([]observation{current})
+		require.Equal(t, []string{"wait"}, next)
+	}
+}
