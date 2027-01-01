@@ -28,7 +28,7 @@ import { habits } from './habits.ts';
 import { looks, preview } from './looks.ts';
 import { acceptedAnswers, answerRefused, type Accepted } from './refused.ts';
 import { onPhones, use } from './use.ts';
-import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
+import { UI_KINDS, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIReport, type UserRate } from './types.ts';
 import { answerOf, begin } from './start.ts';
 import { tell } from '../others.ts';
 import { changedStates, knownKey, takeWalks, walkAgain, type WalkReport } from './walks.ts';
@@ -462,7 +462,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       const begin = from.length ? from : starts; const walked = doc.stepsPerUser ?? STEPS;
       crowd = await population({ open, starts: begin, seed: doc.seed, users, steps: walked, until: Date.now() + left() * 0.5, inspect: (pw, touch) => probe(pw, { touch }) });
       missing.push(...crowd.missing);
-      for (const [i, r] of crowd.rates.entries()) for (const [n, user] of crowd.who[i]!.entries()) found.push({ o: r.observation, screen: user.viewport.name, origin: { by: 'user', user: user.index, starts: begin, steps: walked }, users: r.users, devices: r.devices, path: [`Follow user ${r.users.first} of seed ${doc.seed}: ${describeUser(drawUser(doc.seed, r.users.first))}`] });
+      for (const [i, r] of crowd.rates.entries()) for (const user of crowd.who[i]!) found.push({ o: r.observation, screen: user.viewport.name, origin: { by: 'user', user: user.index, starts: begin, steps: walked }, users: r.users, devices: r.devices, path: [`Follow user ${r.users.first} of seed ${doc.seed}: ${describeUser(drawUser(doc.seed, r.users.first))}`] });
     }
     ahead.delete('the crowd');
     walks = await takeWalks({ open: laptop, map, changed: doc.changed ?? [], seed: doc.seed, atOnce,

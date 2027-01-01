@@ -93,7 +93,6 @@ export interface OpenOptions {
   /** timezone is where the person is, for a page that shows a day. */
   readonly timezone?: string;
 }
-export type OpenPage = (options: OpenOptions) => Promise<OpenedPage>;
 
 /** How often the simulated population met a finding. */
 export interface UserRate {

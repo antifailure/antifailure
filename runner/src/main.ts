@@ -37,7 +37,7 @@ import {
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
 import { openAsOthers, type OthersReport } from './others.ts';
-import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
+import { parseJobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
 

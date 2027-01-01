@@ -469,7 +469,7 @@ export async function signIn(
     case 'password':
       return signInWithPassword(page, persona, timeoutMs, start, itself);
     case 'magic_link':
-      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
+      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0, start);
     case 'email_code':
       return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
     case 'sms_code':
@@ -505,7 +505,7 @@ async function signInWithPassword(
 
 async function signInWithLink(
   page: Page, persona: Persona, inbox: InboxSource | undefined,
-  timeoutMs: number, after: number, start?: Start, itself = false,
+  timeoutMs: number, after: number, start?: Start,
 ): Promise<LoginResult> {
   if (!inbox) {
     return {

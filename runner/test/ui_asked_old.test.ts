@@ -6,7 +6,7 @@ import { question, type Ask, type Met, type Origin } from '../src/ui/asked.ts';
 import { standing } from '../src/ui/inspect.ts';
 import { Watch } from '../src/ui/watch.ts';
 import type { FlowState } from '../src/ui/map.ts';
-import { answers, ask, between, blocking, inspect, met, name, o, only, state } from './ui_asked_app.ts';
+import { ask, between, blocking, inspect, met, name, o, only, state } from './ui_asked_app.ts';
 import { windowOf } from './fixtures/window.ts';
 
 const OLD = ['double_submit Star it', 'false_empty', 'low_contrast Words that are hard to read', 'server_error GET /api/totals', 'uncaught_error the old one broke'];

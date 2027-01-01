@@ -16,7 +16,7 @@ import { listControls, listed, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
-import { asksToConfirm, newLines, refusesOne, saysASettingIsMissing, saysFailure, saysItCannot, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing, saysWhatItTakes, soundsRefused } from './words.ts';
+import { asksToConfirm, newLines, refusesOne, saysASettingIsMissing, saysItCannot, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing, saysWhatItTakes, soundsRefused } from './words.ts';
 
 export interface UseRun {
   readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;

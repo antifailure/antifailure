@@ -544,7 +544,7 @@ async function runOne(
         });
         session = await opening;
         sink.agent(desc, 'live');
-        return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
+        return attemptOnce(job, workflow, session, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
         identity, observed, secrets, marks, reader);
       })();
@@ -697,7 +697,7 @@ function secretsFor(workflow: Pick<Workflow, 'persona' | 'personas'>, declared: 
 }
 
 async function attemptOnce(
-  job: Job, workflow: Workflow, session: SessionLike, attempt: number, taken: string[],
+  job: Job, workflow: Workflow, session: SessionLike, taken: string[],
   assignment: Assignment | undefined,
   emit: EmitStep,
   meter: UsageMeter | undefined,
