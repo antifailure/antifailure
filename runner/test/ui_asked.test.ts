@@ -135,6 +135,14 @@ test('addresses go to the server that is asked, and no other address does', () =
 // What each look at the target branch shows, what the two more at this change show,
 // and what is then said of the finding.
 type Shown = 'it' | 'nothing' | 'part' | 'throws';
+test('reordering query names during a visit does not hide an existing error', () => {
+  const origin: Origin = { by: 'user', user: 1, starts: [state.url], steps: 3 };
+  const error = (query: string) => met(o('uncaught_error', 'boom', 'boom', { url: state.url + '?' + query, spot: 'app.js:2:3' }), { origin });
+  const ask = asked(error('sort=date&page=2'));
+  assert.ok(there(ask, error('page=2&sort=date')));
+  assert.ok(!there(ask, error('page=2')));
+});
+
 test('a simulated visit cannot rule out a shared error on an order it missed', async () => {
   const user: Origin = { by: 'user', user: 1, starts: [state.url], steps: 3 };
   const error = (id: number) => met(o('uncaught_error', 'boom', 'boom', { url: state.url + '/' + id, spot: 'app.js:2:3' }));

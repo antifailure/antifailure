@@ -17,8 +17,7 @@
 // Everything else is "no answer", and nobody may read that as either.
 
 import { fnv1a } from '../random.ts';
-import { reduceURL } from '../observe.ts';
-import { template, type Action, type FlowState } from './map.ts';
+import { errorPage, template, type Action, type FlowState } from './map.ts';
 import { inBatches } from './sweep.ts';
 import type { Condition, UIKind, UIObservation } from './types.ts';
 
@@ -160,7 +159,7 @@ export function question(all: readonly Met[], at: string, seed: string): Ask | u
     by.set(key, s);
   }
   const exact = THROWN.has(first.o.kind) && use.some((m) => m.origin?.by === 'user');
-  return { at, kind: first.o.kind, page: template(first.o.url), ...(exact ? { address: reduceURL(first.o.url, []) } : {}), condition: first.condition ?? '', control: first.o.control ?? '', sights: [...by.values()].map(({ times, ...s }) => ({ ...s, parts: [...s.parts].sort(), places: Math.max(s.places.size, times) })) };
+  return { at, kind: first.o.kind, page: template(first.o.url), ...(exact ? { address: errorPage(first.o.url) } : {}), condition: first.condition ?? '', control: first.o.control ?? '', sights: [...by.values()].map(({ times, ...s }) => ({ ...s, parts: [...s.parts].sort(), places: Math.max(s.places.size, times) })) };
 }
 
 /** partsOf is what has to be there one by one. A finding that stands for itself has
@@ -196,7 +195,7 @@ function placesOf(sight: Sight, like: readonly Met[]): Set<string> {
 /** alike is what was met of the same finding, whichever parts of it. */
 function alike(ask: Ask, sight: Sight, met: readonly Met[], seed: string): Met[] {
   return met.filter((m) => m.o.severity === 'defect' && m.o.kind === ask.kind && template(m.o.url) === ask.page && (m.condition ?? '') === ask.condition
-    && (ask.address === undefined || reduceURL(m.o.url, []) === ask.address)
+    && (ask.address === undefined || errorPage(m.o.url) === ask.address)
     && (!THROWN.has(ask.kind) || m.o.control?.match(NUMBERED)?.join('|') === ask.control.match(NUMBERED)?.join('|'))
     && screenOf(m) === sight.viewport && (wholePage(ask.kind) || sample(ask.kind, sight.parts) || called(ask.kind, m.o.control) === called(ask.kind, ask.control)) && hash(seed, says(m.o)) === sight.says && asBad(ask.kind, sight.size, sizeOf(m.o)));
 }

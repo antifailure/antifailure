@@ -10,10 +10,9 @@ import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
 import { Seeded, fnv1a } from '../random.ts';
-import { reduceURL } from '../observe.ts';
 import { ready, settle } from './conditions.ts';
 import { find, patiently } from './control.ts';
-import { template } from './map.ts';
+import { errorPage, template } from './map.ts';
 import { retryNetworkChange } from '../navigate.ts';
 import { MACHINE } from './watch.ts';
 import { rate } from './stats.ts';
@@ -155,7 +154,7 @@ export async function walkAs(o: Omit<PopulationRun, 'users'>, user: UserProfile)
       await arrive();
       // Off to somebody else's site is where this visit ends and another begins.
       if (new URL(pw.url()).origin !== origin) { choices.push('left'); await watch.take(); await go(start); await arrive(); }
-      const at = template(pw.url()); places.add(at); visited.add(reduceURL(pw.url(), []));
+      const at = template(pw.url()); places.add(at); visited.add(errorPage(pw.url()));
       took(await watch.take());
       if (o.inspect && !looked.has(at)) { looked.add(at); found.push(...(await o.inspect(pw, user.viewport.mobile)).observations); }
       const roll = rng.next();
@@ -195,7 +194,7 @@ export async function walkAs(o: Omit<PopulationRun, 'users'>, user: UserProfile)
       if (quiet && open > 0) found.push({ kind: 'no_feedback', severity: 'advice', url, control: c.name, confidence: 'high', detail: `After pressing "${c.name}" nothing on the page changed for ${(user.patienceMs / 1000).toFixed(1)}s while the request was still out, which is as long as this person waits.`, fix: 'Show that it is working the moment it is pressed.', measured: { waitedMs: user.patienceMs } });
       if (twice) { await settle(pw, 3_000, 300); const hit = await sentTwice(posts, c.as); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }
-    await arrive(); places.add(template(pw.url())); visited.add(reduceURL(pw.url(), []));
+    await arrive(); places.add(template(pw.url())); visited.add(errorPage(pw.url()));
     took(await watch.take());
     return { user, found, missing, places, choices, visited };
   } finally { await p.close(); }

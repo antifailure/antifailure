@@ -16,6 +16,7 @@
 
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive, otherwise } from '../explore.ts';
+import { reduceURL } from '../observe.ts';
 import { click, everyControl, find, ranOut, reach, StaysOff, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { ready, settle } from './conditions.ts';
@@ -84,6 +85,13 @@ export interface FlowMap {
   /** more is there when no further place fits on the map and known actions are left.
    *  It takes them, for so many milliseconds at most, and gives the whole map. */
   readonly more?: (maxMs: number) => Promise<FlowMap>;
+}
+
+/** Keep record IDs, but compare the reduced query names as a set. */
+export function errorPage(url: string): string {
+  const address = reduceURL(url, []);
+  const query = address.indexOf('?');
+  return query < 0 ? address : address.slice(0, query + 1) + address.slice(query + 1).split('&').sort().join('&');
 }
 
 /** template turns the parts of a path that name one record into a stand-in. */
