@@ -77,21 +77,27 @@ async function batch(context) {
 
 async function replay(context) {
   const load = name => JSON.parse(readFileSync(file(name), 'utf8'));
+  save('replays', []);
   const paths = load('paths').slice(0, 20);
   if (new Set(paths.map(path => path.id)).size !== 20) throw Error('Need 20 distinct paths');
   const results = [];
   for (const path of paths) {
-    const { trace } = load('case-' + path.id);
-    if (!trace) throw Error('No trace for ' + path.id);
     for (let repeat = 1; repeat <= 5; repeat++) {
-      const actual = await run(await context.newPage(), path);
-      const checks = compare(trace, actual);
-      const matched = Object.values(checks).every(Boolean);
-      results.push({ id: path.id, repeat, checks, matched, actual });
-      if (!matched || actual.outcome === 'failed') process.exitCode = 1;
+      try {
+        const { trace } = load('case-' + path.id);
+        if (!trace) throw Error('No trace for ' + path.id);
+        const actual = await run(await context.newPage(), path);
+        const checks = compare(trace, actual);
+        const matched = Object.values(checks).every(Boolean);
+        results.push({ id: path.id, repeat, checks, matched, actual });
+        if (!matched || actual.outcome === 'failed') process.exitCode = 1;
+      } catch (error) {
+        results.push({ id: path.id, repeat, matched: false, interrupted: true, error: error.message });
+        process.exitCode = 1;
+      }
+      save('replays', results);
     }
   }
-  save('replays', results);
   console.log({ replays: results.length, matched: results.filter(r => r.matched).length });
 }
 

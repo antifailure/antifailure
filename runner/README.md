@@ -153,3 +153,8 @@ Two cases with the default seed:
 | --- | --- | --- | --- |
 | 506 | Buy 1, service busy, retry, late reply, check status | Order confirmed | Two attempts, one order for one item |
 | 383 | Buy 1, service busy twice, bank unavailable, cancel | Cancelled | Three attempts, no orders |
+
+A failed check can be replayed too. A repeated failure may match the saved
+trace but still returns a nonzero exit code. Each repeat replaces the report
+with results so far, including interruptions. A missing trace, interruption
+or mismatch also makes the command exit unsuccessfully.
