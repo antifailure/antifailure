@@ -278,3 +278,12 @@ test('an explicit purpose can follow the requested recovery link', async () => {
   assert.equal(action.linkOnly, true);
   assert.ok(action.control.test('Orders'));
 });
+
+test('a sequence keeps a complete opening label with a purpose phrase', async () => {
+  const label = 'Orders to view the receipt';
+  const screen = { ...page, controls: ['Orders', label] };
+  const action = await rules.next({ ...task, description: 'Click Orders to view the receipt then Close.' }, screen, []);
+  assert.equal(action.kind, 'click');
+  assert.ok(action.control.test(label));
+  assert.ok(!action.control.test('Orders'));
+});

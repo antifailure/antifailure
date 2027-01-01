@@ -287,11 +287,12 @@ export class DeterministicPlanner implements Planner {
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
+      const first = target.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
       const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|(?:confirm|view)\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       const submitters = Object.keys(snapshot.submitForms ?? {});
-      const label = quoted ? target : [target, purpose].find(candidate =>
+      const label = quoted ? target : [target, first, purpose].sort((a, b) => b.length - a.length).find(candidate =>
         [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
-        purpose.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+        (first.length < purpose.length ? first : purpose);
       const matches = anchored(label);
       const buttons = snapshot.controls.filter(name => matches.test(name));
       const forms = submitters.filter(name => matches.test(name));
