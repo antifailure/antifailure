@@ -107,10 +107,13 @@ func (c *checkpoint) clear() {
 }
 
 func afterService(anchor string, r Result) string {
-	if r.Verdict != VerdictPass {
+	// A terminal failure with complete observations can be reproduced.
+	// An adapter exit, interrupted call or missing evidence cannot.
+	completeFailure := r.Verdict == VerdictFail && r.Journey != nil && r.Journey.Completed > 0 && r.Journey.Interrupted == 0 && r.Journey.Pending == 0
+	if r.Verdict != VerdictPass && !completeFailure {
 		return ""
 	}
-	data, err := json.Marshal([]any{anchor, r.Name, r.Command, r.Service, r.ImageDigest, r.Timeline})
+	data, err := json.Marshal([]any{anchor, r.Name, r.Verdict, r.Command, r.Service, r.ImageDigest, r.Timeline})
 	if err != nil {
 		return ""
 	}

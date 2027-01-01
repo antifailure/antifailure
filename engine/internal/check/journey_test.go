@@ -171,6 +171,15 @@ func (s *resumeService) Exec(_ context.Context, _ string, argv []string, _ strin
 	return ExecResult{Output: "[" + body + "]", ImageDigest: "image"}, nil
 }
 
+func TestJourneyResumeAfterFailure(t *testing.T) {
+	failure := Result{Verdict: VerdictFail, Journey: &JourneyCounts{Completed: 1}}
+	anchor := afterService("browser", failure)
+	require.NotEmpty(t, anchor)
+	require.Equal(t, anchor, afterService("browser", failure))
+	failure.Journey.Interrupted++
+	require.Empty(t, afterService("browser", failure))
+}
+
 func TestJourneyResumeService(t *testing.T) {
 	for _, mode := range []string{"match", "browser changed", "service changed", "missing browser"} {
 		t.Run(mode, func(t *testing.T) {
