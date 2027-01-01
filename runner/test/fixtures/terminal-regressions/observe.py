@@ -96,7 +96,7 @@ def terminal(action, argv):
             else:
                 os.write(master, b'Guest\n2\n2026-03-14\n')
                 assert until(b'Password: ')
-                os.write(master, b'pretend-code\n')
+                os.write(master, b'AF_FAKE_SEATING_CODE\n')
                 assert until(b'[y/N]: ')
                 os.write(master, b'n\n')
         wait(child)

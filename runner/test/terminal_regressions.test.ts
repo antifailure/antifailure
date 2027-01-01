@@ -85,7 +85,7 @@ const parcels: Record<string, Check> = {
   forgets: parcel(['add', 'Book'], '[ ] Book', 'readback'),
   count_off: parcel(['list'], '10 items', 'rows'),
   text_order: parcel(['list', '-n', '2'], 'Box 2', 'rows'),
-  token_shown: parcel(['list', '--token', 'pretend-token'], 'No parcels yet', 'empty', 'pretend-token'),
+  token_shown: parcel(['list', '--token', 'AF_FAKE_PARCEL_TOKEN'], 'No parcels yet', 'empty', 'AF_FAKE_PARCEL_TOKEN'),
   hang_deaf: { ...parcel(['remote'], 'exit: -2', 'interrupt'), reply: 'pending' },
   no_timeout: { ...parcel(['remote'], 'could not be reached'), reply: 'pending' },
   offline_quiet: { ...parcel(['remote'], 'could not be reached'), reply: 'offline' },
@@ -99,8 +99,8 @@ function answer(input: string[], want: string, forbidden?: string): Check {
   return { args: [python, '/examples/seating.py'], input, want, ...(forbidden ? { forbidden } : {}) };
 }
 const day = '2026-03-14';
-const guest = ['', '2', day, 'pretend-code'];
-const invalid = ['', 'many', '2', day, 'pretend-code', 'n'];
+const guest = ['', '2', day, 'AF_FAKE_SEATING_CODE'];
+const invalid = ['', 'many', '2', day, 'AF_FAKE_SEATING_CODE', 'n'];
 const seating: Record<string, Check> = {
   default_lost: answer([...guest, 'n'], 'Noted for Guest'),
   number_trace: answer(invalid, 'Please enter a number'),
@@ -111,8 +111,8 @@ const seating: Record<string, Check> = {
   enter_is_yes: answer([...guest, ''], 'Noted for Guest, 2 guests.'),
   capital_is_no: answer([...guest, 'Y'], '2 guests, by the window.'),
   deaf: observe('seating', 'interrupt', 'Stopped.'),
-  password_echo: observe('seating', 'password', 'Noted for Guest', 'pretend-code'),
-  password_printed: answer([...guest, 'n'], 'Noted for Guest', 'pretend-code'),
+  password_echo: observe('seating', 'password', 'Noted for Guest', 'AF_FAKE_SEATING_CODE'),
+  password_printed: answer([...guest, 'n'], 'Noted for Guest', 'AF_FAKE_SEATING_CODE'),
   ansi_left: observe('seating', 'password', 'Noted for Guest', '\\x1b[31m'),
   eof_forever: answer([], 'The input ended', 'Try again'),
   eof_trace: answer([], 'The input ended'),
