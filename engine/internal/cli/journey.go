@@ -26,6 +26,7 @@ func checkImpact(profile *change.Profile, manifest *schema.Manifest, prefix stri
 		}
 		return nil, fresh
 	}
+	manifestChanged := false
 	unbound := map[string]bool{}
 	parts := map[string]bool{}
 	paths := map[string]bool{}
@@ -47,11 +48,12 @@ func checkImpact(profile *change.Profile, manifest *schema.Manifest, prefix stri
 		}
 		paths[file] = true
 		surface := change.SurfaceOf(file, manifest)
+		manifestChanged = manifestChanged || surface == change.SurfaceManifest
 		owners := change.DeploymentOwners(file, surface, manifest)
 		queue = append(queue, owners...)
 		if len(owners) == 0 {
 			switch surface {
-			case change.SurfaceInfrastructure, change.SurfaceSchema, change.SurfaceConfig, change.SurfaceManifest:
+			case change.SurfaceInfrastructure, change.SurfaceSchema, change.SurfaceConfig:
 				unbound[file] = true
 			}
 		}
@@ -97,7 +99,7 @@ func checkImpact(profile *change.Profile, manifest *schema.Manifest, prefix stri
 		if parts[feature] || reached {
 			priority = append(priority, c.Name)
 		}
-		if cacheableCommand(c) && (reached || len(unbound) > 0 || len(profile.Unclassified) > 0) {
+		if cacheableCommand(c) && (reached || manifestChanged || len(unbound) > 0 || len(profile.Unclassified) > 0) {
 			fresh[c.Name] = true
 		}
 	}

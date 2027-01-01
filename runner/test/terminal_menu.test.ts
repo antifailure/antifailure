@@ -45,7 +45,7 @@ function fixture(t: TestContext) {
 
 test('discover and replay newly drawn menus without restarting the reader', async t => {
   const run = fixture(t);
-  const screens = ['Finished\n1. Open', '2. Delete\n8. History', '3. Index'];
+  const screens = ['Finished\n1. Open', 'Finished\n2. Delete\n8. History', '3. Index'];
   const first = await run(screens, ['Index', 'History']);
   assert.equal(first.keys, '183');
   assert.equal(first.outcome.verdict, 'pass', first.outcome.detail);
@@ -54,7 +54,7 @@ test('discover and replay newly drawn menus without restarting the reader', asyn
   const replay = await run(screens, ['History', 'Index'], first.path.events);
   assert.equal(replay.keys, '183');
   assert.deepEqual(replay.path.events, first.path.events);
-  const changed = await run(['Finished\n1. Open', '2. Delete\n9. History', '3. Index'], ['Index', 'History'], first.path.events);
+  const changed = await run(['Finished\n1. Open', 'Finished\n2. Delete\n9. History', '3. Index'], ['Index', 'History'], first.path.events);
   assert.equal(changed.keys, '1');
   assert.equal(changed.path.different, true);
   const changedPermission = await run(screens, ['Index'], first.path.events);
@@ -89,4 +89,24 @@ test('a previously used label cannot be selected again under another digit', asy
   const result = await fixture(t)(['1. Open', '2. Index', '3. Index', '4. End'], ['Index']);
   assert.equal(result.keys, '12');
   assert.equal(result.outcome.cause, 'environment-incomplete');
+});
+
+test('an updating clock does not hide stable numbered choices', async () => {
+  const clock = `
+    process.stdin.setRawMode(true);
+    console.log('1. Open');
+    process.stdin.once('data', () => {
+      console.log('\\x1b[2J\\x1b[H2. Index');
+      setInterval(() => process.stdout.write('\\r' + Date.now()), 100);
+      process.stdin.once('data', key => {
+        console.log('\\nSelected ' + key);
+        process.exit();
+      });
+    });
+  `;
+  const [result] = await runTerminal({ workflows: [{
+    name: 'clock', command: process.execPath, args: ['-e', clock], control: 'Open',
+    followControls: ['Index'], screen: { rows: 24, cols: 80 }, expect: ['"Selected 2"'], maxMs: 5000,
+  }] });
+  assert.equal(result!.outcome.verdict, 'pass', result!.outcome.detail);
 });
