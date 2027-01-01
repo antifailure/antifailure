@@ -156,3 +156,14 @@ func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
 	require.NotEqual(t, taskScopeLabel("named tasks", []string{"lint"}), named)
 	require.NotEqual(t, taskScopeLabel("feature:pay", nil), taskScopeLabel("feature:profile", nil))
 }
+
+func TestHostedTasksNamedService(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Database = nil
+	f.m.Checks = []schema.Check{{Name: "ledger", Service: "web", Command: "verify"}}
+	res := dispatchTasks(t, f, "ledger")
+	require.Equal(t, "pass", res.Verdict, res.Detail)
+	require.True(t, f.didIt("up"), "%v", f.calls)
+	require.True(t, f.didIt("check ledger"))
+	require.False(t, f.didIt("workflows"))
+}
