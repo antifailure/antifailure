@@ -250,3 +250,12 @@ test('a recovery link records a named click', async () => {
   path.choose(action, failed);
   assert.match(path.events[0]!, /^click named-control [0-9a-f]{64}$/);
 });
+
+test('implicit form ownership follows a stable form without a submit button', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  saved.choose(fill, { ...page, formOwners: ['profile', 'alerts'] });
+  const reordered = { ...page, formOwners: ['alerts', 'profile'] };
+  assert.ok(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }, reordered));
+  assert.equal(new DecisionPath(saved.events).choose(fill, reordered), false);
+});

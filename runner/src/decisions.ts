@@ -227,7 +227,7 @@ export class DecisionPath {
         return this.#note('ownership-unrecorded');
       }
       const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
-      target = JSON.stringify([target, form?.owner ?? action.formIndex]);
+      target = JSON.stringify([target, page?.formOwners?.[action.formIndex] ?? form?.owner ?? action.formIndex]);
     }
     if (action.kind === 'click' && page?.submissions) {
       const name = page.controls.find(label => action.control.test(label));

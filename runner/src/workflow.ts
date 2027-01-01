@@ -103,6 +103,7 @@ export interface Snapshot {
   /** Names shared by multiple visible controls in a deduplicated menu. */
   readonly recoveryLinks?: readonly string[];
   /** Keep the owner even when the application handles validation. */
+  readonly formOwners?: readonly string[];
   readonly submitForms?: Readonly<Record<string, { index: number; owner?: string; skipsValidation: boolean }>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
