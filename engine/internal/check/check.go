@@ -245,6 +245,9 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 // cleanup. Observe runs before dispatching the next command and can require
 // fresh evidence for the rest of this batch.
 type Plan struct {
+	// Writes maps a service check to whether the selected tasks made
+	// all its feature's expected writes. Absence means unknown.
+	Writes   map[string]bool
 	Priority []string
 	Observe  func(Result) bool
 }
@@ -281,7 +284,7 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
 		case IsJourney(s.Args):
 			r.NoCache = previous
-			result = r.journey(ctx, s)
+			result = r.journey(ctx, s, p)
 		default:
 			r.NoCache = fresh
 			result = r.runSpec(ctx, s)

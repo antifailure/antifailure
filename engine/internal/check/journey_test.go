@@ -270,3 +270,22 @@ func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
 	require.Contains(t, got.Detail, "hard limit")
 	require.Contains(t, got.Timeline[len(got.Timeline)-1].Why, ", 0 started,")
 }
+
+func TestServiceJourneyEvidenceOrder(t *testing.T) {
+	s := Spec{Name: "order-receipts", Service: "worker"}
+	for _, tc := range []struct {
+		writes map[string]bool
+		first  string
+		reason string
+	}{
+		{nil, "inspect-write", "default"},
+		{map[string]bool{s.Name: false}, "inspect-write", "missed an expected write"},
+		{map[string]bool{s.Name: true}, "inspect-worker", "downstream worker first"},
+	} {
+		actions := []string{"inspect-write", "inspect-worker"}
+		why := Plan{Writes: tc.writes}.startService(s, actions, "default")
+		require.Contains(t, why, tc.reason)
+		require.Equal(t, tc.first, actions[0])
+		require.ElementsMatch(t, []string{"inspect-write", "inspect-worker"}, actions)
+	}
+}

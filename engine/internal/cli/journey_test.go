@@ -60,3 +60,19 @@ func TestCommandOnlyFeedback(t *testing.T) {
 	require.Contains(t, fmt.Sprint(out.Run.Decisions), "Run remaining checks without saved passes")
 	require.Equal(t, []string{"check worker", "check consumer"}, f.calls)
 }
+
+func TestServiceJourneyWriteScope(t *testing.T) {
+	tree := runTree{manifest: &schema.Manifest{Checks: []schema.Check{
+		{Name: "order-receipts", Service: "worker", Args: []string{"--af-journey-v1"}},
+		{Name: "order-host", Args: []string{"--af-journey-v1"}},
+	}}}
+	tasks := &env.TestReport{MustHappen: []env.MustHappenResult{
+		{Name: "order-created", Happened: true},
+		{Name: "orders-unrelated"},
+	}}
+	require.Equal(t, map[string]bool{"order-receipts": true}, tree.serviceWrites(tasks))
+	tasks.MustHappen = append(tasks.MustHappen, env.MustHappenResult{Name: "order-event"})
+	require.Equal(t, map[string]bool{"order-receipts": false}, tree.serviceWrites(tasks))
+	tasks.MustHappen[0].Error = "unavailable"
+	require.Empty(t, tree.serviceWrites(tasks))
+}

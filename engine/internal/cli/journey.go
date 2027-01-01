@@ -80,11 +80,40 @@ func changedInput(patterns []string, paths map[string]bool) bool {
 	return false
 }
 
-func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, opts env.ChangeOptions, byChange bool) ([]check.Result, error) {
+func (t runTree) serviceWrites(tasks *env.TestReport) map[string]bool {
+	if tasks == nil || len(tasks.MustHappen) == 0 {
+		return nil
+	}
+	writes := map[string]bool{}
+	for _, c := range t.manifest.Checks {
+		if c.Service == "" || !check.IsJourney(c.Args) {
+			continue
+		}
+		feature, _, _ := strings.Cut(c.Name, "-")
+		if t.plan.Feature != "" {
+			feature = t.plan.Feature
+		}
+		for _, rule := range tasks.MustHappen {
+			if !env.InFeature(rule.Name, feature) {
+				continue
+			}
+			if rule.Error != "" || rule.NotJudged != "" {
+				delete(writes, c.Name)
+				break
+			}
+			if previous, ok := writes[c.Name]; !ok || previous {
+				writes[c.Name] = rule.Happened
+			}
+		}
+	}
+	return writes
+}
+
+func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, opts env.ChangeOptions, byChange bool, tasks *env.TestReport) ([]check.Result, error) {
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
-	plan := check.Plan{}
+	plan := check.Plan{Writes: t.serviceWrites(tasks)}
 	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) })
 	if independent && byChange && t.plan.Checks == nil {
 		profile, err := o.Change(ctx, opts)

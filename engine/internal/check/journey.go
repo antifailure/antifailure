@@ -181,7 +181,23 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
-func (r *Runner) journey(parent context.Context, s Spec) Result {
+// A service journey can inspect the live effects of the tasks. Reorder
+// only the two offered reads. Never drop an alternative or override a
+// required action selected by nextActions.
+func (p Plan) startService(s Spec, actions []string, reason string) string {
+	written, observed := p.Writes[s.Name]
+	write, worker := slices.Index(actions, "inspect-write"), slices.Index(actions, "inspect-worker")
+	if s.Service == "" || !observed || write < 0 || worker < 0 {
+		return reason
+	}
+	if !written {
+		return "the task missed an expected write, so inspect storage before worker effects"
+	}
+	actions[write], actions[worker] = actions[worker], actions[write]
+	return "the expected write appeared during the task, so inspect the downstream worker first"
+}
+
+func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 	start := r.now()
 	ctx, cancel := context.WithTimeout(parent, s.Timeout)
 	defer cancel()
@@ -300,6 +316,9 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			}
 		default:
 			next, reason := nextActions(history)
+			if len(b.path) == 0 {
+				reason = plan.startService(s, next, reason)
+			}
 			if len(next) == 0 {
 				interrupted++
 				gap(reason)

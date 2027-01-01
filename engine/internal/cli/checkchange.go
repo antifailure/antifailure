@@ -678,7 +678,7 @@ func runPhases(
 		if plan.Checks != nil && len(plan.Checks) == 0 {
 			return
 		}
-		out.Checks, out.ChecksErr = tree.executeChecks(ctx, o, root, env.ChangeOptions{Head: head, Getenv: e.Getenv}, opts.command == "af ci" || plan.Scope == "")
+		out.Checks, out.ChecksErr = tree.executeChecks(ctx, o, root, env.ChangeOptions{Head: head, Getenv: e.Getenv}, opts.command == "af ci" || plan.Scope == "", out.Test)
 		if out.ChecksErr != nil {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
 				Check: "The checks did not run", Reason: redact.Log(clean(out.ChecksErr.Error()))})
