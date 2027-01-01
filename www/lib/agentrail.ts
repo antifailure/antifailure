@@ -32,7 +32,7 @@
  * into failed preflights. The sign-in step joins the journey on the server
  * instead.
  */
-import { isWebsitePreview, measurementStatus, onMeasurementChanged } from "./beacon";
+import { isWebsitePreview, measurementStatus, onMeasurementChanged, previewContentMounted } from "./beacon";
 
 /** Public by design: it can only send this source's page events. A fork sets
  *  NEXT_PUBLIC_AGENTRAIL_KEY to its own key, or to the empty string for none. */
@@ -51,11 +51,6 @@ interface Recorder {
 let recorder: Recorder | null = null;
 let starting = false;
 let subscribed = false;
-
-function previewContentMounted(): boolean {
-  return typeof document !== "undefined" && typeof document.querySelector === "function" &&
-    document.querySelector(".af-cms-preview") !== null;
-}
 
 /**
  * Whether this page may start the recorder right now.

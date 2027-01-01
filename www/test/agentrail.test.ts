@@ -135,6 +135,14 @@ describe('what loads Agentrail and what does not', () => {
     assert.equal(vendorLoads, 0)
   })
 
+  it('refuses a mounted draft even before the URL changes', async () => {
+    const doc = install()
+    const { agentrail } = await load()
+    Object.assign(doc, { querySelector: (selector: string) => selector === '.af-cms-preview' ? {} : null })
+    await agentrail.startAgentrail()
+    assert.equal(vendorLoads, 0)
+  })
+
   it('fetches nothing on a draft preview', async () => {
     install({ pathname: '/cms-preview/' })
     const { agentrail } = await load()
