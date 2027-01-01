@@ -59,3 +59,10 @@ test('a forbidden button is not an instruction to press it', async () => {
     } });
   assert.equal(action.kind, 'stuck');
 });
+
+test('the runner can check a required radio button even when the adviser cannot', async () => {
+  const fields = [{ name: 'Morning', type: 'radio', required: true, filled: false }];
+  const action = await new ActionTree().next(task, { ...page, fields }, [], rules,
+    { async next() { throw new Error('the adviser has no check action'); } });
+  assert.equal(action.kind, 'check');
+});
