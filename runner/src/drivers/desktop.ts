@@ -32,8 +32,12 @@
 // shipping none. The steps ARE the live cast here, exactly as they are for the
 // terminal surface, and a watcher sees every one of them as it happens.
 
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { exploreControls, type ApprovedChoice } from '../decisions.ts';
 import {
-  DeterministicPlanner, freshIdentity,
+  DeterministicPlanner, freshIdentity, anchored,
   goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, interruptedSequence, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
@@ -47,7 +51,7 @@ import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { openElectron, ElectronError, type ElectronTarget } from './electron.ts';
 import { openMac, AxError, type MacTarget } from './macax.ts';
 import type { AxSurface } from './surface.ts';
-import { Patience, withSettling, type SettleOptions } from './settle.ts';
+import { fingerprint, Patience, SETTLE_BUDGET_MS, withSettling, type SettleOptions } from './settle.ts';
 
 export { NotImplementedError };
 export type { AxSurface };
@@ -182,6 +186,69 @@ export async function runDesktop(job: DesktopJob): Promise<WorkflowResult[]> {
   return results;
 }
 
+async function driveChoice(
+  job: DesktopJob, workflow: Workflow, choice: ApprovedChoice, deadline: number,
+  labels: readonly string[], steps: string[], sink: LiveSink,
+) {
+  const blocked = (detail: string, cause: Cause = 'environment-incomplete') => ({ cause, detail, output: '' });
+  const expired = () => blocked('The shared time budget ran out.', 'budget-exhausted');
+  const app = withEnvironmentAddress(job.app, job.baseURL);
+  if (app.kind !== 'electron') return blocked('Opening choices require an Electron application.');
+  const args = app.args ?? [];
+  if (args.some(arg => /^(?:--?|\/)user-data-dir(?:=|$)/i.test(arg))) {
+    return blocked('Remove the user-data-dir argument so each choice can use a fresh profile.');
+  }
+  let profile: string | undefined;
+  let surface: AxSurface | undefined;
+  try {
+    profile = await mkdtemp(join(tmpdir(), 'af-electron-'));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return expired();
+    const opened = await (job.open ?? openFor)({
+      ...app, args: [`--user-data-dir=${profile}`, ...args],
+      timeoutMs: Math.min(remaining, app.timeoutMs ?? 15_000),
+    });
+    surface = opened;
+    const read = () => opened.snapshot();
+    const patience = new Patience({
+      ...job.settle, budgetMs: Math.min(job.settle?.budgetMs ?? SETTLE_BUDGET_MS, deadline - Date.now()),
+    });
+    const first = await patience.first(read);
+    if (Date.now() >= deadline) return expired();
+    if (!first.still) return blocked('The opening screen never settled.');
+    const opening = first.snapshot;
+    const visible = opening.controls.map(label => ({ label }));
+    const selected = choice.resolve(visible);
+    if (!selected || !labels.every(label => uniqueControl(opening, anchored(label)))) {
+      job.path?.platform('desktop', 'missing-control', opening.controls, opening.ambiguous);
+      return blocked('Each approved choice must appear exactly once on the opening screen.');
+    }
+    const action = goalChoice(selected.label, opening, []);
+    if (action?.kind !== 'click') return blocked('The opening choice is unavailable.');
+    if (job.path && !job.path.platformStep('desktop', opening, action)) {
+      return blocked('The screen or choice changed before the next action.', 'runner-failure');
+    }
+    if (Date.now() >= deadline) return expired();
+    await opened.click(action.control);
+    const text = `Press ${choice.label} (${choice.ordinal} of ${choice.count})`;
+    steps.push(text);
+    sink.step(workflow.name, { text, action: 'click' });
+    const settled = await patience.beforeVerdict(read, opening);
+    if (Date.now() >= deadline) return expired();
+    if (!settled.still) return blocked('The screen never settled after the choice.');
+    if (!settled.changed) return blocked('The choice left the opening screen unchanged.');
+    const receipt = settled.snapshot;
+    const { cause, detail } = finalJudgement(workflow, receipt, 'Observed the result of the approved choice.', steps, undefined, job.hide);
+    return { cause, detail, output: fingerprint(receipt) };
+  } catch (err) {
+    const ended = await surface?.ended?.().catch(() => undefined);
+    return blocked(ended ?? detailOf(err), ended ? 'application-error' : causeOf(err));
+  } finally {
+    await surface?.close().catch(() => undefined);
+    if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
 async function runOneDesktop(
   job: DesktopJob, workflow: Workflow, sink: LiveSink,
 ): Promise<WorkflowResult> {
@@ -192,12 +259,28 @@ async function runOneDesktop(
   // The steps of the attempt a flaky result reports, by the rule classify
   // uses to pick its detail, so the two describe the same attempt.
   let failingSteps: string[] | undefined;
-  const tries = Math.max(1, job.attempts ?? 1);
+  const tries = workflow.alternativeControls ? 0 : Math.max(1, job.attempts ?? 1);
   const meter = new UsageMeter();
   const deadline = workflow.maxMs === undefined ? undefined : started + workflow.maxMs;
   const reader = job.model && !job.planner
     ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
     : undefined;
+
+  let controlVerdicts: WorkflowResult['controlVerdicts'];
+  if (workflow.alternativeControls) {
+    const labels = [workflow.control ?? '', ...workflow.alternativeControls];
+    const end = deadline ?? Number.POSITIVE_INFINITY;
+    sink.agent(desc, 'connecting');
+    if (!workflow.expect.length || job.path && !job.path.platform('desktop', 'goal', workflow.name, labels, workflow.expect)) {
+      attempts.push({ cause: 'runner-failure', detail: 'The goal changed or lacks an expectation.', durationMs: 0 });
+    } else {
+      sink.agent(desc, 'live');
+      const result = await exploreControls('desktop', labels, end, job.path,
+        choice => driveChoice(job, workflow, choice, end, labels, steps, sink));
+      controlVerdicts = result.controlVerdicts;
+      attempts.push({ cause: result.outcome.cause, detail: result.outcome.detail, durationMs: Date.now() - started });
+    }
+  }
 
   for (let attempt = 1; attempt <= tries; attempt++) {
     const at = Date.now();
@@ -241,6 +324,7 @@ async function runOneDesktop(
   const usage = meter.snapshot();
   return {
     workflow: workflow.name,
+    ...(controlVerdicts ? { controlVerdicts } : {}),
     outcome,
     steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
     evidence: { console: [], failed: [] },

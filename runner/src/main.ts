@@ -44,7 +44,7 @@ const exec = promisify(execFile);
 
 // Register a surface only when its driver enforces every opening choice.
 // Terminal workflows are dispatched separately, even in mixed jobs.
-const supportedControlAlternatives = new Set<Surface>();
+const supportedControlAlternatives = new Set<Surface>(['desktop']);
 
 
 /** Where an Appium server listens unless a job says otherwise. The port is
