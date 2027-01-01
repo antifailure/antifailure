@@ -289,23 +289,34 @@ export class DeterministicPlanner implements Planner {
     const instruction = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
       ?.trim();
     const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
-    const target = quoted?.[2] ?? instruction;
+    // Browser snapshots carry form ownership. A later named action needs
+    // the same owner checks as the first, even if a receipt is visible.
+    const lastClick = history.findLastIndex(action => action.kind === 'click');
+    const pending = snapshot.submitForms && lastClick >= 0
+      ? pendingPlatformLabel(workflow, snapshot, history) : undefined;
+    const target = pending ?? quoted?.[2] ?? instruction;
     let opening: Action | undefined;
-    if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
+    if (target && (pending || history.every(action => action.kind === 'fill' || action.kind === 'check'))) {
+      // A field with the same name on the previous form is not this answer.
+      if (pending) history = history.slice(lastClick + 1);
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
       const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       const submitters = Object.keys(snapshot.submitForms ?? {});
-      const label = quoted ? target : [target, purpose].find(candidate =>
+      const label = pending || quoted ? target : [target, purpose].find(candidate =>
         [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
         purpose.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
       const matches = anchored(label);
       const buttons = snapshot.controls.filter(name => matches.test(name));
       const forms = submitters.filter(name => matches.test(name));
       const choice = goalChoice(label, snapshot, []);
-      opening = choice ? { ...choice, openingAction: true, reason: 'named-control' } : {
+      opening = choice ? {
+        ...choice, openingAction: true, reason: 'named-control',
+        why: pending ? 'Follow the next control named in the task.' : choice.why,
+      } : {
         kind: 'stuck', reason: 'no-control', missingControl: true,
-        why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+        why: pending ? 'The next named control is missing or ambiguous.'
+          : 'The requested opening control is missing or ambiguous. Check the label and availability.',
       };
       const submit = buttons[0] ?? forms[0];
       if (!submit || (!choice && (buttons.length || forms.length !== 1))) return opening;

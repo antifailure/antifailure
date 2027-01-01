@@ -865,7 +865,8 @@ async function attemptOnce(
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
-        if (action.kind === 'stuck' && action.missingControl && (snapshot.status ?? 0) < 400) {
+        if (action.kind === 'stuck' && (snapshot.status ?? 0) < 400 &&
+            (action.missingControl || (action.reason === 'unchanged-form' && pendingPlatformLabel(workflow, snapshot, history)))) {
           return { cause: 'runner-failure', detail: action.why, taken };
         }
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
@@ -892,6 +893,10 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
+  if (!job.planner && history.some(action => action.kind === 'click') && (snapshot.status ?? 0) < 400 &&
+      pendingPlatformLabel(workflow, snapshot, history)) {
+    return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
+  }
   return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
 }
 
