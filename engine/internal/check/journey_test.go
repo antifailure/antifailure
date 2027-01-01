@@ -623,3 +623,220 @@ func TestWideJourneyYieldsToOldestSibling(t *testing.T) {
 	require.Len(t, queue, maxPrefixes+8)
 	require.Equal(t, []string{"submit", "retry"}, queue[maxPrefixes-1].path)
 }
+
+func TestJourneyPartDescendantsStayBounded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	root := t.TempDir()
+	script := `echo "$*" >> calls
+ node='{"facts":["synthetic"],"offers":["option-1","option-2"]}'
+ printf '['
+ for arg in "$@";do
+ if test "$arg" != "--af-journey-v1";then echo "$node,";fi
+ done
+ if test -f interrupt; then exit 0; fi
+ if test -f fail; then echo '{"facts":["single"],"verdict":"fail"}]'
+ elif test -f pass; then echo '{"facts":["single"],"verdict":"pass"}]'
+ else echo "$node]"; fi`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	spec := Spec{Name: "binary", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
+	plan := Plan{DecisionRun: "test", OfferParts: true}
+	// Seed an authenticated parent without running the adapter.
+	files, err := inputFiles(root, spec.Inputs)
+	require.NoError(t, err)
+	c := r.checkpoint(spec, files, plan)
+	queue := []branch{{}}
+	schedule := journeySchedule{turns: make(map[string]int)}
+	node := observation{Facts: []string{"synthetic"}, Offers: []string{"option-1", "option-2"}}
+	for i := range maxJourneyPrefixes {
+		b, rest := schedule.take(queue)
+		prefix := savedPrefix{Path: b.path, Result: node}
+		if i == maxJourneyPrefixes-1 {
+			c.save(i, prefix)
+		} else {
+			c.saved = append(c.saved, prefix)
+		}
+		queue = b.expand(rest, append(b.before, node), node.Offers)
+	}
+	split := c.split(len(queue))
+	require.NotNil(t, split)
+	plan.Part = &JourneyPart{ID: split.ID, Number: 1}
+	var sub *JourneySplit
+	for batch := range 5 {
+		result := r.RunPlanned(t.Context(), []Spec{spec}, plan)[0]
+		require.NotNil(t, result.Journey, result.Detail)
+		counts := result.Journey
+		require.Equal(t, min(batch*64, 256), counts.Restored)
+		require.Equal(t, min(64, 256-counts.Restored), counts.Started)
+		require.Equal(t, 64+counts.Started+counts.Restored, counts.Pending)
+		if batch < 3 {
+			require.Nil(t, counts.Split)
+		} else {
+			require.NotNil(t, counts.Split)
+			require.Equal(t, 5, counts.Split.Parts)
+			if sub != nil {
+				require.Equal(t, sub, counts.Split)
+			}
+			sub = counts.Split
+		}
+	}
+	run := func(n int) Result {
+		plan.Part.Child = &JourneyPart{ID: sub.ID, Number: n}
+		return r.RunPlanned(t.Context(), []Spec{spec}, plan)[0]
+	}
+	mark := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(root, name), nil, 0600)) }
+	remove := func(name string) { require.NoError(t, os.Remove(filepath.Join(root, name))) }
+	require.Nil(t, run(6).Journey)
+	plan.Part.Child = &JourneyPart{ID: split.ID, Number: 1}
+	require.Nil(t, r.RunPlanned(t.Context(), []Spec{spec}, plan)[0].Journey)
+	mark("fail")
+	failed := run(2)
+	require.Equal(t, 64, failed.Journey.Completed)
+	require.Equal(t, VerdictFail, failed.Verdict)
+	remove("fail")
+	mark("pass")
+	snapshot := func() (map[string]string, int64) {
+		files, err := os.ReadDir(c.dir)
+		require.NoError(t, err)
+		values := map[string]string{}
+		var size int64
+		for _, file := range files {
+			data, err := os.ReadFile(filepath.Join(c.dir, file.Name()))
+			require.NoError(t, err)
+			values[file.Name()] = string(data)
+			size += int64(len(data))
+		}
+		return values, size
+	}
+	original, used := snapshot()
+	// One byte short even though a new group has no checkpoint of its own.
+	r.recordingLimit = used + callReserve - 1
+	stopped := run(1)
+	require.Equal(t, VerdictBlocked, stopped.Verdict)
+	require.Zero(t, stopped.Journey.Started)
+	require.Equal(t, 64, stopped.Journey.Pending)
+	require.Contains(t, stopped.Journey.Next, "Recording storage stop")
+	require.Equal(t, []int{2}, plan.Part.Child.FailedParts)
+	after, bytes := snapshot()
+	require.Equal(t, original, after)
+	t.Logf("before stop: %d bytes across %d records; after refusal: %d", used, len(original), bytes)
+	// Simulate an interrupted atomic replacement. Only its staging file
+	// may be reclaimed. Permit exactly one new call before another stop.
+	require.NoError(t, os.WriteFile(filepath.Join(c.dir, ".tmp-orphan"), make([]byte, 8192), 0600))
+	r.recordingLimit++
+	partial := run(1)
+	require.Equal(t, 1, partial.Journey.Started)
+	require.Equal(t, 63, partial.Journey.Pending)
+	require.NoFileExists(t, filepath.Join(c.dir, ".tmp-orphan"))
+	require.Zero(t, run(1).Journey.Started)
+	r.recordingLimit = 0
+	passed := run(1)
+	require.Equal(t, 1, passed.Journey.Restored)
+	require.Equal(t, 63, passed.Journey.Started)
+	_, bytes = snapshot()
+	t.Logf("after recovery: %d bytes", bytes)
+	require.Equal(t, VerdictPass, passed.Verdict)
+	require.Equal(t, []int{2}, plan.Part.Child.FailedParts)
+	require.Equal(t, []int{1}, plan.Part.FailedParts)
+	require.Equal(t, 320, plan.Part.Child.Parent.Pending)
+	require.Equal(t, 2, plan.Part.Child.FinishedParts)
+	require.Zero(t, run(2).Journey.Started)
+	remove("pass")
+	mark("interrupt")
+	require.Equal(t, 1, run(3).Journey.Interrupted)
+	remove("interrupt")
+	require.Nil(t, run(3).Journey)
+	for batch := range 5 {
+		counts := run(4).Journey
+		require.Equal(t, min(batch*64, 256), counts.Restored)
+		require.Equal(t, min(64, 256-counts.Restored), counts.Started)
+		require.Nil(t, counts.Split)
+	}
+	filesOnDisk, err := os.ReadDir(c.dir)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(filesOnDisk), 3+4*3)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script+"\n# changed"), 0600))
+	require.Nil(t, run(5).Journey)
+	data, err := os.ReadFile(filepath.Join(root, "calls"))
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for call := range strings.Lines(string(data)) {
+		require.False(t, seen[call], call)
+		seen[call] = true
+	}
+	require.Len(t, seen, 256+128+1+256)
+}
+
+func TestJourneySubpartStorageStop(t *testing.T) {
+	c := checkpoint{nested: true, dir: t.TempDir()}
+	c.save(0, savedPrefix{Path: []string{strings.Repeat("x", maxSubpartBytes)}})
+	require.True(t, c.writeFailed)
+	require.False(t, c.beginCall(1))
+	entries, err := os.ReadDir(c.dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+type recoveryService struct {
+	resumeService
+	personality string
+	path        []string
+}
+
+func (s *recoveryService) Exec(_ context.Context, _ string, argv []string, _ string, _ time.Duration) (ExecResult, error) {
+	s.path = argv[2:]
+	steps := []string{
+		`{"facts":["synthetic","ready"],"offers":["submit"]}`,
+		`{"facts":["simulate-pending","pending","unavailable"],"state":{"actor":1,"goal":2,"pending":1,"permission":1,"personality":` + s.personality + `}}`,
+		`{"facts":["late"],"offers":["recover"]}`,
+		`{"facts":["recovered"],"offers":["inspect-payment"]}`,
+		`{"facts":["paid","notified","single"],"verdict":"pass"}`,
+	}
+	return ExecResult{Output: "[" + strings.Join(steps[:len(s.path)+1], ",") + "]"}, nil
+}
+
+func TestRecoveryNotificationBeforeOverwrite(t *testing.T) {
+	for personality, first := range map[string]string{"1": "retry", "2": "wait"} {
+		for _, tc := range []struct{ actual, flag, verdict, label string }{
+			{"private-other", notificationFlag, VerdictFail, "wrong recipient"},
+			{"", notificationFlag, VerdictBlocked, "unverified"},
+			{"private-original", notificationFlag, VerdictPass, "matched"},
+			{"private-other", "--af-follow-outbox", VerdictPass, ""},
+		} {
+			service := &recoveryService{personality: personality}
+			reads := 0
+			read := func(context.Context) (Outbox, error) {
+				reads++
+				id := int64(37)
+				n := Notification{Intended: "private-original", Actual: "private-original", Order: &id, Count: 1}
+				// Only the first recovery writes bad data. Even its own inspection repairs it.
+				if len(service.path) == 3 && service.path[1] == first {
+					n.Actual = tc.actual
+				}
+				return Outbox{Slot: 37, Delivered: 1, Notification: &n}, nil
+			}
+			r := Runner{Root: t.TempDir(), Service: service, ReadNotification: read, ReadOutbox: read}
+			results := r.Run(t.Context(), []Spec{
+				{Name: "bank", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute},
+				{Name: "final", Service: "web", Command: "inspect", Args: []string{tc.flag, "--af-journey-v1"}, Timeout: time.Minute},
+			})
+			got := results[0]
+			require.Equal(t, tc.verdict, got.Verdict, got.Detail)
+			require.Equal(t, 2, got.Journey.Completed)
+			require.Equal(t, VerdictPass, results[1].Verdict)
+			require.NotContains(t, strings.Join([]string{got.Detail, got.Output}, " "), "private-")
+			if tc.label == "" {
+				require.Equal(t, 1, reads)
+				continue
+			}
+			require.Equal(t, "submit / "+first+" / recover", got.Timeline[4].Action)
+			require.Contains(t, got.Timeline[4].Why, "Direct PostgreSQL notification="+tc.label)
+			require.Contains(t, got.Timeline[5].Why, "notification=matched")
+			body, err := json.Marshal(results)
+			require.NoError(t, err)
+			require.NotContains(t, string(body), "private-")
+		}
+	}
+}

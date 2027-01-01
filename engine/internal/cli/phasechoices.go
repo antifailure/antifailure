@@ -77,7 +77,7 @@ func (t runTree) work(throwaway bool) phaseWork {
 }
 
 func (t runTree) afterChecks(next followUp, results []check.Result, stopped bool) followUp {
-	if len(t.plan.Only) > 0 && t.plan.Feature == "" {
+	if len(t.plan.Only) > 0 && t.plan.Feature == "" && !t.plan.workerOnly {
 		return next
 	}
 	reason := ""

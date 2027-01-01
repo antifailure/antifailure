@@ -2576,6 +2576,7 @@ af test --only checkout --headed
 | `--concurrency` | `0` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | `--headed` | `false` | Show the browser window. |
 | `--journey-number` | `0` | Choose a completed path by number, starting at 1, with --save-journey. |
+| `--journey-part` | - | Continue one group of waiting paths with ID:NUMBER from a stopped local recording. |
 | `--no-cache` | `false` | Run every check again, even when nothing it reads has changed. |
 | `--only` | - | Run only these tasks, by name. |
 | `--replay-decisions` | - | Compare the same scope on a new local copy with a saved decision file. |

@@ -1,8 +1,13 @@
 package check
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestCompletedPathCountsRootAgainstReplayLimit(t *testing.T) {
@@ -33,6 +38,90 @@ func TestCompletedContentionTurns(t *testing.T) {
 		path.Actions[0] = invalid
 		if path.Valid() {
 			t.Errorf("accepted invalid turn %q", invalid)
+		}
+	}
+}
+
+type pathRecovery struct {
+	recoveryService
+	calls []string
+}
+
+func (s *pathRecovery) Exec(ctx context.Context, name string, argv []string, cwd string, timeout time.Duration) (ExecResult, error) {
+	s.calls = append(s.calls, strings.Join(argv[2:], " "))
+	return s.recoveryService.Exec(ctx, name, argv, cwd, timeout)
+}
+
+func TestSingleRecoveryPath(t *testing.T) {
+	for personality, choices := range map[string][]string{"1": {"retry", "wait"}, "2": {"wait", "retry"}} {
+		for number, choice := range choices {
+			t.Run(personality+"/"+choice, func(t *testing.T) {
+				run := func(selection *PathSelection, actual string) (Result, []string) {
+					service := &pathRecovery{recoveryService: recoveryService{personality: personality}}
+					read := func(context.Context) (Outbox, error) {
+						id := int64(37)
+						n := Notification{Intended: "private-original", Actual: "private-original", Order: &id, Count: 1}
+						if len(service.path) == 3 && service.path[1] == choice {
+							n.Actual = actual
+						}
+						return Outbox{Slot: 37, Delivered: 1, Notification: &n}, nil
+					}
+					r := Runner{Root: t.TempDir(), Service: service, ReadNotification: read}
+					results := r.RunPlanned(t.Context(), []Spec{
+						{Name: "bank", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute},
+						{Name: "final", Service: "web", Command: "inspect", Args: []string{notificationFlag, "--af-journey-v1"}, Timeout: time.Minute},
+					}, Plan{Path: selection})
+					return results[0], service.calls
+				}
+				save := &PathSelection{Number: number + 1}
+				got, calls := run(save, "private-other")
+				require.Equal(t, VerdictFail, got.Verdict)
+				require.Len(t, calls, 8)
+				require.NotNil(t, save.Saved)
+				require.Equal(t, choice, save.Saved.Actions[1])
+				require.Equal(t, VerdictFail, save.Saved.Verdict)
+				require.True(t, save.Saved.Valid())
+				data, err := json.Marshal(save.Saved)
+				require.NoError(t, err)
+				require.NotContains(t, string(data), "private-")
+				var path CompletedPath
+				require.NoError(t, json.Unmarshal(data, &path))
+				replay := &PathSelection{Expected: &path}
+				got, calls = run(replay, "private-other")
+				require.Equal(t, VerdictFail, got.Verdict)
+				require.True(t, replay.Matched)
+				prefix := "submit " + choice
+				require.Equal(t, []string{"", "submit", prefix, prefix + " recover", prefix + " recover inspect-payment"}, calls)
+				for actual, want := range map[string]string{"private-original": VerdictPass, "": VerdictBlocked} {
+					replay = &PathSelection{Expected: &path}
+					got, calls = run(replay, actual)
+					require.Equal(t, want, got.Verdict)
+					require.Equal(t, "observation at step 3 changed", replay.Difference)
+					require.Equal(t, []string{"", "submit", prefix, prefix + " recover"}, calls)
+				}
+				preferred := &PathSelection{}
+				run(preferred, "private-other")
+				require.Equal(t, save.Saved, preferred.Saved)
+				sibling := &PathSelection{Number: 2 - number}
+				run(sibling, "private-other")
+				require.Equal(t, VerdictPass, sibling.Saved.Verdict)
+				require.NotEqual(t, choice, sibling.Saved.Actions[1])
+				missing := &PathSelection{Number: 1}
+				got, _ = run(missing, "")
+				require.Equal(t, VerdictBlocked, got.Verdict)
+				require.NotNil(t, missing.Saved)
+				require.NotEqual(t, choice, missing.Saved.Actions[1])
+				blocked := &PathSelection{Number: 2}
+				run(blocked, "")
+				require.Nil(t, blocked.Saved)
+				repaired := &PathSelection{Number: number + 1}
+				run(repaired, "private-original")
+				require.Equal(t, VerdictPass, repaired.Saved.Verdict)
+				replay = &PathSelection{Expected: repaired.Saved}
+				got, _ = run(replay, "private-original")
+				require.True(t, replay.Matched)
+				require.Equal(t, VerdictPass, got.Verdict)
+			})
 		}
 	}
 }

@@ -178,3 +178,29 @@ func notificationMatch(first *Notification, state Outbox) (string, string) {
 		return "matched", ""
 	}
 }
+
+func (r *Runner) notificationSnapshot(ctx context.Context) Outbox {
+	if r.ReadNotification == nil {
+		return Outbox{}
+	}
+	state, err := r.ReadNotification(ctx)
+	if err != nil || state.Pending < 0 || state.Delivered < 0 {
+		return Outbox{}
+	}
+	return state
+}
+
+func (r *Runner) branchNotification(ctx context.Context, target Outbox) (string, string) {
+	state := r.notificationSnapshot(ctx)
+	if target.Slot == 0 || target.Notification == nil || state.Slot == 0 || state.Definition != target.Definition {
+		return "unverified", VerdictBlocked
+	}
+	if state.Slot != target.Slot {
+		return "wrong order", VerdictFail
+	}
+	match, verdict := notificationMatch(target.Notification, state)
+	if match == "pending" {
+		return "unverified", VerdictBlocked
+	}
+	return match, verdict
+}

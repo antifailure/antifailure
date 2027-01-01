@@ -47,15 +47,21 @@ type PathSelection struct {
 	Saved        *CompletedPath
 	Difference   string
 	Matched      bool
+	completed    int
 	fingerprints map[string]string
 }
 
-func (p *PathSelection) visit(b branch, o observation, deliveries []uint16, step Step, verdict string, completed int, frontier []branch) []branch {
+func (p *PathSelection) visit(b branch, o observation, deliveries []uint16, step Step, verdict string, frontier []branch) []branch {
 	// Include the raw validated offers (even those filtered by the rules),
 	// delivery slots and the engine's reason, not just the terminal verdict.
 	data, _ := json.Marshal([]any{o, deliveries, step})
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	depth := len(b.path)
+	// A later successful inspection cannot repair an earlier write on this
+	// path. Only apply the verdict at an ending, never at an offered action.
+	if verdict == VerdictPass && b.notificationVerdict != "" {
+		verdict = b.notificationVerdict
+	}
 	if want := p.Expected; want != nil {
 		if depth >= len(want.Observations) || digest != want.Observations[depth] {
 			p.Difference = fmt.Sprintf("observation at step %d changed", depth)
@@ -84,8 +90,9 @@ func (p *PathSelection) visit(b branch, o observation, deliveries []uint16, step
 	if verdict != VerdictFail && (verdict != VerdictPass || depth == 0) {
 		return frontier
 	}
+	p.completed++
 	if p.Number > 0 {
-		if completed != p.Number {
+		if p.completed != p.Number {
 			return frontier
 		}
 	} else if p.Saved != nil && (p.Saved.Verdict == VerdictFail || verdict != VerdictFail) {
