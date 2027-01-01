@@ -750,16 +750,9 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			report = &TestReport{}
 			return nil
 		}
-		// Around the workflows and nothing else, so that what is seen was done
-		// by them.
-		if opts.Alternatives && localJourneys(o.opts.Manifest, status.URL) {
-			for i, w := range workflows {
-				workflows[i].Alternatives = visitorJourney(o.opts.Manifest, w)
-			}
-		}
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
-		r, err := o.driveRunner(ctx, runnerJob{
+		r, err := o.driveTasks(ctx, runnerJob{
 			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
@@ -769,11 +762,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
 			Concurrency: opts.Concurrency,
 			LiveSocket:  opts.LiveSocket,
-		})
+		}, opts.Alternatives)
 		report = r
-		if err == nil {
-			o.followJourneys(ctx, status.URL, workflows, r)
-		}
 		return err
 	})
 	if err != nil {

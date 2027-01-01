@@ -49,8 +49,9 @@ An error can lead to query checks and a fresh run of command checks.
 The report shows which choice led to which reply, not page contents.
 
 This applies to signed-out web tasks on a new local copy with outside calls
-blocked or mocked, without concurrent load. It skips hosted databases and
-additional data stores. The engine makes at most eight extra reads in three
+blocked or mocked, without concurrent load. It accepts no database or the default
+local Docker database. A configured source, hosted database or extra store
+skips the alternatives. The report notes the skip, not a pass. The engine makes at most eight extra reads in three
 seconds across the run, within the remaining task budgets. These are
 anonymous HTTP reads, not browser clicks: no cookies, scripts or redirects.
 Only the first 64 KiB of each reply can supply more links.

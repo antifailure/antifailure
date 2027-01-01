@@ -29,10 +29,18 @@ var (
 )
 
 func localJourneys(m *schema.Manifest, base string) bool {
-	if !localCopy.MatchString(base) || len(m.Datastores) > 0 ||
+	if !localCopy.MatchString(base) || len(m.Datastores) > 1 ||
 		m.Runtime != nil && m.Runtime.Provider != "" && m.Runtime.Provider != schema.RuntimeLocal ||
-		m.Database != nil && m.Database.Provider != "" && m.Database.Provider != schema.DBDocker {
+		m.Database != nil && (m.Database.SourceURLEnv != "" || m.HasPostgres() && m.Database.Provider != "" && m.Database.Provider != schema.DBDocker) {
 		return false
+	}
+	// The loader adds one primary entry even for an empty Docker database.
+	if len(m.Datastores) == 1 {
+		d := m.Datastores[0]
+		if !m.HasPostgres() || d.Name != schema.PrimaryDatastore || d.Engine != "postgres" ||
+			d.Provider != string(schema.DBDocker) || d.Stance != schema.StanceGolden || d.SourceURLEnv != "" || d.From != "" {
+			return false
+		}
 	}
 	e := egressConfigOf(m)
 	if e.Default != "" && e.Default != schema.ModeBlock && e.Default != schema.ModeMock {
@@ -44,6 +52,19 @@ func localJourneys(m *schema.Manifest, base string) bool {
 		}
 	}
 	return true
+}
+
+func (o *Orchestrator) driveTasks(ctx context.Context, job runnerJob, alternatives bool) (*TestReport, error) {
+	m := o.opts.Manifest
+	local := alternatives && localJourneys(m, job.BaseURL)
+	for i, w := range job.Workflows {
+		job.Workflows[i].Alternatives = local && visitorJourney(m, w)
+	}
+	r, err := o.driveRunner(ctx, job)
+	if err == nil && alternatives {
+		o.followJourneys(ctx, job.BaseURL, job.Workflows, r)
+	}
+	return r, err
 }
 
 func visitorJourney(m *schema.Manifest, w workflowDoc) bool {
@@ -88,6 +109,9 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 		}
 	}
 	r.Journeys = nil
+	if len(allowed) == 0 && slices.ContainsFunc(workflows, func(w workflowDoc) bool { return visitorJourney(o.opts.Manifest, w) }) {
+		r.Notes = append(r.Notes, "Skipped alternative views. They need a local copy without a source database or extra stores. Outside calls must be blocked or mocked.")
+	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

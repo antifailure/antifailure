@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -87,6 +90,13 @@ func TestJourneyEligibility(t *testing.T) {
 	const base = "http://127.0.0.1:9000"
 	require.True(t, localJourneys(m, base))
 	require.False(t, localJourneys(m, "https://example.test"))
+	db := guideManifest(t, "")
+	require.Len(t, db.Datastores, 1)
+	db.Datastores[0].SourceURLEnv = "SOURCE"
+	require.False(t, localJourneys(db, base))
+	db.Datastores[0].SourceURLEnv = ""
+	db.Datastores = append(db.Datastores, schema.Datastore{Name: "cache"})
+	require.False(t, localJourneys(db, base))
 	m.Egress.Rules[0].Mode = schema.ModeAllow
 	require.False(t, localJourneys(m, base))
 	m.Personas = []schema.Persona{{Name: "visitor", Login: schema.LoginNone}}
@@ -95,35 +105,87 @@ func TestJourneyEligibility(t *testing.T) {
 	require.False(t, visitorJourney(m, workflowDoc{Persona: "visitor", StartPath: "/reports"}))
 }
 
+func guideManifest(t *testing.T, database string) *schema.Manifest {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "antifailure.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`version: 1
+name: guide
+services:
+  - name: web
+    port: 3000
+egress:
+  default: block
+personas:
+  - name: visitor
+    email: visitor@example.test
+    login: none
+workflows:
+  - name: guide
+    description: View Maps or Places.
+    persona: visitor
+    start_path: /guide
+    expect: ['"Map ready"']
+load:
+  safe_routes: ['GET /guide/*']
+  unsafe_routes: ['GET /guide/lakes']
+`+database), 0600))
+	m, err := manifest.Load(path)
+	require.NoError(t, err)
+	return m
+}
+
 func TestJourneyFromBrowserToNewView(t *testing.T) {
-	runner := requireRunner(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		switch r.URL.Path {
-		case "/guide":
-			fmt.Fprint(w, `<nav><a href="/guide/maps">Maps</a><a href="/guide/places">Places</a></nav>`)
-		case "/guide/maps":
-			fmt.Fprint(w, "<h1>Map ready</h1>")
-		case "/guide/places":
-			fmt.Fprint(w, `<nav><a href="/guide/gardens">Gardens</a><a href="/guide/lakes">Lakes</a></nav>`)
-		case "/guide/gardens":
-			w.WriteHeader(http.StatusServiceUnavailable)
-		default:
-			t.Errorf("unexpected request: %s", r.URL.Path)
-		}
-	}))
-	defer server.Close()
-	m := &schema.Manifest{Name: "guide", Workflows: []schema.Workflow{{Name: "guide", Description: "View Maps or Places.", StartPath: "/guide", Expect: []string{`"Map ready"`}}},
-		Load: &schema.Load{SafeRoutes: []string{"GET /guide/*"}, UnsafeRoutes: []string{"GET /guide/lakes"}}}
-	o := orchestratorFor(t, t.TempDir(), m)
-	job := openingJob(t, o, server.URL)
-	job.Workflows[0].Alternatives = localJourneys(m, server.URL) && visitorJourney(m, job.Workflows[0])
-	raw, err := o.invokeRunner(t.Context(), runner, job)
-	require.NoError(t, err)
-	report, err := decodeTestReport(raw)
-	require.NoError(t, err)
-	require.Equal(t, []string{"places"}, report.Results[0].Alternatives, string(raw))
-	o.followJourneys(t.Context(), server.URL, job.Workflows, report)
-	require.Equal(t, []Journey{{1, 0, 200}, {1, 1, 503}}, report.Journeys)
-	require.Equal(t, []ServerError{{Page: "/guide/gardens", Status: 503}}, report.Results[0].ServerErrors)
+	for _, tc := range []struct {
+		name, database string
+		allowed        bool
+	}{
+		{"default", "", true},
+		{"no database", "database: {provider: none}", true},
+		{"source configured", "database: {source_url_env: SAMPLE_SOURCE}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := guideManifest(t, tc.database)
+			runner := requireRunner(t)
+			var mu sync.Mutex
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/html")
+				switch r.URL.Path {
+				case "/guide":
+					fmt.Fprint(w, `<nav><a href="/guide/maps">Maps</a><a href="/guide/places">Places</a></nav>`)
+				case "/guide/maps":
+					fmt.Fprint(w, "<h1>Map ready</h1>")
+				case "/guide/places":
+					fmt.Fprint(w, `<nav><a href="/guide/gardens">Gardens</a><a href="/guide/lakes">Lakes</a></nav>`)
+				case "/guide/gardens":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+			o := orchestratorFor(t, t.TempDir(), m)
+			job := runnerJob{Runner: runner, BaseURL: server.URL, Artifacts: filepath.Join(t.TempDir(), "artifacts"), WorkDir: o.opts.Root, Workflows: o.workflowDocs(nil), Personas: o.personaDocs(nil), Attempts: 1, Headless: true}
+			report, err := o.driveTasks(t.Context(), job, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, report.Passed)
+			require.Equal(t, "pass", report.Results[0].Outcome.Verdict)
+			mu.Lock()
+			defer mu.Unlock()
+			t.Logf("requests: %v; alternatives: %v", paths, report.Journeys)
+			if !tc.allowed {
+				require.Empty(t, report.Journeys)
+				require.NotEmpty(t, report.Notes)
+				require.Contains(t, report.Notes[len(report.Notes)-1], "Skipped alternative views")
+				require.Equal(t, []string{"/guide", "/guide/maps"}, paths)
+				return
+			}
+			require.Equal(t, []string{"/guide", "/guide/maps", "/guide/places", "/guide/gardens"}, paths)
+			require.Equal(t, []Journey{{1, 0, 200}, {1, 1, 503}}, report.Journeys)
+			require.Equal(t, []ServerError{{Page: "/guide/gardens", Status: 503}}, report.Results[0].ServerErrors)
+		})
+	}
 }
