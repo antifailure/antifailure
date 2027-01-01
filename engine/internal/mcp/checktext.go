@@ -248,7 +248,8 @@ func checkFindingText(f report.Finding) ruleText {
 }
 
 // placeOf is where a finding is. A route or a file is accepted only from the
-// families whose place is one. For every other rule it has to be a list of names.
+// families whose place is one. For every other rule it has to be a name, or a list where
+// the rule joins several places.
 func placeOf(rule, where string) string {
 	if rule == gate.RuleMigrationFailed {
 		return matching(migrationLocation, where)
@@ -260,12 +261,13 @@ func placeOf(rule, where string) string {
 		return ""
 	}
 	where = resultRedactor.String(where)
-	if strings.HasPrefix(rule, "ui.") || strings.HasPrefix(rule, security.Prefix()) || strings.HasPrefix(rule, "review.") {
+	if strings.HasPrefix(rule, "ui.") || strings.HasPrefix(rule, "review.") ||
+		strings.HasPrefix(rule, security.Prefix()) && !namesATable(rule) {
 		if at := matching(routePattern, where); at != "" {
 			return at
 		}
 	}
-	at, _ := safeIdentifierList(where)
+	at, _ := safeWhere(rule, where)
 	return at
 }
 
