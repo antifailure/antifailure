@@ -347,6 +347,9 @@ outside state. Each new process checks all earlier observations on its
 own path. A difference blocks that path. A saved failure still counts.
 The timeline says how many prefixes were restored. Completed paths include
 the restored paths. Started calls count only the current invocation.
+New checkpoints also retain the synthetic delivery slots. The first
+run after upgrading from a checkpoint format that omitted those slots
+starts the journey again, including completed siblings.
 
 Each invocation can make 64 new calls. A journey with 73 prefixes needs
 two invocations, with nine new calls on the second. At 256 total prefixes
