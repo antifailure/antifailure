@@ -50,6 +50,7 @@ const (
 
 // CheckSummary contains no command output, row values or browser text.
 type CheckSummary struct {
+	History        report.History    `json:"-"`
 	AgentRunID     string            `json:"-"`
 	URL            string            `json:"-"`
 	Attempts       int               `json:"attempts"`

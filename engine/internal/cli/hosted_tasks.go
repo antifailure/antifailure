@@ -117,7 +117,16 @@ func taskSummary(run report.Run) *workload.CheckSummary {
 	if verdict == report.VerdictPass && (len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared) {
 		verdict = report.VerdictBlocked
 	}
-	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict}
+	// Use the same keys as merge checks without sending findings, logs or rows.
+	observations := report.Run{Checks: run.Checks, Workflows: run.Workflows, Invariants: run.Invariants, Stopped: run.Stopped, Skipped: run.Skipped}
+	history := observations.History(report.HistoryOptions{})
+	for i := range history.Checks {
+		history.Checks[i].Reason = ""
+	}
+	if len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared {
+		history.Complete = false
+	}
+	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict, History: history}
 	s.Detail = fmt.Sprintf("Scope: %s. Tasks: %d. Checks: %d. Data rules: %d. Decisions: %d.", run.Scope, len(run.Workflows), len(run.Checks), len(run.Invariants), len(run.Decisions))
 	if verdict != report.VerdictPass {
 		for _, c := range run.Checks {

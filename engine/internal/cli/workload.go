@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -180,7 +181,14 @@ When there is none, it starts one and removes it at the end.`),
 			// non-zero exit, cannot be the reason a run reads as abandoned.
 			reporter.Finish(cmd.Context(), res)
 			if res.Check != nil {
-				o.ReportTaskPlan(cmd.Context(), res.Check.AgentRunID, taskScopeLabel(res.Check.Scope, plan.Select), res.Verdict, res.Check.Detail, res.StartedAt)
+				c := res.Check
+				if res.State != workload.StateSucceeded {
+					c.History.Complete = false
+				}
+				o.ReportTaskPlan(cmd.Context(), env.TaskPlan{
+					ID: c.AgentRunID, Scope: taskScopeLabel(c.Scope, plan.Select), Verdict: res.Verdict, Summary: c.Detail, Started: res.StartedAt, History: c.History,
+					Repeat: repeatTasks(c.Scope, plan.Select),
+				})
 			}
 
 			if writeErr := writeWorkloadResult(e, res, result); writeErr != nil {
@@ -775,6 +783,22 @@ func numberOf(v *float64) string {
 		return "none"
 	}
 	return fmt.Sprintf("%.3g", *v)
+}
+
+func repeatTasks(scope string, names []string) string {
+	choice := "This change"
+	switch {
+	case len(names) > 0:
+		choice = "Named tasks or checks and enter " + strings.Join(names, ", ")
+	case scope == "app":
+		choice = "Whole app"
+	case strings.HasPrefix(scope, "feature:"):
+		choice = "One feature and enter " + strings.TrimPrefix(scope, "feature:")
+	}
+	if len(choice) > 1024 {
+		choice = "the same selection as the original run (too long to list here)"
+	}
+	return "In Runs, start Tasks on the same app copy. Choose " + choice + "."
 }
 
 // Alerts match the workflow name. A narrower pass cannot clear a broader
