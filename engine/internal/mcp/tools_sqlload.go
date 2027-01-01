@@ -93,6 +93,8 @@ type sqlWorkloadRequest struct {
 	Seed         int64
 	// Only narrows the mix to these transaction names. Empty means all.
 	Only []string
+	// Compare runs the SQL workload against both this branch and its base branch.
+	Compare bool
 }
 
 // sqlWorkloadOutcome is what the workload measured, with the two thresholds it
@@ -102,8 +104,9 @@ type sqlWorkloadRequest struct {
 // so the result reports each measurement next to the limit it was judged by
 // instead of leaving a caller to guess which manifest produced the verdict.
 type sqlWorkloadOutcome struct {
-	Result *sqlload.Result
-	Plan   *env.SQLLoadPlan
+	Result  *sqlload.Result
+	Plan    *env.SQLLoadPlan
+	Compare *sqlComparison
 	// MeanIncrease and ErrorRate are the manifest's load.sql thresholds.
 	// Zero means the manifest sets none, which is stated in the result rather
 	// than reported as a threshold of zero.
@@ -134,7 +137,9 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 			"Recorded queries have no values, so it generates values of the right type. " +
 			"Writes are refused unless antifailure.yaml allows them. It never touches " +
 			"production. Needs a running app copy and a load.sql block. Without them it " +
-			"reports INCONCLUSIVE, which says nothing about your change. If you edited " +
+			"reports INCONCLUSIVE, which says nothing about your change. Set compare to " +
+			"true to run the same SQL workload against this branch and its base branch " +
+			"in turns (needs load.comparison in antifailure.yaml). If you edited " +
 			"the code, it first rebuilds the services that changed and keeps the " +
 			"database. It runs for the duration you choose, so it returns a run_id at " +
 			"once. Poll it with get_rehearsal_run.",
@@ -175,6 +180,14 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 					Description: "Optional. Run only these transactions, by their names in load.sql. Leave " +
 						"it out to run the whole mix, which is closer to production.",
 					Items: nameSchema("The transaction's name, such as \"checkout\"."),
+				},
+				"compare": {
+					Type: "boolean",
+					Description: "Optional. Run the same SQL workload against this branch and its base branch " +
+						"in turns, and compare their transaction latency, throughput and error rates. " +
+						"Both sides branch the same masked database snapshot. It starts what is not " +
+						"running and deletes the base branch's app copy again. Allow several minutes. " +
+						"Needs load.comparison in antifailure.yaml.",
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
@@ -250,6 +263,17 @@ func readSQLWorkloadRequest(args map[string]any) (sqlWorkloadRequest, *Fault) {
 		return req, fault
 	}
 	req.Only = names
+	if raw, present := args["compare"]; present {
+		v, ok := raw.(bool)
+		if !ok {
+			return req, fieldFault(FaultInvalidArgument, "compare", "This field must be true or false.")
+		}
+		req.Compare = v
+	}
+	if req.Compare && len(req.Only) > 0 {
+		return req, fieldFault(FaultInvalidArgument, "transaction_names",
+			"transaction_names cannot be combined with compare: true; comparison runs the full load.sql mix on both sides.")
+	}
 	return req, nil
 }
 
@@ -294,6 +318,9 @@ func runSQLWorkload(
 
 	out, err := send(ctx, req)
 	if err != nil {
+		if req.Compare {
+			return "", nil, sqlCompareFault(err)
+		}
 		// Nothing was measured, so this says nothing about how the change
 		// behaves under concurrency. Reporting a pass because no threshold was
 		// crossed would be reporting an experiment that did not happen as one
@@ -308,6 +335,12 @@ func runSQLWorkload(
 			Retryable: true,
 			wrapped:   err,
 		}
+	}
+
+	if req.Compare && out.Compare != nil {
+		eng.Phase(ctx, runID, "comparing SQL performance against the base branch")
+		native, body := describeSQLComparison(out.Compare, hypothesis)
+		return native, body, nil
 	}
 
 	eng.Phase(ctx, runID, "comparing the SQL load with the limits")
@@ -979,9 +1012,21 @@ func sqlLoadOptions(req sqlWorkloadRequest) env.SQLLoadOptions {
 func (f *orchestratorFactory) sendSQLWorkload(
 	ctx context.Context, req sqlWorkloadRequest,
 ) (sqlWorkloadOutcome, error) {
-	o, err := f.current(ctx)
+	get := f.current
+	if req.Compare {
+		// LoadCompare brings up both sides itself.
+		get = func(context.Context, ...refusal) (*env.Orchestrator, error) { return f.build() }
+	}
+	o, err := get(ctx)
 	if err != nil {
 		return sqlWorkloadOutcome{}, err
+	}
+	if req.Compare {
+		comp, err := f.compareSQL(ctx, o, req)
+		if err != nil {
+			return sqlWorkloadOutcome{}, err
+		}
+		return sqlWorkloadOutcome{Compare: comp}, nil
 	}
 	meanIncrease, errorRate := o.SQLThresholds()
 
