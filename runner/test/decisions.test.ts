@@ -97,7 +97,7 @@ test('a new run compares reasons and stops before a changed action without savin
   saved.reply('GET', 'http://localhost:3000/profile?private', 200);
   assert.ok(saved.choose(fill));
   assert.doesNotMatch(JSON.stringify(saved.events), /private|secret|profile/);
-  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { value: 'new' }]) {
+  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { formIndex: 2 }, { value: 'new' }]) {
     const fresh = new DecisionPath(saved.events);
     assert.ok(fresh.begin(task, 1));
     fresh.reply('GET', 'http://localhost:5000/profile', 200);
@@ -211,4 +211,29 @@ test('serial reads cannot change order and the first mismatch stops later choice
   assert.equal(replay.begin(task, 2), false);
   assert.equal(replay.events.length, 1);
   assert.match(replay.events[0]!, /^reply GET 204 /);
+});
+
+test('replay stops before filling a different form with the same field label', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  assert.ok(saved.choose(fill));
+  assert.equal(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }), false);
+});
+
+test('a legacy POST compares the route while new recordings also compare submitted presence', () => {
+  const url = 'https://example.test/apply';
+  const original = new DecisionPath();
+  original.reply('POST', url, 200);
+  const replay = new DecisionPath(original.events);
+  replay.reply('POST', url, 200, undefined, 0, [true]);
+  assert.equal(replay.different, false);
+  const moved = new DecisionPath(original.events);
+  moved.reply('POST', url + '/other', 200, undefined, 0, [true]);
+  assert.equal(moved.different, true);
+  const saved = new DecisionPath();
+  saved.reply('POST', url, 200, undefined, 0, [true]);
+  assert.match(saved.events[0]!, / presence [a-f0-9]{64}$/);
+  const cleared = new DecisionPath(saved.events);
+  cleared.reply('POST', url, 200, undefined, 0, [false]);
+  assert.equal(cleared.different, true);
 });

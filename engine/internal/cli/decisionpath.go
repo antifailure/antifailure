@@ -48,7 +48,8 @@ const digest = "[a-f0-9]{64}"
 
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
-	"|option " + digest +
+	"|reply POST [1-5][0-9]{2} " + digest + " presence " + digest +
+	"|ownership-unrecorded|option " + digest +
 	"|(platform( (goal|choice|result|setup|appium-unavailable|missing-control))?|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
@@ -173,6 +174,13 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source := out.Run.EvidenceSource()
 	if got.PlatformCallsUnobserved {
 		source = strings.TrimSpace(source + " Limited replay of observed UI decisions. Outside calls from the platform app were unobserved.")
+	}
+	if out.Run.Exploration != nil {
+		source = strings.TrimSpace(source + " Browser exploration can stop when goal words appear. Untried choices remain unchecked.")
+	}
+	if slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) ||
+		slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) {
+		source = strings.TrimSpace(source + " Each platform goal authorizes one input. Other visible choices remain outside that goal.")
 	}
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
@@ -437,6 +445,26 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
+var deliveryExit = regexp.MustCompile(`(?:^|, )the delivery command exited with status (-?[0-9]{1,3})(?:,| |$)`)
+
+func deliveryObservation(reason string) string {
+	switch reason {
+	case "the delivery command did not start (blocked)":
+		return "did not start"
+	case "the delivery command did not confirm completion (blocked)":
+		return "completion unconfirmed"
+	case "the delivery command timed out (fail)":
+		return "timed out"
+	}
+	if match := deliveryExit.FindStringSubmatch(reason); match != nil {
+		return "exit status " + match[1]
+	}
+	if counts := outboxCounts.FindStringSubmatch(reason); counts != nil {
+		return counts[1]
+	}
+	return ""
+}
+
 var outboxView = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} pending=[0-9]{1,19} delivered=[0-9]{1,19} view=([a-f0-9]{64})(?:,| )`)
 
 var outboxCounts = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} (pending=[0-9]{1,19} delivered=[0-9]{1,19})(?:,| )`)
@@ -484,9 +512,6 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
 		}
-		if strings.HasPrefix(after.Why, "the delivery command did not start") {
-			return fmt.Sprintf("delivery worker at follow-up %d did not start", i+1)
-		}
 		oldView, newView := outboxView.FindStringSubmatch(before.Why), outboxView.FindStringSubmatch(after.Why)
 		if oldView != nil && newView != nil && oldView[1] != newView[1] {
 			return fmt.Sprintf("PostgreSQL delivery view definition changed at follow-up %d", i+1)
@@ -497,6 +522,10 @@ func (f decisionFile) difference(g decisionFile) string {
 		}
 		worker := strings.HasSuffix(after.Action, ": inspect-worker") || strings.HasSuffix(after.Action, " / inspect-worker")
 		if before.Action == after.Action && worker {
+			expected, actual := deliveryObservation(before.Why), deliveryObservation(after.Why)
+			if expected != "" && actual != "" && expected != actual {
+				return fmt.Sprintf("delivery worker at follow-up %d: expected %s, got %s", i+1, expected, actual)
+			}
 			oldFact, newFact := workerFact.FindStringSubmatch(before.Why), workerFact.FindStringSubmatch(after.Why)
 			if oldFact != nil && newFact != nil {
 				var details []string
@@ -562,6 +591,17 @@ func firstEvent(name string, a, b []string) string {
 				}
 				if strings.HasPrefix(a[i], "screen ") && strings.HasPrefix(b[i], "screen ") {
 					return fmt.Sprintf("browser event %d: observed screen changed during exploration", i+1)
+				}
+				if b[i] == "ownership-unrecorded" {
+					return fmt.Sprintf("browser event %d: saved field has no form owner. Save new decisions on the original checkout before comparing", i+1)
+				}
+				oldRoute, _, oldPresence := strings.Cut(a[i], " presence ")
+				newRoute, _, newPresence := strings.Cut(b[i], " presence ")
+				if oldPresence && newPresence && oldRoute == newRoute {
+					return fmt.Sprintf("browser event %d: submitted field presence changed after POST (empty or nonempty in submission order)", i+1)
+				}
+				if !oldPresence && newPresence && strings.HasPrefix(a[i], "reply POST ") {
+					return fmt.Sprintf("browser event %d: older POST recording cannot separate destination and field changes. Save new decisions on the original checkout", i+1)
 				}
 				show := func(s string) string { return regexp.MustCompile(digest).ReplaceAllString(s, "[target]") }
 				if show(a[i]) != show(b[i]) {

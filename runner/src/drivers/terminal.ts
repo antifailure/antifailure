@@ -927,6 +927,10 @@ async function driveOnAScreen(
   let ranOutOfTime = false;
   let stepsSent = false;
   const key = workflow.control ? menuKey(screen.screen(), workflow.control) : undefined;
+  if (key) {
+    const choices = screen.screen().split('\n').filter(line => /^[1-9]\. .+/.test(line.trim())).length;
+    if (choices > 1) record(`Other menu entries outside this goal: ${choices - 1}.`, 'note');
+  }
   const input = workflow.control ? (key ? [key] : []) : workflow.input ?? [];
   for (const entry of input) {
     if (Date.now() >= deadline) {

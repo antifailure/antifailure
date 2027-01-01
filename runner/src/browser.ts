@@ -20,7 +20,7 @@ import { applySessionBundle } from './sessionstore.ts';
 import { buttonsBeside, canBeSeen, FIELDS, findField, formOf, nameOf, onField, readFields } from './fields.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { MACHINE, PageLost, isNetworkChanged, retryNetworkChange } from './navigate.ts';
-import { ReachedLog, reduceURL } from './observe.ts';
+import { looksMinted, ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
@@ -575,7 +575,7 @@ export class Session {
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string, unique: boolean) => boolean;
     readonly onWrite?: () => void;
-    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number) => void;
+    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number, filled?: readonly boolean[]) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -742,7 +742,18 @@ export class Session {
         // A write flushes earlier replies but does not separate two
         // outstanding reads whose replies both arrive after it.
         if (r.request().method() === 'GET') batch++;
-        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url(), started.get(r.request()) ?? batch);
+        const request = r.request();
+        const type = request.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
+        // Observe what left the page after submit handlers ran. Neither
+        // field names nor their contents cross the decision boundary.
+        let filled: boolean[] | undefined;
+        if (type === 'application/x-www-form-urlencoded' && request.method() === 'POST') {
+          const body = request.postData();
+          if (body !== null && body.length <= 65536) {
+            filled = Array.from(new URLSearchParams(body).values(), value => value.length > 0);
+          }
+        }
+        options.reply(request.method(), r.url(), r.status(), request.redirectedFrom()?.url(), started.get(request) ?? batch, filled);
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
@@ -1334,7 +1345,7 @@ export class Session {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
+      const submitForms = new Map<string, { index: number; owner: string; skipsValidation: boolean }>();
       const navigation: { name: string; path: string }[] = [];
       const links = new Map<string, string>();
       const also = new Map<string, string[]>();
@@ -1358,8 +1369,12 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
+          const index = Array.from(document.forms).indexOf(el.form);
+          const id = el.form.id;
+          const unique = id && Array.from(document.forms).filter(form => form.id === id).length === 1;
           submitForms.set(name, {
-            index: Array.from(document.forms).indexOf(el.form),
+            owner: unique ? 'id:' + id : 'index:' + index,
+            index,
             skipsValidation: el.formNoValidate || el.form.noValidate,
           });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
@@ -1436,7 +1451,11 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
-      submitForms: interactive.submitForms,
+      submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) => {
+        const owner = form.owner?.startsWith('id:') && !looksMinted(form.owner.slice(3))
+          ? form.owner : 'index:' + form.index;
+        return [name, { ...form, owner: createHash('sha256').update(owner).digest('hex') }];
+      })),
       ...((this.#lastStatus ?? 0) >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, url)
         ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>

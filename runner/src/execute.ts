@@ -872,11 +872,11 @@ async function attemptOnce(
       case 'fill':
         job.complete?.typed?.(action.value);
         await page.fill(action.field, action.value, action.formIndex);
-        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
+        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'fill');
         break;
       case 'check':
         await page.check(action.field, action.formIndex);
-        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
+        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'check');
         break;
       case 'click':
         await page.click(action.control, action.linkOnly);

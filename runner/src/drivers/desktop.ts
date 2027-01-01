@@ -307,10 +307,22 @@ async function attemptOnce(
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
+    if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(workflow.control)) {
+      record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+    }
     if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
     const action = workflow.control
       ? goalChoice(workflow.control, snapshot, history)
       : await planner.next(workflow, snapshot, history);
+    // The opening screen can load before its controls. Wait before
+    // recording an unavailable choice so replay observes the settled screen.
+    if (!action || (action.kind === 'stuck' && action.missingControl)) {
+      const settled = await patience.beforeVerdict(read, snapshot);
+      if (settled.changed && settled.still) {
+        snapshot = settled.snapshot;
+        continue;
+      }
+    }
     if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
       job.path?.platform('desktop', 'choice', snapshot.controls, 'unavailable');
       return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };

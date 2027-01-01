@@ -618,11 +618,11 @@ test('a missing Continue to review your order never selects Continue', async () 
   assert.equal((await next(task, page({ controls: ['Continue'] }))).kind, 'stuck');
 });
 
-test('a custom validated submit uses the supplied answers for its own form', async () => {
-  const task = { ...review, description: 'Press Send application.', answers: { Email: 'a@example.test' } };
+test('a draft uses only the supplied answers for its own form', async () => {
+  const task = { ...review, description: 'Press Save draft.', answers: { Email: 'a@example.test' } };
   const screen = page({
-    controls: ['Send application'], submits: ['Send application'],
-    submitForms: { 'Send application': { index: 1, skipsValidation: true } },
+    controls: ['Save draft'], submits: ['Save draft'],
+    submitForms: { 'Save draft': { index: 1, skipsValidation: true } },
     fields: [
       { name: 'Phone', type: 'text', formIndex: 1, required: true, filled: false },
       { name: 'Resume', type: 'file', formIndex: 1, required: true, filled: false },
@@ -635,5 +635,20 @@ test('a custom validated submit uses the supplied answers for its own form', asy
     assert.equal(fill.value, 'a@example.test');
     assert.equal(fill.formIndex, 1);
   }
+  assert.equal((await next(task, screen, [fill])).kind, 'click');
+});
+
+test('custom validation keeps required answers and lets the application decide on uploads', async () => {
+  const task = { ...review, description: 'Press Send application.' };
+  const screen = page({
+    controls: ['Send application'], submits: ['Send application'],
+    submitForms: { 'Send application': { index: 0, skipsValidation: true } },
+    fields: [
+      { name: 'Resume', type: 'file', formIndex: 0, required: true, filled: false },
+      { name: 'Email', type: 'email', formIndex: 0, required: true, filled: false },
+    ],
+  });
+  const fill = await next(task, screen);
+  assert.equal(fill.kind, 'fill');
   assert.equal((await next(task, screen, [fill])).kind, 'click');
 });

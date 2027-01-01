@@ -416,7 +416,11 @@ export class Explorer {
   }
 
   get findings(): readonly Finding[] { return this.#findings; }
-  get missing(): readonly string[] { return this.#missing; }
+  get missing(): readonly string[] {
+    const left = this.#visited.reduce((total, url) => total + this.#candidates(url).length, 0);
+    if (!left) return this.#missing;
+    return [...this.#missing, `Visible choices left untried across visited pages: ${left}.`];
+  }
   get visited(): readonly string[] { return this.#visited.map((u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
 
@@ -1167,7 +1171,9 @@ export async function pursue(
     if (await left(await address(), lastURL)) continue;
     const before = step === 0 ? await settled(await surface.snapshot()) : await surface.snapshot();
     if (await left(before.url, lastURL)) continue;
-    if (step === 0 && path && !path.screen(before)) break;
+    if (step === 0 && path && !path.screen(before)) {
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Opening screen differs from the saved exploration.' };
+    }
     lastURL = before.url;
     if (step === 0) explorer.answered(before, step);
     explorer.lacks(elsewhere().lacking);
@@ -1191,6 +1197,7 @@ export async function pursue(
     }
 
     if (move.kind === 'click' && !uniqueControl(before, anchor(move.control))) {
+      explorer.forget(move, before.url);
       const blocked = 'No unique control for the selected action.';
       record(blocked, before.url);
       return { explorer, steps, journey, taken: step, lastURL, blocked };
@@ -1206,7 +1213,10 @@ export async function pursue(
       continue;
     }
 
-    if (path && move.kind !== 'goto' && !path.discover(move.kind, move.kind === 'click' ? move.control : move.field)) break;
+    if (path && move.kind !== 'goto' && !path.discover(move.kind, move.kind === 'click' ? move.control : move.field)) {
+      explorer.forget(move, before.url);
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Selected action differs from the saved exploration.' };
+    }
     const windows = elsewhere().windows;
     const at = clock.monotonicMs();
     const control = move.kind === 'click' ? move.control : undefined;
@@ -1249,7 +1259,9 @@ export async function pursue(
     const after = await settled(read);
     if (await left(after.url, before.url, control)) continue;
     explorer.lacks(elsewhere().lacking);
-    if (path && !path.screen(after)) break;
+    if (path && !path.screen(after)) {
+      return { explorer, steps, journey, taken: step + 1, lastURL: after.url, blocked: 'Result screen differs from the saved exploration.' };
+    }
     explorer.answered(after, step, control);
     explorer.settle(move, before, after, took, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;

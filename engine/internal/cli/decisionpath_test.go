@@ -280,7 +280,10 @@ func TestOutboxCountsReplay(t *testing.T) {
 	before := trace("pending=0 delivered=1")
 	missing := trace("")
 	missing.Follow[0].Why = "the delivery command did not start (blocked)"
-	require.Equal(t, "delivery worker at follow-up 1 did not start", before.difference(missing))
+	require.Equal(t, "delivery worker at follow-up 1: expected pending=0 delivered=1, got did not start", before.difference(missing))
+	started := trace("pending=1 delivered=0, the delivery command exited with status 127")
+	require.Equal(t, "delivery worker at follow-up 1: expected did not start, got exit status 127", missing.difference(started))
+	require.Equal(t, "delivery worker at follow-up 1: expected exit status 127, got did not start", started.difference(missing))
 	for _, counts := range []string{"pending=0 delivered=0", "pending=2 delivered=1"} {
 		require.Equal(t, "PostgreSQL view at follow-up 1: expected pending=0 delivered=1, got "+counts, before.difference(trace(counts)))
 	}
@@ -301,4 +304,15 @@ func TestMissingOpeningControlDifference(t *testing.T) {
 	missing := []string{goal, "platform missing-control " + pathID("missing")}
 	require.Equal(t, "platform event 2: configured goal 1, opening control missing or ambiguous before click", firstEvent("browser", healthy, missing))
 	require.Contains(t, firstEvent("browser", missing, healthy), "opening control now available")
+}
+
+func TestSubmissionEvidenceDifference(t *testing.T) {
+	base := "reply POST 200 " + pathID("route") + " presence "
+	a := []string{"task " + pathID("task") + " attempt 1", base + pathID("filled")}
+	b := []string{a[0], base + pathID("empty")}
+	require.True(t, validBrowser(a))
+	require.Contains(t, firstEvent("browser", a, b), "submitted field presence changed")
+	b[1] = "ownership-unrecorded"
+	require.True(t, validBrowser(b))
+	require.Contains(t, firstEvent("browser", a, b), "Save new decisions")
 }

@@ -285,11 +285,23 @@ async function runOneMobile(
           choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
+      if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(workflow.control)) {
+        record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+      }
       if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
       const action = workflow.control ? goalChoice(workflow.control, snapshot, history)
         : choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history);
+      // The opening screen can load before its controls. Wait before
+      // recording an unavailable choice so replay observes the settled screen.
+      if (!action || (action.kind === 'stuck' && action.missingControl)) {
+        const settled = await patience.beforeVerdict(read, snapshot);
+        if (settled.changed && settled.still) {
+          snapshot = settled.snapshot;
+          continue;
+        }
+      }
       if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
         job.path?.platform(platform.surface, 'choice', snapshot.controls, 'unavailable');
         stopped = { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };

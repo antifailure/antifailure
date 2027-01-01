@@ -290,7 +290,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
   const arrives = new Site({
     '/': { title: 'Home', text: 'Home.', controls: ['Plans'], links: { Plans: '/plans' } },
     '/plans': {
-      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.',
+      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.', controls: ['Delivery'],
     },
   }, clock);
 
@@ -300,6 +300,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
 
   const reached = await pursue(goal(), arrives, clock);
   assert.equal(reached.explorer.reached, true);
+  assert.ok(reached.explorer.missing.includes('Visible choices left untried across visited pages: 1.'));
   assert.ok(!kinds(reached.explorer.findings).includes('goal_unreached'));
 });
 
@@ -1127,7 +1128,7 @@ test('discovery stops before input on a duplicate Pay label', async () => {
     let clicks = 0;
     site.click = async () => { clicks++; };
     const result = await pursue(goal(), site, clock, undefined, [], path);
-    if (duplicate && !path.different) {
+    if (duplicate) {
       assert.ok(result.blocked);
       assert.equal(result.taken, 0);
       assert.equal(result.explorer.reached, false);

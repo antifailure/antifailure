@@ -480,7 +480,12 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
       </header>
       <h1>Members</h1>
       <form><label>Email<input name="early"></label></form>
-      <form novalidate><label>Email<input name="chosen"></label></form>
+      <form id="123456789" novalidate><label>Email<input name="chosen"></label><button>Apply</button></form>
+      <form><div role="checkbox" aria-label="Agree" aria-checked="false"
+          onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">First</div></form>
+      <form><input type="checkbox" aria-hidden="true" aria-label="Agree">
+        <div role="checkbox" aria-label="Agree" aria-checked="false"
+          onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">Second</div></form>
       <button form="absent">Unbound</button>
       <form><button>Submit invitation</button></form>
       <a href="/invitations">Invitations</a>
@@ -496,10 +501,14 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
   try {
     await session.page().goto(`${baseURL}/`);
     const seen = await session.snapshot();
-    assert.deepEqual(seen.submits, ['Submit invitation']);
+    assert.deepEqual(seen.submits, ['Apply', 'Submit invitation']);
+    assert.equal(seen.submitForms?.Apply?.skipsValidation, true);
+    assert.equal(seen.submitForms?.Apply?.owner, (await import('node:crypto')).createHash('sha256').update('index:1').digest('hex'));
+    await session.page().check(/^Agree$/, 3);
+    assert.equal((await session.snapshot()).title, 'Second');
     await session.page().fill(/^Email$/, 'a@example.test', 1);
     const after = await session.snapshot();
-    assert.deepEqual(after.fields.map(field => field.filled), [false, true]);
+    assert.deepEqual(after.fields.filter(field => field.name === 'Email').map(field => field.filled), [false, true]);
     // Both halves, so a snapshot that offered nothing at all cannot pass.
     assert.ok(seen.controls.includes('Invitations'), `the visible link is missing from ${seen.controls.join(', ')}`);
     assert.ok(!seen.controls.includes('Open the menu'),
@@ -1808,6 +1817,15 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   assert.equal((await visit(undefined, 'Press Save draft.')).verdict, 'pass');
   assert.deepEqual(posts, ['/draft']);
   external = '';
+  choice = '<input name="profile" value="private-marker">' + pickup;
+  const filled = await visit();
+  assert.equal(filled.verdict, 'pass');
+  assert.ok(!JSON.stringify(filled.path.events).includes('private-marker'));
+  choice = choice.replace('private-marker', 'different-nonempty');
+  assert.equal((await visit(filled.path.events)).path.different, false);
+  choice = choice.replace('<button', '<button onclick="this.form.elements.profile.value=String()"');
+  assert.ok((await visit(filled.path.events)).path.different);
+  assert.deepEqual(posts, ['/pickup']);
   const second = pickup.replace('/pickup', '/pickup2');
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
     for (const expected of [undefined, saved.path.events]) {
