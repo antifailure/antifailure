@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 // The desktop surface: the adapter that turns an accessibility tree into the
 // snapshot the planner already consumes, the loop that drives it, and both of
 // the real applications it was built against.
@@ -22,7 +23,8 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -1044,6 +1046,145 @@ test('a flaky desktop workflow reports the steps of the attempt that failed', as
   assert.match(r.outcome.detail, /Attempt 1 failed: "Your order has shipped." was not found/);
   assert.ok(r.steps.some((s) => /Sign in/.test(s)),
     `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
+});
+
+const serviceFree = (...args: Parameters<typeof runDesktop>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => runDesktop(...args));
+
+const fulfillment = {
+  name: 'Fulfill order', description: 'Place an order.', expect: ['"Order confirmed"'],
+  control: 'Pickup', alternativeControls: ['Delivery'],
+};
+
+test('direct Electron calls without a service selection stop before launch', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
+    open: async () => { opened = true; return scripted([]); },
+  });
+  assert.equal(opened, false);
+  assert.equal(result!.outcome.verdict, 'blocked');
+});
+
+test('Electron refuses missing or ambiguous alternatives before pressing anything', async () => {
+  for (const menu of [
+    screen({ controls: ['Pickup'] }),
+    screen({ controls: ['Pickup', 'Delivery'], ambiguous: ['Delivery'] }),
+  ]) {
+    const surface = scripted([menu]);
+    const [result] = await serviceFree({
+      app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
+      open: async () => surface, settle: FAST,
+    });
+    assert.deepEqual(surface.acted, []);
+    assert.equal(result!.outcome.verdict, 'blocked');
+  }
+});
+
+test('a new error beside a receipt fails both approved choices', async () => {
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment], settle: FAST,
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }),
+      screen({ text: 'Order confirmed. Could not connect to the ledger service.' }),
+    ]),
+  });
+  assert.deepEqual(result!.controlVerdicts, ['fail', 'fail']);
+});
+
+test('approved choices can read paraphrased receipts without planning extra input', async () => {
+  let reads = 0;
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, settle: FAST,
+    workflows: [{ ...fulfillment, expect: ['The customer placed an order'] }],
+    planner: {
+      async next() { assert.fail('no extra action'); },
+      async read() { reads++; return { judgement: 'met', answers: [] }; },
+    },
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }), screen({ text: 'Your purchase is complete.' }),
+    ]),
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(result!.controlVerdicts, ['pass', 'pass']);
+});
+
+test('an explicit Electron profile cannot override choice isolation', async () => {
+  let opened = false;
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused', args: ['--user-data-dir=shared'] },
+    workflows: [fulfillment], open: async () => { opened = true; return scripted([]); },
+  });
+  assert.equal(opened, false);
+  assert.equal(result!.outcome.verdict, 'blocked');
+});
+
+test('a different second menu stops Electron replay before a second click', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (expected?: string[]) => {
+    const path = new DecisionPath(expected);
+    const surfaces = [false, !!expected].map(changed => scripted([
+      screen({ controls: ['Pickup', 'Delivery'], text: changed ? 'Changed menu' : 'Menu' }),
+      screen({ text: 'Order confirmed' }),
+    ]));
+    let opened = 0;
+    const [result] = await serviceFree({
+      app: { kind: 'electron', executablePath: 'unused' }, path, workflows: [fulfillment],
+      open: async () => surfaces[opened++]!, settle: FAST,
+    });
+    assert.equal(result!.outcome.verdict, expected ? 'blocked' : 'pass');
+    assert.deepEqual(surfaces[1]!.acted, expected ? [] : ['click ^Delivery$']);
+    return path.events;
+  };
+  await run(await run());
+});
+
+test('Electron alternatives use separate profiles, replay the failure and notice a repair', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const dir = mkdtempSync(join(tmpdir(), 'af-fulfillment-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'orders.jsonl');
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (repaired: boolean, expected?: string[]) => {
+    const path = new DecisionPath(expected);
+    const results = await serviceFree({
+      path, workflows: [fulfillment], attempts: 3,
+      app: {
+        kind: 'electron', executablePath: binary.path,
+        args: [join(here, 'fixtures', 'fulfillment', 'main.cjs')],
+        env: { ORDER_LOG: log, REPAIRED: repaired ? 'yes' : 'no', XDG_CONFIG_HOME: dir },
+      },
+    });
+    assert.equal(results.length, 1);
+    const result = results[0]!;
+    assert.equal(result.outcome.verdict, repaired ? 'pass' : 'fail', result.outcome.detail);
+    assert.deepEqual(result.controlVerdicts, ['pass', repaired ? 'pass' : 'fail']);
+    if (!repaired) assert.match(result.outcome.detail, /^Delivery:/);
+    assert.doesNotMatch(JSON.stringify(path.events), /Pickup|Delivery|Order declined/);
+    return path;
+  };
+  const recorded = await run(false);
+  const replay = await run(false, recorded.events);
+  assert.deepEqual(replay.events, recorded.events);
+  assert.equal(replay.different, false);
+  const repaired = await run(true, recorded.events);
+  assert.equal(repaired.different, true);
+  assert.deepEqual(repaired.events.slice(0, -1), recorded.events.slice(0, -1));
+  const orders = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(orders.map(row => row.choice), Array(3).fill(['Pickup', 'Delivery']).flat());
+  assert.deepEqual(orders.map(row => row.receipt), [
+    'Order confirmed', 'Order declined', 'Order confirmed', 'Order declined', 'Order confirmed', 'Order confirmed',
+  ]);
+  assert.equal(new Set(orders.map(row => row.profile)).size, 6);
+  for (const row of orders) {
+    assert.equal(row.previous, null);
+    assert.equal(row.stored, null);
+    assert.equal(existsSync(row.profile), false);
+  }
 });
 
 test('approved desktop goals reopen the menu and compare the chosen result', async () => {

@@ -137,6 +137,19 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	if r != nil {
 		t.explainOrder(r.Results)
 		for i, result := range r.Results {
+			if len(result.ControlLeaves) > 0 {
+				for j, leaf := range result.ControlLeaves {
+					if j < 8 && (report.Known(leaf.Status) || leaf.Status == "changed" || leaf.Status == "not-run") {
+						t.choose(fmt.Sprintf("Task %d approved path %d: %s", i+1, j+1, leaf.Status), "each approved menu path needs a separate check")
+					}
+				}
+			} else {
+				for j, verdict := range result.ControlVerdicts {
+					if j < 8 && report.Known(verdict) {
+						t.choose(fmt.Sprintf("Task %d opening choice %d: %s", i+1, j+1, verdict), "the task requires separate checks for its approved opening choices")
+					}
+				}
+			}
 			if slices.Contains(result.Steps, "A named recovery action followed a new application error.") {
 				t.choose(fmt.Sprintf("Task %d attempted recovery", i+1), "a new application error appeared before the named recovery action")
 			}

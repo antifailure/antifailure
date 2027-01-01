@@ -340,7 +340,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	if slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) ||
 		slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) {
-		source = strings.TrimSpace(source + " Each platform goal authorizes one input unless the terminal task lists follow_controls. Other visible choices remain outside that goal.")
+		source = strings.TrimSpace(source + " Each platform goal authorizes one input unless the task lists alternative_controls or a terminal task lists nested_controls or follow_controls. Other visible choices remain outside that goal.")
 	}
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
@@ -538,6 +538,19 @@ func replayCoverage(out *checked) string {
 	}
 	if out.Test != nil {
 		for i, task := range out.Test.Results {
+			if len(task.ControlLeaves) > 0 {
+				for j, leaf := range task.ControlLeaves {
+					if j < 8 && (report.Known(leaf.Status) || leaf.Status == "changed" || leaf.Status == "not-run") {
+						fmt.Fprintf(&notes, " Task %d, approved path %d: %s.", i+1, j+1, leaf.Status)
+					}
+				}
+			} else {
+				for j, verdict := range task.ControlVerdicts {
+					if j < 8 && report.Known(verdict) {
+						fmt.Fprintf(&notes, " Task %d, opening choice %d: %s.", i+1, j+1, verdict)
+					}
+				}
+			}
 			for _, step := range task.Steps {
 				if count := outsideCount.FindStringSubmatch(step); count != nil {
 					fmt.Fprintf(&notes, " Task %d, %s outside this goal: %s.", i+1, count[1], count[2])

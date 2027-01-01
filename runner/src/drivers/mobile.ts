@@ -17,7 +17,8 @@
 // which surface produced which kind of verdict.
 
 import { accessibleText } from './axsource.ts';
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
+import { exploreControls, type ApprovedChoice } from '../decisions.ts';
+import { judgeAll, meetsAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
   goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, interruptedSequence, stepsExhausted, type WorkflowResult } from '../execute.ts';
@@ -35,7 +36,8 @@ import {
 export interface MobilePlatform {
   readonly surface: 'ios' | 'android';
   /** The capabilities that open a session against this device and app. */
-  capabilities(): Record<string, unknown>;
+  capabilities(choice?: ApprovedChoice): Record<string, unknown>;
+  dispose?(): Promise<void>;
   /** Turn a page source into a normalized accessibility tree. */
   parse(source: string): AxNode;
   /** How to find the element whose accessible name is exactly this. */
@@ -56,7 +58,7 @@ export interface MobilePlatform {
    *  reports a verdict about a screen the workflow never described. Measured,
    *  not theorised: it is exactly what the first end to end run of this
    *  driver did. */
-  restart(session: WebDriverSession): Promise<void>;
+  restart(session: WebDriverSession, choice?: ApprovedChoice): Promise<void>;
   /** ended is whether the application is no longer running. Throws when the driver
    *  cannot say. Absent means nobody can. */
   ended?(session: WebDriverSession): Promise<boolean>;
@@ -163,7 +165,9 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    const matched = job.path?.platform(surface, reachable ? 'goal' : 'appium-unavailable', workflow.name, workflow.control, workflow.expect, reachable);
+    const alternatives = workflow.alternativeControls;
+    const matched = job.path?.platform(surface, reachable ? 'goal' : 'appium-unavailable', workflow.name, workflow.control, workflow.expect, reachable,
+      ...(alternatives ? [{ alternatives }] : []));
     if (matched === false && reachable) {
       results.push(blockedMobile(surface, workflow, sink, {
         cause: 'runner-failure', detail: 'The recorded task or Appium availability changed before launch.', durationMs: 0,
@@ -171,7 +175,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
       break;
     }
     results.push(reachable
-      ? await runOneMobile(job, workflow, sink)
+      ? alternatives ? await runMobileChoices(job, workflow, alternatives, sink) : await runOneMobile(job, workflow, sink)
       : unreachable(job, workflow, sink));
     if (job.path?.different) break;
   }
@@ -209,8 +213,37 @@ export function blockedMobile(
   };
 }
 
+async function runMobileChoices(
+  job: MobileJob, workflow: Workflow, alternatives: readonly string[], sink: LiveSink,
+): Promise<WorkflowResult> {
+  const started = Date.now();
+  const surface = job.platform.surface;
+  if (!workflow.control || !workflow.expect.length) {
+    return blockedMobile(surface, workflow, sink, {
+      cause: 'environment-incomplete', detail: 'Opening choices require a control and an expectation.', durationMs: 0,
+    });
+  }
+  const labels = [workflow.control, ...alternatives].map(accessibleText);
+  const attempts: WorkflowResult[] = [];
+  const { outcome, controlVerdicts } = await exploreControls(surface, labels,
+    started + (workflow.maxMs ?? DEFAULT_SESSION_TIMEOUT_MS), job.path, async (choice, maxMs) => {
+      const attempt = await runOneMobile(job, { ...workflow, control: choice.label, maxMs }, sink, choice);
+      attempts.push(attempt);
+      return { cause: attempt.outcome.cause, detail: attempt.outcome.detail, output: '' };
+    });
+  const durationMs = Date.now() - started;
+  const classified = classify([{ cause: outcome.cause, detail: outcome.detail, durationMs }]);
+  sink.agent({ id: workflow.name, workflow: workflow.name, surface }, 'ended', classified.verdict);
+  return {
+    workflow: workflow.name, controlVerdicts, outcome: classified,
+    steps: attempts.flatMap(a => a.steps),
+    evidence: attempts.findLast(a => a.outcome.cause === outcome.cause)?.evidence ?? { console: [], failed: [] },
+    durationMs, startedAt: new Date(started).toISOString(), finishedAt: new Date().toISOString(),
+  };
+}
+
 async function runOneMobile(
-  job: MobileJob, workflow: Workflow, sink: LiveSink,
+  job: MobileJob, workflow: Workflow, sink: LiveSink, choice?: ApprovedChoice,
 ): Promise<WorkflowResult> {
   const started = Date.now();
   const platform = job.platform;
@@ -224,10 +257,10 @@ async function runOneMobile(
 
   sink.agent(desc, 'connecting');
   const planner = job.planner ?? new DeterministicPlanner(freshIdentity(workflow.name));
-  const budget = platform.surface === 'android' ? workflow.maxMs : undefined;
+  const budget = android || choice ? workflow.maxMs : undefined;
   const expired = () => budget !== undefined && Date.now() - started >= budget;
   const checkTime = () => {
-    if (expired()) throw new Error('Android workflow exceeded budget.duration.');
+    if (expired()) throw new Error('Mobile workflow exceeded budget.duration.');
   };
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
@@ -241,21 +274,22 @@ async function runOneMobile(
   try {
     session = await WebDriverSession.create(
       { serverURL: job.serverURL, ...(budget === undefined ? {} : { timeoutMs: budget }) },
-      platform.capabilities(),
+      platform.capabilities(choice),
       Math.min(job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS, budget ?? Infinity),
     );
     checkTime();
     sink.agent(desc, 'live');
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
-    await platform.restart(session);
+    await platform.restart(session, choice);
     launched = true;
     record(`Launch the ${platform.surface} application`, 'launch');
 
     // Started after the session exists, so the recording covers the run rather
     // than the session's own startup, and so a session that never opened does
     // not leave a recorder behind.
-    recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
+    const recording = choice ? workflow.name + '-choice-' + choice.ordinal : workflow.name;
+    recorder = await platform.record(`${job.artifacts}/${recordingName(recording)}`);
 
     const history: Action[] = [];
     let stopped: { cause: Cause; detail: string } | undefined;
@@ -288,11 +322,14 @@ async function runOneMobile(
           choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
-      if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(approved)) {
-        record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+      const outside = snapshot.controls.length - (choice?.count ?? 1);
+      if (workflow.control && !history.length && outside > 0 && snapshot.controls.includes(approved)) {
+        record(`Other visible controls outside this goal: ${outside}.`, 'note');
       }
       if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
-      const action = workflow.control ? goalChoice(approved, snapshot, history)
+      const unavailable = choice && !history.length && (meetsAll(workflow.expect, snapshot.text) ||
+        !choice.resolve(snapshot.controls.filter(label => uniqueControl(snapshot, anchored(label))).map(label => ({ label }))));
+      const action = unavailable ? undefined : workflow.control ? goalChoice(approved, snapshot, history)
         : await nextPlatformChoice(workflow, snapshot, history, planner, opening) ?? (choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history));
@@ -459,7 +496,7 @@ async function runOneMobile(
       };
     }
     if (!decidedInTime && expired()) {
-      outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
+      outcome = { cause: 'budget-exhausted', detail: `${android ? 'Android' : 'iOS'} reached its budget.duration of ${budget} ms.` };
     }
   } finally {
     // Stopped before the session is quit: on both platforms the recorder is a
@@ -475,7 +512,7 @@ async function runOneMobile(
     durationMs: Date.now() - started,
   };
   const classified = classify([attempt]);
-  sink.agent(desc, 'ended', classified.verdict);
+  if (!choice) sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
     outcome: classified,

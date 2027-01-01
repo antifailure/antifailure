@@ -1,6 +1,110 @@
 import { createHash } from 'node:crypto';
 import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, meetsAll, namedControls, quotedParts, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
+import { verdictFor, type Cause, type Verdict } from './verdict.ts';
+import { serviceForChoices } from './choice-service.ts';
+
+export interface NestedControls {
+  readonly after: string;
+  readonly controls: readonly string[];
+}
+
+interface Control {
+  readonly label: string;
+  readonly menuSize: number;
+  resolve<T extends { label: string }>(visible: readonly T[]): T | undefined;
+}
+
+export interface ApprovedChoice extends Control {
+  readonly next?: Control;
+  readonly ordinal: number;
+  readonly count: number;
+}
+
+function valid(labels: readonly string[], minimum = 2): boolean {
+  return Array.isArray(labels) && labels.length >= minimum && labels.length <= 8 &&
+    new Set(labels).size === labels.length &&
+    labels.every(label => typeof label === 'string' && label.trim() && [...label].length <= 128);
+}
+
+function target(label: string, labels: readonly string[]): Control {
+  return {
+    label, menuSize: labels.length,
+    resolve(visible) {
+      if (labels.some(name => visible.filter(item => item.label === name).length !== 1)) return;
+      return visible.find(item => item.label === label);
+    },
+  };
+}
+
+export interface ControlLeaf {
+  readonly labels: readonly string[];
+  status: Verdict | 'changed' | 'not-run';
+}
+
+export interface Observation {
+  readonly stop?: boolean;
+  readonly cause: Cause;
+  readonly detail: string;
+  readonly output: string;
+}
+
+// Each driver opens a fresh session, checks its own safety rules, resolves
+// against live controls and guards the action with DecisionPath before input.
+// Siblings are required checks, not retries: a pass cannot undo a failure.
+export async function exploreControls(
+  surface: string, labels: readonly string[], deadline: number, path: DecisionPath | undefined,
+  drive: (choice: ApprovedChoice, remainingMs: number) => Promise<Observation>,
+  nested?: NestedControls,
+): Promise<{ outcome: Observation; controlVerdicts: Verdict[]; leaves: ControlLeaf[] }> {
+  const leaves: ControlLeaf[] = [];
+  const controlVerdicts: Verdict[] = [];
+  const blocked = (detail: string, cause: Cause = 'environment-incomplete'): Observation => ({ cause, detail, output: '' });
+  if (!valid(labels, nested ? 1 : 2) || (nested !== undefined &&
+      (!nested || !labels.includes(nested.after) || !valid(nested.controls) ||
+       labels.length - 1 + nested.controls.length > 8))) {
+    return { outcome: blocked('Expected two to eight distinct approved paths.'), controlVerdicts, leaves };
+  }
+  for (const label of labels) {
+    if (nested && label === nested.after) {
+      for (const child of nested.controls) leaves.push({ status: 'not-run', labels: [label, child] });
+    } else leaves.push({ status: 'not-run', labels: [label] });
+  }
+  let worst: Observation | undefined;
+  const service = serviceForChoices(surface, deadline, path);
+  for (const leaf of leaves) {
+    if (path?.different) break;
+    const remaining = deadline - Date.now();
+    const label = leaf.labels[0]!;
+    const child = leaf.labels[1];
+    const choice: ApprovedChoice = {
+      ...target(label, labels), count: leaves.length, ordinal: controlVerdicts.length + 1,
+      ...(child && nested ? { next: target(child, nested.controls) } : {}),
+    };
+    const result = remaining <= 0 ? blocked('The shared time budget ran out.', 'budget-exhausted')
+      : await service(choice, drive) ?? blocked(path?.different
+        ? 'Replay stopped at a changed observation. Run again without replay to check the new result.'
+        : 'Could not verify a fresh service copy and its effects for this choice.');
+    path?.platform(surface, 'result', ...leaf.labels, result.cause, result.output);
+    if (nested && path?.different) {
+      leaf.status = 'changed';
+      if (!worst || verdictFor(worst.cause) !== 'fail') worst = blocked('Replay changed at ' + leaf.labels.join(' > ') + '.');
+      break;
+    }
+    const verdict = verdictFor(result.cause);
+    leaf.status = verdict;
+    controlVerdicts.push(verdict);
+    if (!worst || verdict === 'fail' || verdictFor(worst.cause) === 'pass' ||
+        (verdict === 'blocked' && verdictFor(worst.cause) !== 'fail')) {
+      worst = { ...result, detail: leaf.labels.join(' > ') + ': ' + result.detail };
+    }
+    if (result.stop || path?.different || verdict === 'blocked') break;
+  }
+  if (!worst || (controlVerdicts.length < leaves.length && worst.cause === 'succeeded')) {
+    worst = blocked('Replay stopped before every approved choice was checked.');
+  }
+  return { outcome: worst, controlVerdicts, leaves };
+}
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
 // retry can repeat a choice, never a typed identity or a previous verdict.

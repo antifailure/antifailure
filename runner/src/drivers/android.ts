@@ -19,7 +19,7 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { access, constants, stat } from 'node:fs/promises';
+import { access, constants, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -57,14 +57,59 @@ async function deviceOutput(serial: string, args: string[]): Promise<string> {
   return stdout;
 }
 
-/** androidPlatform is everything the shared mobile loop needs for Android. */
+// An existing installation is never a disposable copy, even on an emulator.
+export async function disposableAndroidPlatform(target: AndroidTarget): Promise<MobilePlatform> {
+  const { app, serial, appPackage } = target;
+  if (!app || !EMULATOR.test(serial) || appPackage !== 'dev.antifailure.probe') {
+    throw new Error('Android choices require a test APK and an emulator.');
+  }
+  if ((await deviceOutput(serial, ['shell', 'getprop', 'ro.kernel.qemu'])).trim() !== '1') {
+    throw new Error('Android choices require an emulator.');
+  }
+  const tools = join(sdkRoot(), 'build-tools');
+  const version = (await readdir(tools)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)!;
+  const { stdout } = await run(join(tools, version, 'aapt'), ['dump', 'badging', app]);
+  if (!stdout.startsWith("package: name='" + appPackage + "'")) throw new Error('APK does not match mobile.id.');
+  const appActivity = target.appActivity ?? /^launchable-activity: name='([^']+)'/m.exec(stdout)?.[1];
+  if (!appActivity) throw new Error('Test APK needs a launchable activity.');
+  const packages = (await deviceOutput(serial, ['shell', 'pm', 'list', 'packages', '-u'])).replace(/\r/g, '');
+  if (!packages.includes('package:android\n') || packages.split('\n').includes('package:' + appPackage)) {
+    throw new Error('Use a clean emulator without the test app installed.');
+  }
+  // -R refuses replacement even if another run installed the app since the check.
+  await run(adbPath(), ['-s', serial, 'install', '-R', '-t', '-g', app], { timeout: 180_000 });
+  const location = () => deviceOutput(serial, ['shell', 'pm', 'path', appPackage]);
+  const installed = await location();
+  if (!installed.startsWith('package:/data/app/')) throw new Error('Cannot verify the test installation.');
+  const verify = async () => {
+    if (await location() !== installed) throw new Error('Test installation changed.');
+  };
+  return {
+    ...platformFor({ serial, appPackage, appActivity }, deviceOutput, async () => {
+      await verify();
+      const result = await deviceOutput(serial, ['shell', 'pm', 'clear', appPackage]);
+      if (result.trim() !== 'Success') throw new Error('Could not reset the test app.');
+    }),
+    async dispose() {
+      await verify();
+      await run(adbPath(), ['-s', serial, 'uninstall', appPackage], { timeout: 30_000 });
+    },
+  };
+}
+
 export function androidPlatform(target: AndroidTarget, read = deviceOutput): MobilePlatform {
+  return platformFor(target, read);
+}
+
+function platformFor(target: AndroidTarget, read: typeof deviceOutput, reset?: () => Promise<void>): MobilePlatform {
   const launches = new WeakMap<WebDriverSession, string>();
   return {
     surface: 'android',
 
-    capabilities(): Record<string, unknown> {
+    capabilities(choice): Record<string, unknown> {
+      if (choice && !reset) throw new Error('Opening choices require a disposable installation.');
       return {
+        ...(choice ? { 'appium:autoLaunch': false } : {}),
         platformName: 'Android',
         'appium:automationName': 'UiAutomator2',
         'appium:udid': target.serial,
@@ -126,11 +171,12 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
       });
     },
 
-    async restart(session: WebDriverSession): Promise<void> {
+    async restart(session: WebDriverSession, choice): Promise<void> {
       // Same reason as the iOS driver: a session attaches to a running app,
       // so without this the second workflow starts on the first one's screen.
       // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
+      if (choice && reset) await reset();
       // Use the device clock, not the host's. A crash during activation counts too.
       const since = (await read(target.serial, ['shell', 'date', '+%s.%N']).catch(() => '')).trim();
       if (/^\d+\.\d{9}$/.test(since)) launches.set(session, since);

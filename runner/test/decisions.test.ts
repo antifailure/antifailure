@@ -1,6 +1,7 @@
+import { withChoiceService } from '../src/choice-service.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTree, DecisionPath, approvedLinks } from '../src/decisions.ts';
+import { ActionTree, DecisionPath, approvedLinks, exploreControls } from '../src/decisions.ts';
 import { DeterministicPlanner, freshIdentity, type Planner, type Snapshot } from '../src/workflow.ts';
 
 const task = { name: 'profile', description: 'Save my profile.', expect: ['"saved"'] };
@@ -332,6 +333,52 @@ test('a sequence keeps a complete opening label with a purpose phrase', async ()
   assert.equal(action.kind, 'click');
   assert.ok(action.control.test(label));
   assert.ok(!action.control.test('Orders'));
+});
+
+const serviceFree = (...args: Parameters<typeof exploreControls>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => exploreControls(...args));
+
+test('a sibling pass cannot erase a failure and no choice runs past the shared budget', async () => {
+  const path = new DecisionPath();
+  const labels = ['Delivery', 'Pickup'];
+  const result = await serviceFree('example', labels, Date.now() + 5000, path, async choice => {
+    assert.equal(choice.ordinal, labels.indexOf(choice.label) + 1);
+    const item = choice.resolve([{ label: 'Delete' }, ...labels.map(label => ({ label }))]);
+    assert.equal(item?.label, choice.label);
+    assert.equal(choice.resolve([{ label: 'Pickup' }]), undefined);
+    const cause = choice.label === 'Delivery' ? 'expectation-not-met' : 'succeeded';
+    return { cause, detail: 'private', output: 'private' };
+  });
+  assert.equal(result.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(result.controlVerdicts, ['fail', 'pass']);
+  const incomplete = await serviceFree('example', labels, Date.now() + 5000, undefined,
+    async choice => ({ cause: choice.ordinal === 1 ? 'page-unreadable' : 'environment-incomplete', detail: '', output: '' }));
+  assert.deepEqual(incomplete.controlVerdicts, ['unverified', 'blocked']);
+  assert.equal(incomplete.outcome.cause, 'environment-incomplete');
+  assert.doesNotMatch(path.events.join(' '), /Delivery|Pickup|private/);
+  for (const invalid of [labels, ['Pickup', 'Pickup'], Array.from('123456789')]) {
+    const stopped = await serviceFree('example', invalid, invalid === labels ? 0 : Date.now() + 5000,
+      undefined, async () => assert.fail('must not launch'));
+    assert.equal(stopped.outcome.cause, invalid === labels ? 'budget-exhausted' : 'environment-incomplete');
+  }
+});
+
+test('nested approvals share one limit and one deadline with the opening menu', async () => {
+  const labels = ['Delivery', 'Pickup'];
+  const never = async () => assert.fail('must not launch');
+  for (const nested of [
+    { after: 'Unknown', controls: ['A', 'B'] },
+    { after: 'Delivery', controls: ['A', 'A'] },
+    { after: 'Delivery', controls: ['A'] },
+    { after: 'Delivery', controls: [...'abcdefgh'] },
+  ]) {
+    const rejected = await exploreControls('terminal', labels, Date.now() + 5000, undefined, never, nested);
+    assert.equal(rejected.outcome.cause, 'environment-incomplete');
+  }
+  const expired = await exploreControls('terminal', labels, 0, undefined, never,
+    { after: 'Delivery', controls: ['A', 'B'] });
+  assert.equal(expired.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(expired.leaves.map(leaf => leaf.status), ['blocked', 'not-run', 'not-run']);
 });
 
 test('saved link advice cannot expand approval or resolve an ambiguous or forbidden action', async () => {

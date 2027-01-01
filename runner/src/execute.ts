@@ -6,7 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
-import { ActionTree, approvedLinks, type DecisionPath } from './decisions.ts';
+import { ActionTree, approvedLinks, exploreControls, type ApprovedChoice, type DecisionPath } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -14,7 +14,7 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
-  anchored, DeterministicPlanner, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
+  anchored, DeterministicPlanner, goalChoice, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
@@ -83,6 +83,8 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly controlLeaves?: readonly import('./decisions.ts').ControlLeaf[];
+  readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
@@ -242,7 +244,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
   try {
     return await schedule(
       tasks,
-      job.path ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
+      job.path || job.workflows.some(w => w.alternativeControls !== undefined) ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
     );
   } finally {
     // After every workflow, and on a thrown error too, so the browser never
@@ -534,8 +536,8 @@ async function runOne(
   const reader = job.model && !job.planner
     ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
     : undefined;
-  for (let attempt = 1; attempt <= total; attempt++) {
-    if (deadline !== undefined && Date.now() >= deadline) break;
+  const drive = async (attempt: number, approved?: ApprovedChoice) => {
+    const artifact = artifactName(workflow, assignment, attempt) + (approved ? '-choice-' + approved.ordinal : '');
     publishPages = undefined;
     who.there = false;
     const at = Date.now();
@@ -585,7 +587,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed, secrets, marks, reader, tree);
+        identity, observed, secrets, marks, reader, tree, approved);
       })();
       let came: { readonly cause: Cause; readonly detail: string };
       let threw = false;
@@ -634,20 +636,21 @@ async function runOne(
       // Closed by the finally below, not here. Closing twice returned a
       // second, emptier evidence record that overwrote the good one, so a
       // passing run came back with no screenshot and no trace.
-      if (job.path?.different || interrupted || cause === 'succeeded') break;
+      if (job.path?.different || interrupted || cause === 'succeeded') return false;
       // A failed reply can arrive after the application accepted the write.
       // Only an explicit recovery action should submit it again.
-      if (submitted || (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method)))) break;
+      return !(submitted || (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method))));
     } finally {
       if (session) {
-        refused = await session.refused?.().catch(() => []) ?? refused;
+        const denied = await session.refused?.().catch(() => []);
+        if (denied) refused = approved ? [...refused, ...denied] : denied;
         // Collected before the close, while the session still holds what it reached.
         if (marks.signedIn && !interrupted) publishPages = await session.savePages?.(workflow.name, marks.forms).catch(() => undefined);
         observed.reached(marks.signedIn ? session.reached() : []);
         // With two people in one workflow nobody can say whose an address is.
         const people = sessionsFor(workflow, job.personas).personas;
         if (marks.signedIn && people.length === 1) tell(people[0]!.name, session.opened?.() ?? new Map());
-        evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
+        evidence = await session.close(artifact, { interrupted })
           .catch(() => {
             // What is left is an earlier attempt's video, and these steps are not on it.
             stepsAt = [];
@@ -664,11 +667,48 @@ async function runOne(
         await opening
           .then((late) => {
             observed.reached(marks.signedIn ? late.reached() : []);
-            return late.close(artifactName(workflow, assignment, attempt), { interrupted: true });
+            return late.close(artifact, { interrupted: true });
           })
           .catch(() => undefined);
       }
       observedAll.merge(observed);
+    }
+  };
+
+  let controlVerdicts: WorkflowResult['controlVerdicts'];
+  if (workflow.alternativeControls) {
+    const labels = [workflow.control ?? '', ...workflow.alternativeControls];
+    const records = new Map<string, {
+      evidence: WorkflowResult['evidence']; steps: string[]; stepsAt: readonly number[];
+      publishPages: (() => void) | undefined;
+    }>();
+    job.path?.platform('web', 'goal', workflow.name, labels, workflow.expect);
+    const checks = await exploreControls('web', labels, deadline ?? Infinity, job.path, async approved => {
+      if (!workflow.expect.length) {
+        return { cause: 'environment-incomplete', detail: 'Opening choices need a required outcome.', output: '' };
+      }
+      steps.length = 0;
+      stepsAt = [];
+      evidence = { console: [], failed: [] };
+      await drive(1, approved);
+      // Siblings are not retries. Keep the evidence of the choice that
+      // determines the verdict, even when a later choice passes.
+      const result = attempts.pop()!;
+      records.set(approved.label, { evidence, steps: [...steps], stepsAt, publishPages });
+      return { ...result, output: approved.label };
+    });
+    controlVerdicts = checks.controlVerdicts;
+    const { cause, detail, output } = checks.outcome;
+    const selected = records.get(output);
+    steps.splice(0, steps.length, ...(selected?.steps ?? []));
+    evidence = selected?.evidence ?? { console: [], failed: [] };
+    stepsAt = selected?.stepsAt ?? [];
+    publishPages = selected?.publishPages;
+    attempts.push({ cause, detail, durationMs: Date.now() - started });
+  } else {
+    for (let attempt = 1; attempt <= total; attempt++) {
+      if (deadline !== undefined && Date.now() >= deadline) break;
+      if (!await drive(attempt)) break;
     }
   }
 
@@ -691,6 +731,7 @@ async function runOne(
     };
   }
   return finaliseWorkflowResult({
+    ...(controlVerdicts ? { controlVerdicts } : {}),
     ...(outcome.verdict === 'pass' && tree.alternatives.size ? { alternatives: [...tree.alternatives] } : {}),
     workflow,
     ...(scheduling ? { scheduling } : {}),
@@ -751,6 +792,7 @@ async function attemptOnce(
   marks: SignInMarks,
   reader: ExpectationReader | undefined,
   tree: ActionTree,
+  approved?: ApprovedChoice,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -858,6 +900,46 @@ async function attemptOnce(
       return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
     }
     return finalJudgement(workflow, result, '', taken);
+  }
+  // A selected alternative authorizes one button, not form completion,
+  // a different control suggested by the planner, or a second click.
+  if (approved) {
+    const before = await session.snapshot(undefined, true);
+    const visible = before.controls.filter(label => !before.ambiguous?.includes(label)).map(label => ({ label }));
+    const choice = approved.resolve(visible) && goalChoice(approved.label, before, []);
+    if (job.path && !job.path.screen(before)) {
+      return { cause: 'runner-failure', detail: 'The opening screen changed.', taken };
+    }
+    if ((before.status ?? 0) >= 400) return finalJudgement(workflow, before, '', taken);
+    if (judgeAll(workflow.expect, before.text) === 'met') {
+      return { cause: 'environment-incomplete', detail: 'The opening page already shows the required result.', taken };
+    }
+    for (const label of [workflow.control ?? '', ...workflow.alternativeControls ?? []]) {
+      const candidate = goalChoice(label, before, []);
+      if (candidate?.kind !== 'click' || !await page.uniqueButton?.(candidate.control)) {
+        return { cause: 'environment-incomplete', detail: 'Each approved choice needs one visible enabled button.', taken };
+      }
+    }
+    if (choice?.kind !== 'click' || new URL(before.url).origin !== new URL(job.baseURL).origin) {
+      job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Missing approved button.' });
+      return { cause: 'runner-failure', detail: 'Expected one approved button on the application page.', taken };
+    }
+    if (job.path && !job.path.choose({ ...choice, reason: 'named-control' }, before)) {
+      return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
+    }
+    await page.click(choice.control, false, undefined, true);
+    record(`Press ${approved.label}: ${choice.why}`, 'click');
+    const after = await session.snapshot();
+    observed.visit(after.url);
+    job.path?.screen(after);
+    if (new URL(after.url).origin !== new URL(job.baseURL).origin) {
+      return { cause: 'runner-failure', detail: 'The result is outside the application.', taken };
+    }
+    if (newPlatformError(workflow, after, before)) {
+      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+    }
+    const reading = await (job.planner?.read?.(workflow, after) ?? reader?.read(workflow.expect, after.text));
+    return finalJudgement(workflow, after, choice.why, taken, reading, job.hide);
   }
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {
@@ -1223,6 +1305,8 @@ export function finalJudgement(
 /** reproduction turns what the agent did into steps a person can follow. */
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
+  readonly controlLeaves?: WorkflowResult['controlLeaves'];
+  readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
   readonly alternatives?: readonly string[];
   readonly workflow: Workflow;
@@ -1260,6 +1344,10 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.controlLeaves ? { controlLeaves: raw.controlLeaves.map(leaf => ({
+      labels: leaf.labels.map(scrub), status: leaf.status,
+    })) } : {}),
+    ...(raw.controlVerdicts ? { controlVerdicts: raw.controlVerdicts } : {}),
     ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
     outcome: {

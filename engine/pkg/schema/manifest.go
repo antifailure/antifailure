@@ -847,10 +847,11 @@ type PasswordRules struct {
 
 // Workflow is something an agent does.
 type Workflow struct {
-	Control     string `json:"control,omitempty" yaml:"control,omitempty"`
-	Name        string `json:"name" yaml:"name"`
-	Description string `json:"description" yaml:"description"`
-	Persona     string `json:"persona,omitempty" yaml:"persona,omitempty"`
+	AlternativeControls []string `json:"alternative_controls,omitempty" yaml:"alternative_controls,omitempty"`
+	Control             string   `json:"control,omitempty" yaml:"control,omitempty"`
+	Name                string   `json:"name" yaml:"name"`
+	Description         string   `json:"description" yaml:"description"`
+	Persona             string   `json:"persona,omitempty" yaml:"persona,omitempty"`
 	// Personas is the list of personas this workflow signs in as, in order,
 	// in ONE browser, for a workflow about a person who holds more than one
 	// session at once. The last one named is the identity the workflow acts
@@ -944,6 +945,12 @@ func SurfaceNames(surfaces []Surface) []string {
 	return out
 }
 
+// NestedControls expands one approved opening label into separate terminal paths.
+type NestedControls struct {
+	After    string   `json:"after" yaml:"after"`
+	Controls []string `json:"controls" yaml:"controls"`
+}
+
 // TerminalWorkflow is one thing the agents do at a command line.
 //
 // It carries the half of Workflow that is about the goal, the name, the
@@ -951,12 +958,14 @@ func SurfaceNames(surfaces []Surface) []string {
 // browser with the half that is about a program: what to run, what to type at
 // it, and whether it draws a screen.
 type TerminalWorkflow struct {
-	FollowControls []string `json:"follow_controls,omitempty" yaml:"follow_controls,omitempty"`
-	Control        string   `json:"control,omitempty" yaml:"control,omitempty"`
-	Name           string   `json:"name" yaml:"name"`
-	Description    string   `json:"description" yaml:"description"`
-	Command        string   `json:"command" yaml:"command"`
-	Args           []string `json:"args,omitempty" yaml:"args,omitempty"`
+	NestedControls      *NestedControls `json:"nested_controls,omitempty" yaml:"nested_controls,omitempty"`
+	AlternativeControls []string        `json:"alternative_controls,omitempty" yaml:"alternative_controls,omitempty"`
+	FollowControls      []string        `json:"follow_controls,omitempty" yaml:"follow_controls,omitempty"`
+	Control             string          `json:"control,omitempty" yaml:"control,omitempty"`
+	Name                string          `json:"name" yaml:"name"`
+	Description         string          `json:"description" yaml:"description"`
+	Command             string          `json:"command" yaml:"command"`
+	Args                []string        `json:"args,omitempty" yaml:"args,omitempty"`
 	// Input is what a person types, in order. Lines on standard input when the
 	// workflow declares no screen, and keystrokes when it does; the angle
 	// bracket key names are listed in the schema and decoded by the runner.

@@ -469,6 +469,16 @@ test('missing terminal executable blocks both written screens and discovered goa
   }
 });
 
+test('unsupported drivers cannot ignore approved opening choices', async () => {
+  const { code, stdout, stderr } = await runMain({
+    surface: 'terminal', base_url: 'http://127.0.0.1:1',
+    workflows: [{ name: 'shop', control: 'Pickup', alternativeControls: ['Delivery'], expect: ['Paid'] }],
+  });
+  assert.equal(code, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /does not support alternative_controls/);
+});
+
 test('saved decisions replay only a currently approved link across fresh ports', { timeout: 120_000 }, async t => {
   const artifacts = mkdtempSync(join(tmpdir(), 'af-approved-'));
   t.after(() => rmSync(artifacts, { recursive: true, force: true }));

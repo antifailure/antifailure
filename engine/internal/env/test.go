@@ -86,6 +86,7 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
+	VerifiedCopies  int              `json:"verifiedCopies,omitempty"`
 	AgentRunID      string           `json:"-"`
 	Journeys        []Journey        `json:"journeys,omitempty"`
 	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
@@ -204,9 +205,16 @@ type TaskSchedule struct {
 	Rank  int `json:"rank"`
 }
 
+// ControlLeaf keeps the verdict but not the menu text in the engine report.
+type ControlLeaf struct {
+	Status string `json:"status"`
+}
+
 type WorkflowResult struct {
-	Scheduling   *TaskSchedule `json:"scheduling,omitempty"`
-	Alternatives []string      `json:"alternatives,omitempty"`
+	ControlLeaves   []ControlLeaf `json:"controlLeaves,omitempty"`
+	ControlVerdicts []string      `json:"controlVerdicts,omitempty"`
+	Scheduling      *TaskSchedule `json:"scheduling,omitempty"`
+	Alternatives    []string      `json:"alternatives,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
@@ -428,10 +436,11 @@ type DecisionPath struct {
 
 // jobDocument is what the runner reads.
 type jobDocument struct {
-	Decisions *DecisionPath `json:"decisions,omitempty"`
-	BaseURL   string        `json:"base_url"`
-	Artifacts string        `json:"artifacts"`
-	Workflows []workflowDoc `json:"workflows"`
+	ChoiceService string        `json:"choiceService,omitempty"`
+	Decisions     *DecisionPath `json:"decisions,omitempty"`
+	BaseURL       string        `json:"base_url"`
+	Artifacts     string        `json:"artifacts"`
+	Workflows     []workflowDoc `json:"workflows"`
 	// Goals are the exploratory runs, empty for 'af test'. One document shape
 	// rather than two, because everything around the planner is identical.
 	Goals []goalDoc `json:"goals,omitempty"`
@@ -516,10 +525,11 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
-	Control        string `json:"control,omitempty"`
-	Alternatives   bool   `json:"alternatives,omitempty"`
-	DiscoverViews  bool   `json:"discoverViews,omitempty"`
-	defaultPersona bool
+	AlternativeControls []string `json:"alternativeControls,omitempty"`
+	Control             string   `json:"control,omitempty"`
+	Alternatives        bool     `json:"alternatives,omitempty"`
+	DiscoverViews       bool     `json:"discoverViews,omitempty"`
+	defaultPersona      bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
 	// copy on the wire would be a second answer to a question already
@@ -555,13 +565,15 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	FollowControls []string `json:"followControls,omitempty"`
-	Control        string   `json:"control,omitempty"`
-	Name           string   `json:"name"`
-	Command        string   `json:"command"`
-	Args           []string `json:"args,omitempty"`
-	Input          []string `json:"input,omitempty"`
-	Expect         []string `json:"expect"`
+	NestedControls      *schema.NestedControls `json:"nestedControls,omitempty"`
+	AlternativeControls []string               `json:"alternativeControls,omitempty"`
+	FollowControls      []string               `json:"followControls,omitempty"`
+	Control             string                 `json:"control,omitempty"`
+	Name                string                 `json:"name"`
+	Command             string                 `json:"command"`
+	Args                []string               `json:"args,omitempty"`
+	Input               []string               `json:"input,omitempty"`
+	Expect              []string               `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -774,7 +786,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
 		r, err := o.driveTasks(ctx, runnerJob{
-			Decisions: opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+			ChoiceService: choiceService(o.opts.Manifest, status),
+			Decisions:     opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
 			Desktop:   o.desktopApp(workflows),
@@ -1141,8 +1154,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Decisions *DecisionPath
-	Runner    string
+	ChoiceService string
+	Decisions     *DecisionPath
+	Runner        string
 	// EnvID is the environment being driven, when it is not the orchestrator's own.
 	EnvID     string
 	BaseURL   string
@@ -1177,7 +1191,8 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
-		Decisions: job.Decisions, envID: job.EnvID,
+		ChoiceService: job.ChoiceService,
+		Decisions:     job.Decisions, envID: job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1219,9 +1234,77 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 	if err != nil {
 		return nil, err
 	}
+	if !job.coveredChoices(report.Results, report.PathEvents, report.VerifiedCopies) {
+		return nil, aferrors.Coded(aferrors.AFAGT003, "detail", "the runner did not verify every approved opening choice; use a runner that supports alternative_controls")
+	}
 	report.Duration = o.opts.Clock.Since(started)
 	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// Older runners ignore unknown job fields. A single pass from one of
+// them cannot stand in for all the approved controls.
+func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, verified int) bool {
+	// Replay stops dispatching later tasks at the first differing event.
+	diverged := false
+	if job.Decisions != nil && len(job.Decisions.Expected) > 0 {
+		for i, event := range events {
+			if i >= len(job.Decisions.Expected) || job.Decisions.Expected[i] != event {
+				diverged = true
+				break
+			}
+		}
+	}
+	covered := func(name string, count int, nested bool) bool {
+		if count == 1 && !nested {
+			return true
+		}
+		for _, r := range results {
+			if r.Workflow != name {
+				continue
+			}
+			if nested && r.Outcome.Verdict == "fail" && !slices.ContainsFunc(r.ControlLeaves, func(leaf ControlLeaf) bool { return leaf.Status == "fail" }) {
+				return false
+			}
+			if nested && (r.Outcome.Verdict == "fail" || r.Outcome.Verdict == "pass") && len(r.ControlLeaves) != count {
+				return false
+			}
+			if r.Outcome.Verdict == "pass" {
+				if nested {
+					for _, leaf := range r.ControlLeaves {
+						if leaf.Status != "pass" {
+							return false
+						}
+					}
+				}
+				if len(r.ControlVerdicts) != count || slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" }) {
+					return false
+				}
+				if job.ChoiceService != "none" {
+					if (job.ChoiceService != "local-v1" && job.ChoiceService != "postgres-v1") || verified < len(r.ControlVerdicts) {
+						return false
+					}
+					verified -= len(r.ControlVerdicts)
+				}
+			}
+		}
+		return diverged || slices.ContainsFunc(results, func(r WorkflowResult) bool { return r.Workflow == name })
+	}
+	for _, w := range job.Workflows {
+		if !covered(w.Name, 1+len(w.AlternativeControls), false) {
+			return false
+		}
+	}
+	for _, w := range job.Terminal {
+		count := 1 + len(w.AlternativeControls)
+		if w.NestedControls != nil {
+			count += len(w.NestedControls.Controls) - 1
+		}
+		if !covered(w.Name, count, w.NestedControls != nil) {
+			return false
+		}
+	}
+	return true
 }
 
 // explainAndHide takes the secrets out last, because what was refused is named by its
@@ -1391,8 +1474,9 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 			continue
 		}
 		doc := workflowDoc{
-			Control: w.Control,
-			Name:    w.Name, Description: w.Description, Persona: w.Persona,
+			AlternativeControls: w.AlternativeControls,
+			Control:             w.Control,
+			Name:                w.Name, Description: w.Description, Persona: w.Persona,
 			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
 			OpenOnly:       w.OpensStartPage(),
 			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
@@ -1431,9 +1515,11 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			FollowControls: w.FollowControls,
-			Control:        w.Control,
-			Name:           w.Name, Command: w.Command, Args: w.Args,
+			NestedControls:      w.NestedControls,
+			AlternativeControls: w.AlternativeControls,
+			FollowControls:      w.FollowControls,
+			Control:             w.Control,
+			Name:                w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

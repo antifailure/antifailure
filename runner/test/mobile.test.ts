@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 // The mobile surfaces: the XML scanner, the two platform normalizers, the
 // accessibility tree to snapshot adapter, and the refusals.
 //
@@ -15,7 +16,7 @@ import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } fr
 import { judgeAll } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor } from '../src/drivers/driver.ts';
-import { androidPlatform, emulatorSerial } from '../src/drivers/android.ts';
+import { androidPlatform, disposableAndroidPlatform, emulatorSerial } from '../src/drivers/android.ts';
 import { iosPlatform, iosTargetFor } from '../src/drivers/ios.ts';
 import type { WebDriverSession } from '../src/drivers/webdriver.ts';
 import { readFileSync } from 'node:fs';
@@ -528,7 +529,7 @@ test('the iOS target carries the run address and the installed app', () => {
 // of that hop is `af test` against a real simulator.
 test('main.ts hands the phone run its address', () => {
   const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  assert.ok(src.includes('mobilePlatformFor(surface, doc.mobile, doc.base_url)'),
+  assert.match(src, /mobilePlatformFor\(surface, doc\.mobile, doc\.base_url[,)]/,
     'main.ts no longer passes the run address to the phone platform');
   assert.ok(src.includes('iosTargetFor(udid, doc, baseURL)'),
     'main.ts no longer builds the iOS target with the run address');
@@ -592,6 +593,41 @@ const fixturePhone = {
 };
 
 const PHONE_LOADING = iosScreen('Journal', 'Reading the ledger');
+
+test('Android alternatives refuse a phone or an existing installation without a disposable APK', async () => {
+  const target = { serial: 'emulator-5554', appPackage: 'dev.antifailure.probe' };
+  await assert.rejects(disposableAndroidPlatform(target), /test APK/);
+  await assert.rejects(disposableAndroidPlatform({ ...target, serial: 'phone', app: 'test.apk' }), /emulator/);
+  await assert.rejects(disposableAndroidPlatform({ ...target, appPackage: 'other.app', app: 'test.apk' }), /test APK/);
+  assert.throws(() => androidPlatform(target).capabilities({
+    ordinal: 1, count: 2, menuSize: 2, label: 'Pickup', resolve: () => undefined,
+  }), /disposable/);
+});
+
+test('mobile checks all approved controls and rejects stale receipts before any input', async t => {
+  const goal = { name: 'order', description: 'Confirm order', control: 'Pickup',
+    alternativeControls: ['Delivery'], expect: ['"Order confirmed"'] };
+  for (const labels of [['Pickup'], ['Pickup', 'Delivery', 'Delivery'], ['Pickup', 'Delivery', 'Order confirmed']]) {
+    const source = '<hierarchy>' + labels.map(label =>
+      `<node class="android.widget.Button" enabled="true" clickable="true" text="${label}" bounds="[0,0][100,50]"/>`
+    ).join('') + '</hierarchy>';
+    const server = await appium(0, '', source);
+    t.after(() => { server.close(); });
+    const calls: string[] = [];
+    const [result] = await withChoiceService({ base_url: '', choiceService: 'none' }, () => runMobile({
+      workflows: [goal], serverURL: server.url, artifacts: tmpdir(), settle: { budgetMs: 100, quietMs: 5 },
+      platform: {
+        ...fixturePhone, surface: 'android', parse: fromAndroid,
+        capabilities(choice) { calls.push('session ' + choice?.ordinal); return {}; },
+        async restart(_, choice) { calls.push('restart ' + choice?.ordinal); },
+        locator(name) { calls.push(name); return fixturePhone.locator(name); },
+      },
+    }));
+    assert.deepEqual(calls, ['session 1', 'restart 1']);
+    assert.equal(result?.outcome.cause, 'environment-incomplete');
+    assert.deepEqual(result?.controlVerdicts, ['blocked']);
+  }
+});
 const phoneJournal = (event: string) => iosScreen('Journal', '2 entries, newest first', event, event);
 const READ_ON_PHONE = {
   name: 'read the journal',

@@ -1089,11 +1089,22 @@
             }
           }
         },
+        "alternative_controls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": "Try control and each additional opening label separately. Requires expect and a driver supporting these choices. This does not reset shared data."
+        },
         "control": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Select one enabled button by its accessible name on desktop or mobile."
+          "description": "Select an enabled button by its accessible name. Web requires alternative_controls."
         },
         "expect": {
           "type": "array",
@@ -1168,6 +1179,32 @@
           "minLength": 1,
           "maxLength": 128,
           "description": "Select one numbered menu entry by its visible label on a fresh terminal screen. Omit input."
+        },
+        "alternative_controls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": "Try control and each additional opening menu label in separate processes within one time budget. All must appear exactly once. Require expect and omit input and follow_controls."
+        },
+        "nested_controls": {
+          "type": "object",
+          "description": "Try each approved second menu label after one opening label, starting fresh for every path. At most eight paths in total.",
+          "additionalProperties": false,
+          "required": ["after", "controls"],
+          "properties": {
+            "after": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "controls": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+            }
+          }
         },
         "follow_controls": {
           "type": "array",

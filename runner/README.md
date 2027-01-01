@@ -19,6 +19,81 @@ results, not instructions. The runner rejects it with exit code 2, even
 if you add an output directory. The separate `af replay` command takes
 a saved agent scenario, not a runner report.
 
+## Independent opening choices
+
+Restarting the client does not undo orders or other writes. When a workflow
+uses `alternative_controls` or `nested_controls`, the engine must confirm either no service
+(`choiceService: "none"`) or a supported copy. Missing information blocks
+the check. A single choice without branches needs no adapter.
+
+For one disposable local Go service with all state in a synthetic file, use
+`engine/pkg/choicecopy.File` as the HTTP handler. Pass the initial bytes,
+a private scratch directory, the ordinary handler, and a handler that reads
+and writes only the supplied copy. Set `database.provider: none` and declare
+`{name: AF_CHOICE_COPIES, value: local-v1}` in that web service's `env`.
+Do not share the instance with other clients or use background writers.
+Every choice, including the first, gets a new file. The runner compares the
+starting and ending fingerprints on replay. It never sends the file contents
+to the report or deletes a copy. If interrupted, discard the disposable
+instance rather than reusing it.
+
+`File` records changes for replay but does not know which write is right.
+To check the saved result even on the first run, use `choicecopy.CheckedFile`
+with one more argument. For a file containing just the selected label:
+
+```go
+func(want choicecopy.Choice, saved []byte) (bool, error) {
+    return want.Is(string(saved)), nil
+}
+```
+
+For structured data, parse the file and check the intended fields. Return
+`false, nil` for a wrong order or an error for unreadable evidence. The former
+fails the choice; the latter blocks the run. The file and error text stay in
+the service.
+
+### Two choices with PostgreSQL
+
+For two opening choices on one local service, set `database.provider: docker`
+and `AF_CHOICE_COPIES=postgres-v1` in the service environment. Use only a
+disposable cluster with one primary store, no source URL and no other writers.
+This is an explicit service adapter, not automatic isolation for existing apps.
+
+Prepare an idle `af_choice_seed` database with small synthetic tables. For
+`choicecopy.Postgres.Handler()` inside the local service, parse the injected
+`DATABASE_URL` with pgx and change only `cfg.Database` to `"postgres"` for
+`Admin`. The branch is at `db:5432` inside Docker, not the host loopback.
+A host-side fixture can use `127.0.0.1`. Both need CREATEDB and no fallback
+hosts. Each choice gets a new database cloned from that seed.
+Serve requests only through the connection
+provided to `Serve`. Have `Snapshot` read the relevant rows in a stable order
+and `Check` compare those bytes with the approved choice as above.
+The adapter reads committed rows on a new connection before dropping the copy.
+Missing proof blocks the check; a file receipt is not enough. Discard the
+whole cluster after the job, even on interruption.
+
+### A second terminal menu
+
+A terminal runner job can name one opening option that leads to another
+menu. Use nested_controls in a terminal manifest. For example, use
+these fields together in one terminal workflow with a screen and an
+expectation, without scripted input or `followControls`:
+
+```json
+{
+  "control": "Delivery",
+  "alternativeControls": ["Pickup"],
+  "nestedControls": { "after": "Delivery", "controls": ["Standard", "Express"] }
+}
+```
+
+This checks Delivery then Standard, Delivery then Express, and Pickup.
+Each path starts fresh under the same service rules and time limit.
+At most eight paths are allowed. Each menu must show every approved option
+exactly once with a unique key. The runner never types a saved key.
+Read `controlLeaves` for each path and its status. Replay stops at the first
+difference (`changed`); remaining paths are `not-run`, not passes.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out

@@ -132,8 +132,9 @@ change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
 
 Chromium can go back and try another choice. It can also stop as soon as
-the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
-goal and expectation. A matching replay covers only the choices tried.
+the goal words appear. By default each platform goal allows one input. For a terminal menu, pair
+`control: Pickup` with `alternative_controls: [Delivery]` to test both
+in separate processes. For different expectations, use separate tasks. A matching replay covers only the choices tried.
 
 For two choices in one desktop or phone session, omit `control` and
 name the buttons in order, as in “Review basket then Finalize purchase.”

@@ -18628,8 +18628,9 @@ change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
 
 Chromium can go back and try another choice. It can also stop as soon as
-the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
-goal and expectation. A matching replay covers only the choices tried.
+the goal words appear. By default each platform goal allows one input. For a terminal menu, pair
+` + "`" + `control: Pickup` + "`" + ` with ` + "`" + `alternative_controls: [Delivery]` + "`" + ` to test both
+in separate processes. For different expectations, use separate tasks. A matching replay covers only the choices tried.
 
 For two choices in one desktop or phone session, omit ` + "`" + `control` + "`" + ` and
 name the buttons in order, as in “Review basket then Finalize purchase.”
@@ -30087,6 +30088,47 @@ single digit beside the approved label. For example, it sends 3 for
 selection. If the opening screen shows text listed in ` + "`" + `never` + "`" + `, the
 check fails before sending a menu key. Without further permission, the driver sends no more keys.
 
+To try separate opening choices, use ` + "`" + `control: Pickup` + "`" + ` and
+` + "`" + `alternative_controls: [Delivery]` + "`" + ` with the same ` + "`" + `expect` + "`" + ` for both.
+The driver starts the program once per label, in the order listed, and
+reads the current digit each time. Every approved label must appear
+exactly once on each opening menu. Only new output counts toward success.
+Choose up to seven extra labels. Omit ` + "`" + `input` + "`" + ` and ` + "`" + `follow_controls` + "`" + `.
+All choices share the time budget. Restarting a program does not reset
+its files. Use only disposable programs that are safe to run repeatedly.
+Replay stops before input if the screen changes.
+
+If Delivery opens another menu, add
+` + "`" + `nested_controls: {after: Delivery, controls: [Standard, Express]}` + "`" + `.
+With Pickup first, the three paths are Pickup, Delivery then Standard,
+and Delivery then Express. Each starts a new process and service copy.
+Only one opening label may have a second menu. Allow up to eight paths
+in total. Replay marks a changed path as changed and later paths as
+not run. Run again without replay to check all paths after a repair.
+
+Chromium and Electron can also try approved opening buttons in separate
+browser sessions or profiles. A new client does not reset the server.
+For any platform, the engine must confirm there is no service or verify
+a fresh copy for each choice. Unknown setups block the check.
+For one disposable local web service with all state in a single synthetic
+file, use the following setup. Use the Go ` + "`" + `choicecopy.File` + "`" + ` handler,
+set ` + "`" + `database.provider: none` + "`" + ` and add ` + "`" + `{name: AF_CHOICE_COPIES, value: local-v1}` + "`" + `
+to the service's ` + "`" + `env` + "`" + `. Do not share it with other clients or background
+writers. The handler must read and write only the file it receives.
+The CLI requires a service. Only a standalone runner job can explicitly
+declare no service. To check what the app saved as well as what it showed,
+use ` + "`" + `choicecopy.CheckedFile` + "`" + `. Its callback compares the saved bytes with
+the approved opening label, not a second menu label. A mismatch fails
+the check. Unreadable evidence blocks a pass.
+
+For exactly two opening choices, an adapted local service can instead use
+` + "`" + `choicecopy.Postgres` + "`" + ` with ` + "`" + `AF_CHOICE_COPIES=postgres-v1` + "`" + `. It requires a
+disposable Docker PostgreSQL cluster with one primary store, no source URL
+and an idle synthetic ` + "`" + `af_choice_seed` + "`" + ` database. The service must provide
+its own snapshot and saved-result checks. The CLI does not prepare that
+template or adapt an existing application. Nested menus are not supported
+by this adapter. Discard the cluster after the run.
+
 To follow menus in the same process, add ` + "`" + `follow_controls: [Index, History]` + "`" + `
 beside ` + "`" + `control: Contents` + "`" + `. This is a set of permitted labels, not a script.
 If the next screen offers History and the one after that offers Index,
@@ -32759,6 +32801,7 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| ` + "`" + `alternative_controls` + "`" + ` | list of string | no | Try control and each additional opening menu label in separate processes within one time budget. All must appear exactly once. Require expect and omit input and follow_controls. Min items 1, max items 7. |
 | ` + "`" + `args` + "`" + ` | list of string | no | The arguments, one per entry. Passed to the program as written and never through a shell, so a space in a value is part of that value and nothing is expanded behind your back. Max items 64. |
 | ` + "`" + `budget` + "`" + ` | object | no | What this workflow may spend. Only a duration, because the two other things a browser workflow spends do not exist here: there are no steps to count, the keys are written down rather than decided, and no model is asked anything, so there is no cost to cap. |
 | ` + "`" + `command` + "`" + ` | string | **yes** | The program to run. Resolved against the working directory and the PATH the engine runs with, so ` + "`" + `./bin/deploy` + "`" + ` and ` + "`" + `psql` + "`" + ` both work. Min length 1, max length 512. |
@@ -32769,6 +32812,7 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 | ` + "`" + `follow_controls` + "`" + ` | list of string | no | After control, allow these visible labels on later numbered menus in the same process. Order does not matter. Each label can be used once. Stop if more than one matches. Min items 1, max items 32. |
 | ` + "`" + `input` + "`" + ` | list of string | no | What a person types, in order.  Without ` + "`" + `screen` + "`" + ` each entry is a line written to standard input, followed by a newline.  With ` + "`" + `screen` + "`" + ` each entry is keystrokes sent to the program as a keyboard would send them. Text is typed as written, and a name in angle brackets becomes that key: ` + "`" + `<enter>` + "`" + `, ` + "`" + `<tab>` + "`" + `, ` + "`" + `<esc>` + "`" + `, ` + "`" + `<space>` + "`" + `, ` + "`" + `<backspace>` + "`" + `, ` + "`" + `<delete>` + "`" + `, ` + "`" + `<insert>` + "`" + `, ` + "`" + `<up>` + "`" + `, ` + "`" + `<down>` + "`" + `, ` + "`" + `<left>` + "`" + `, ` + "`" + `<right>` + "`" + `, ` + "`" + `<home>` + "`" + `, ` + "`" + `<end>` + "`" + `, ` + "`" + `<pageup>` + "`" + `, ` + "`" + `<pagedown>` + "`" + `, ` + "`" + `<f1>` + "`" + ` through ` + "`" + `<f12>` + "`" + `, ` + "`" + `<backtab>` + "`" + `, and ` + "`" + `<ctrl-a>` + "`" + ` through ` + "`" + `<ctrl-z>` + "`" + `. Anything else between angle brackets is typed literally, so a workflow that types ` + "`" + `<html>` + "`" + ` into a field gets ` + "`" + `<html>` + "`" + ` and there is no escape syntax to learn. After every entry the driver waits for the program to redraw and reads the screen, so an expectation may name something that was only on screen in the middle of the workflow. Max items 200. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls it and what the ` + "`" + `--only` + "`" + ` flag selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
+| ` + "`" + `nested_controls` + "`" + ` | object | no | Try each approved second menu label after one opening label, starting fresh for every path. At most eight paths in total. |
 | ` + "`" + `never` + "`" + ` | list of string | no | What the terminal must never show, at any point while the program runs: the error it prints when it goes wrong, the warning that means data was lost. One appearing fails the workflow even when every expectation was met, because a program that printed the right thing and then contradicted it did not do what the workflow says.  Each entry is matched character for character, ignoring case and runs of whitespace, exactly as a quoted expectation is, and the double quotes are optional. It is never matched by its sense the way an unquoted expectation is. A sense match leans towards finding things, which is the safe direction for an expectation and the wrong one here: a healthy screen reading ` + "`" + `No deploy has failed` + "`" + ` shares every meaningful word with ` + "`" + `Error: deploy failed` + "`" + ` and would fail a correct program.  DECLARING ANY CHANGES HOW LONG A PROGRAM IS WATCHED, and the cost is yours to set. Without ` + "`" + `never` + "`" + `, a program whose expectations are met is accepted once it goes quiet, even if it has not exited, so a full screen program that never exits passes in well under a second. With ` + "`" + `never` + "`" + `, a met expectation is no longer the end, because the contradiction this exists to catch comes after it: a program is watched until it exits or until ` + "`" + `budget.duration` + "`" + ` is spent, so a program that never exits is watched for the whole of it. Set the duration to the window you mean. A forbidden string ends the watch the moment it appears, because nothing printed afterwards could take it back.  It is judged against every byte the program wrote as well as every screen it drew, so a warning drawn and erased between two snapshots is still caught, and so is one the screen had not finished drawing when the budget ran out. Each screen is judged on its own, so the end of one and the start of the next never read as one phrase. A watch the budget cut short with keys still to send is reported as blocked rather than passed, even with every expectation met, because those keys are exactly where a forbidden string could have come from.  An entry is refused if a quoted expectation requires it, because the workflow could then never pass, and on a screen if the workflow types it, because a terminal echoes what is typed and the workflow would fail itself. Max items 50. |
 | ` + "`" + `screen` + "`" + ` | [Terminal screen](#terminal-screen) | no | The size of the screen the program draws, and its presence is what says the program draws one.  A program that takes over the screen is driven through a pseudo terminal: it is given a real terminal, it is sent raw keystrokes rather than lines, and it is judged on the grid of cells its cursor moves and erases leave behind rather than on the bytes it wrote. |
 
@@ -32816,8 +32860,9 @@ One thing the agents do, written as a goal rather than a script. The runner deci
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| ` + "`" + `alternative_controls` + "`" + ` | list of string | no | Try control and each additional opening label separately. Requires expect and a driver supporting these choices. This does not reset shared data. Min items 1, max items 7. |
 | ` + "`" + `budget` + "`" + ` | object | no | What one workflow may spend. ` + "`" + `steps` + "`" + ` is the most actions one attempt may take: a workflow that uses every step passes if everything it expected is visible on the page it reached, fails if that page answered with an HTTP error, and otherwise ends as blocked with the step budget named. ` + "`" + `duration` + "`" + ` is the time the whole workflow may take, retries included: a workflow that reaches it is stopped where it is and ends as blocked with the budget named, and no further attempt starts. A blocked workflow is never a partial pass. |
-| ` + "`" + `control` + "`" + ` | string | no | Select one enabled button by its accessible name on desktop or mobile. Min length 1, max length 128. |
+| ` + "`" + `control` + "`" + ` | string | no | Select an enabled button by its accessible name. Web requires alternative_controls. Min length 1, max length 128. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do, in sentences. Say the goal and what proves it happened, not the selectors. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | no | Observations that must hold for a pass, written as sentences. These are assertions about what the user can see, not about the DOM. Max items 50. |
 | ` + "`" + `independent` + "`" + ` | boolean | no | Whether this workflow can run at the same time as others. Workflows that share an environment run one at a time unless this says otherwise, because two agents mutating the same data produce failures nobody can reproduce. Defaults to ` + "`" + `false` + "`" + `. |

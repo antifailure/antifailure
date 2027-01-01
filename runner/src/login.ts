@@ -102,7 +102,8 @@ export interface Page {
    *  the server answered it: with nothing yet, or with a status. */
   answerTo?(values: readonly string[]): Answered;
   /** click presses the control whose accessible name matches. */
-  click(control: RegExp, linkOnly?: boolean, approvedPath?: string): Promise<void>;
+  uniqueButton?(control: RegExp): Promise<boolean>;
+  click(control: RegExp, linkOnly?: boolean, approvedPath?: string, buttonOnly?: boolean): Promise<void>;
   /** waitForAny resolves with the first pattern that appears, or null on a
    *  timeout. Returning null rather than throwing is what lets the caller say
    *  which of several possible outcomes happened. */
