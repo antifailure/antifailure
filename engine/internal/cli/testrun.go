@@ -475,6 +475,8 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 			doc.Headline = heading
 		}
 		doc.NotChecked = append(doc.NotChecked, notChecked(a, clean)...)
+	} else if out.Plan.featureMigration && migrationOutcome(out.Run) == "incomplete" {
+		doc.NotChecked = append(doc.NotChecked, "The feature's migrations were not verified.")
 	}
 	return doc
 }

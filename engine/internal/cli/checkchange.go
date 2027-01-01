@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -459,6 +460,7 @@ func runPhases(
 	default:
 		head = o.CommitOf(ctx, opts.branch)
 	}
+	out.Plan = out.Plan.withFeatureMigrations(m, os.DirFS(root))
 	plan := out.Plan
 	tree := runTree{plan, run, m}
 	tree.start()
@@ -589,6 +591,10 @@ func runPhases(
 		// change is merged.
 		run.Findings = append(run.Findings, out.files...)
 		run.Findings = append(run.Findings, migration...)
+		if plan.featureMigration && migrationOutcome(*run) == "incomplete" {
+			run.RequiredBlocked++
+			tree.choose("Report incomplete coverage", "the selected feature uses the app copy but its migrations were not verified")
+		}
 		run.Findings = append(run.Findings, egressResults...)
 		// A run that was asked for no workflow has not failed to run one.
 		var unverified *report.Finding

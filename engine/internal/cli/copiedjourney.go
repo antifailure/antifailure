@@ -117,6 +117,7 @@ func (f journeyFile) runCopy(ctx context.Context, e *Env, target checkTarget, m 
 	if err != nil {
 		return nil, copyResult{}, replayError(err)
 	}
+	got.Migration = out.recordedMigration(m)
 	result := copyResult{Verdict: report.VerdictUnverified, source: out.Run.EvidenceSource()}
 	for _, step := range got.Follow {
 		if label := notificationObservation(step.Why); label != "" && label != "counts only" {
@@ -166,7 +167,7 @@ func copyDataPresent(out *checked, m *schema.Manifest) bool {
 }
 
 func verifiedCopy(out *checked, got decisionFile) bool {
-	if len(out.Checks) == 0 || len(out.Checks) != len(out.Plan.Only)-1 {
+	if got.Migration == "incomplete" || len(out.Checks) == 0 || len(out.Checks) != len(out.Plan.Only)-1 {
 		return false
 	}
 	for i, c := range out.Checks {

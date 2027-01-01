@@ -12351,9 +12351,13 @@ every case. Its outside calls remain unobserved.
 
 A local PostgreSQL project can record direct worker checks on their own.
 Select only service checks that follow the outbox or notification view.
-A named feature excludes unrelated checks. Change and app recordings
-also compare the selected migration rehearsal. An incomplete rehearsal
-leaves the comparison unverified.
+A named feature excludes unrelated checks. When its tasks or service
+checks use a PostgreSQL copy, the engine rehearses all migrations it
+finds for that database. Features share the schema, so the engine cannot
+assign individual migration files to a feature. Host-only checks skip
+this step. A required rehearsal that is disabled or incomplete leaves
+the comparison unverified. Change and app recordings also compare the
+selected migration rehearsal.
 
 For a local Docker PostgreSQL copy, end a service check's arguments with
 ` + "`" + `--af-follow-outbox --af-journey-v1` + "`" + `. Expose a view named

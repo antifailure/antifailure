@@ -2146,6 +2146,22 @@ func TestFeatureSelectsTasksAndChecksButDoesNotAnswerForTheChange(t *testing.T) 
 	}
 }
 
+func TestFeatureRequiresEvidenceForSharedMigrations(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		f := newFakeCopy("app/main.go")
+		f.m.Database.Migrations = &schema.Migrations{Dir: "db/revisions"}
+		f.m.Insights = &schema.Insights{MigrationRehearsal: &enabled}
+		f.results = []env.WorkflowResult{passing("pay")}
+		// The fake database returns no rehearsal evidence even when asked.
+		printed, out, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:pay"})
+		require.Error(t, err)
+		require.Equal(t, report.VerdictBlocked, out.Run.Verdict())
+		require.Contains(t, printed, "migrations were not verified")
+		require.Equal(t, enabled, f.didIt("migrations"))
+		require.False(t, f.didIt("masking") || f.didIt("load"))
+	}
+}
+
 func TestWholeApplicationKeepsEveryCheck(t *testing.T) {
 	f := newFakeCopy("app/style.css")
 	f.m.Load = &schema.Load{}

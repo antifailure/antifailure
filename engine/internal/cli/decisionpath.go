@@ -237,9 +237,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	} else {
 		out.platformCallsUnobserved = out.platformCallsUnobserved || terminalObserved(m, out.Test)
 		got, err = decisionRecord(out, opts.Attempts)
-		if cfg := insights.Configure(m.Insights); plan.Migration && cfg.Enabled && cfg.MigrationRehearsal {
-			got.Migration = migrationOutcome(out.Run)
-		}
+		got.Migration = out.recordedMigration(m)
 	}
 	if err != nil {
 		return replayError(err)
@@ -900,6 +898,14 @@ func (f decisionFile) incompleteWrites(g decisionFile) string {
 }
 
 // Keep SQL, filenames, timings and database error text out of recordings.
+func (out *checked) recordedMigration(m *schema.Manifest) string {
+	cfg := insights.Configure(m.Insights)
+	if out.Plan.featureMigration || out.Plan.Migration && cfg.Enabled && cfg.MigrationRehearsal {
+		return migrationOutcome(out.Run)
+	}
+	return ""
+}
+
 func migrationOutcome(run report.Run) string {
 	m := run.Migration
 	incomplete := m == nil || m.Interrupted || m.Skipped > 0
