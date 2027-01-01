@@ -851,3 +851,13 @@ variable "product_name" {
   default     = ""
   description = "The product name in a sign-in link's subject line, for a white-labelled deployment. Empty uses Antifailure."
 }
+
+variable "workflow_model" {
+  description = "Paid workflow Azure OpenAI resource origin, deployment and Key Vault secret name."
+  type = object({
+    endpoint    = string
+    deployment  = string
+    secret_name = string
+  })
+  default = null
+}

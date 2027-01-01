@@ -175,6 +175,7 @@ module "control_plane" {
   hosted_required_plan = var.hosted_required_plan
   operator_sets_plan   = var.operator_sets_plan
   github_redeliver     = var.github_redeliver
+  workflow_model       = var.workflow_model
   model_prices         = var.model_prices
 }
 

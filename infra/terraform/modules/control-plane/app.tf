@@ -437,6 +437,7 @@ resource "azurerm_container_app" "this" {
       local.stripe_secret_ids,
       local.license_secret_ids,
       local.provider_key_secrets_id,
+      local.workflow_model_secret_id,
       local.cms_anthropic_secret_id,
       local.agentrail_secret_ids,
       var.mail_from == "" ? {} : {
@@ -600,6 +601,25 @@ resource "azurerm_container_app" "this" {
       env {
         name  = "AF_SELF_SERVE_SIGNUP"
         value = var.self_serve_signup ? "1" : "0"
+      }
+
+      dynamic "env" {
+        for_each = var.workflow_model == null ? {} : {
+          AF_AZURE_OPENAI_ENDPOINT   = var.workflow_model.endpoint
+          AF_AZURE_OPENAI_DEPLOYMENT = var.workflow_model.deployment
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.workflow_model[*]
+        content {
+          name        = "AF_AZURE_OPENAI_KEY"
+          secret_name = env.value.secret_name
+        }
       }
 
       dynamic "env" {
