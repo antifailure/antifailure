@@ -28,7 +28,8 @@
 // draw keeps their evidence the program's own output and nothing else.
 
 import { spawn } from 'node:child_process';
-import { closeSync, constants, openSync } from 'node:fs';
+import { accessSync, closeSync, constants, openSync, statSync } from 'node:fs';
+import { delimiter, resolve } from 'node:path';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
@@ -551,6 +552,25 @@ async function driveOnAScreen(
   // CHANGES below for everything this decides.
   const watching = (workflow.never?.length ?? 0) > 0;
 
+  const childEnv = childEnvironment(process.env, env);
+  // On Unix node-pty can return a child even when exec fails. Its exit
+  // code alone cannot tell a missing command from a real application error.
+  if (process.platform !== 'win32') {
+    const dirs = workflow.command.includes('/') ? [''] : (childEnv.PATH ?? '/bin:/usr/bin').split(delimiter);
+    const runnable = dirs.some(dir => {
+      const file = resolve(cwd ?? '.', dir, workflow.command);
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (!runnable) {
+      return notOurs(`Cannot start ${workflow.command}`, 'Check that the command is installed and executable in the test environment.');
+    }
+  }
+
   let screen: Screen;
   try {
     screen = await openScreen(size.rows, size.cols);
@@ -570,7 +590,7 @@ async function driveOnAScreen(
       // all. Without it a curses program either refuses to start or falls back
       // to a dumb mode and draws nothing, and the screen would be empty for a
       // reason that has nothing to do with the application.
-      env: { ...childEnvironment(process.env, env), TERM: 'xterm-256color' },
+      env: { ...childEnv, TERM: 'xterm-256color' },
     });
   } catch (err) {
     screen.dispose();
@@ -578,7 +598,7 @@ async function driveOnAScreen(
     // itself. A platform with no prebuilt binding says so here, by name, and
     // the workflow is blocked rather than failed: nothing was learned about
     // the program.
-    return notOurs('a pseudo terminal could not be opened', err);
+    return notOurs(`a pseudo terminal could not be opened for ${workflow.command}`, err);
   }
   const tail = holdTheTail(child);
 

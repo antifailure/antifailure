@@ -147,3 +147,23 @@ that an order was saved in a database.
 4. Record each row above separately for written tests and automatic discovery.
    Mark anything not demonstrated as untested. A passing written test does not
    prove that discovery can find the same bug.
+
+### Terminal screen checks
+
+From `runner/`, run `node --test test/terminal-baseline.test.ts` after `npm ci`.
+Each check starts a fresh shop, presses a numbered key and checks the receipt.
+The shop prints the result near the right edge, past column 80 on the wide
+screen. The tests check the width the shop saw and the action it received.
+
+| What to check | Written terminal tests | Automatic terminal discovery |
+| --- | --- | --- |
+| Find actions | Check the menu label and press its assigned key. | Untested. The test supplies the key. |
+| Try alternatives | Each run tries one choice. No fallback is tested. | Untested. |
+| Detect a problem | Check the displayed result, not the stored order. | Untested. |
+| Explain it | Compare the expected text with the receipt in the failure report. | Untested. |
+| Replay it | Repeat each case three times at 80 columns and once at 160. Check the reported size and key. | Untested. |
+
+A missing command should block the check. On Unix, check that the command
+is installed, executable and on the test program's PATH, or give its path
+relative to the working directory. A program that starts, exits with code 1
+and never shows the expected text still fails the check.
