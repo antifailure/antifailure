@@ -6,12 +6,17 @@ import { cases } from './platform-cases.ts';
 export async function startShop(t: TestContext) {
   const submitted = new Set<string>();
   const app = createServer((req, res) => {
-    if (req.url === '/menu-working' || req.url === '/menu-broken' || req.url === '/menu-changed') {
+    if (req.url === '/menu-working' || req.url === '/menu-broken' || req.url === '/menu-changed' || req.url === '/menu-loading') {
       const choices = cases.filter(c => c.injectBug === (req.url === '/menu-broken')).reverse();
       res.writeHead(200, { 'content-type': 'text/html' });
       const heading = req.url === '/menu-changed' ? 'Different shop' : 'Shop';
+      const delay = req.url === '/menu-loading' ? `<script>
+        const last = document.forms[document.forms.length - 1];
+        last.hidden = true;
+        setTimeout(() => { last.hidden = false; }, 350);
+      </script>` : '';
       res.end(`<h1>${heading}</h1>` + choices.map(c =>
-        `<form method="post" action="/${c.name}"><button>${c.action}</button></form>`).join(''));
+        `<form method="post" action="/${c.name}"><button>${c.action}</button></form>`).join('') + delay);
       return;
     }
     const item = cases.find(c => req.url === '/' + c.name);

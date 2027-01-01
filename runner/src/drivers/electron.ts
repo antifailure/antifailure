@@ -242,7 +242,7 @@ function crashOf(code: number | null, signal: NodeJS.Signals | null): string | u
 }
 
 /** openElectron launches an Electron application and returns a surface. */
-export async function openElectron(target: ElectronTarget, mode: 'workflow' | 'menu' = 'workflow'): Promise<AxSurface> {
+export async function openElectron(target: ElectronTarget, menu?: ReadonlySet<string>): Promise<AxSurface> {
   let app: ElectronApplication;
   try {
     app = await launchContained(() => electron.launch({
@@ -347,7 +347,7 @@ export async function openElectron(target: ElectronTarget, mode: 'workflow' | 'm
       ariaRoleFor(node.role) as Parameters<Page['getByRole']>[0],
       { name: node.name.trim(), exact: true },
     );
-    await how(mode === 'menu' ? locator : locator.first(), node);
+    await how(menu ? locator : locator.first(), node);
   };
 
   let pressed = false;
@@ -355,10 +355,13 @@ export async function openElectron(target: ElectronTarget, mode: 'workflow' | 'm
     async snapshot(): Promise<Snapshot> {
       const root = await read();
       const snapshot = snapshotFrom(root, await where());
-      // While the window is loading, offer no actions until the menu is unambiguous.
-      return mode === 'menu' && !pressed && !onlyDistinctButtons(root)
-        ? { ...snapshot, controls: [], submits: [] }
-        : snapshot;
+      // A partial menu can sit still between requests. Keep waiting within
+      // the startup budget, but do not wait for buttons on the receipt.
+      if (menu && !pressed && (!onlyDistinctButtons(root) || snapshot.controls.length !== menu.size ||
+          snapshot.controls.some(name => !menu.has(name)))) {
+        return { ...snapshot, busy: true };
+      }
+      return snapshot;
     },
     async fill(field: RegExp, value: string): Promise<void> {
       await act(field, 'field', (locator) => locator.fill(value, { timeout }));

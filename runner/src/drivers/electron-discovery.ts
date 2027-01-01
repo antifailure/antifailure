@@ -33,7 +33,7 @@ function fixtureJob(fixture: ElectronFixture) {
     ...(settle ? { settle } : {}),
     open: async (app) => {
       if (app.kind !== 'electron') throw new ElectronError('Expected an Electron fixture.');
-      return openElectron(app, 'menu');
+      return openElectron(app, new Set(fixture.checks.keys()));
     },
   } satisfies Pick<DesktopJob, 'app' | 'baseURL' | 'settle' | 'open'>;
 }

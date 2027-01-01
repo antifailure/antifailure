@@ -886,6 +886,14 @@ test('Electron discovery reads alternatives and replays the shop three times', a
   const binary = electronBinary();
   if ('absent' in binary) return cannotCheck(t, binary.absent);
   const { submitted, baseURL } = await startShop(t);
+  await t.test('wait for a partial menu during discovery and replay', async () => {
+    const loading = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-loading' };
+    const { result, menu } = await discoverElectron(loading);
+    assert.ok(menu, result.outcome.detail);
+    const replay = await replayElectron(loading, menu, menu.buttons.at(-1)!);
+    checkOutcome('pass', replay.outcome);
+    assert.deepEqual([...submitted], ['quantity-working']);
+  });
   for (const variant of ['working', 'broken']) {
     const fixture: ElectronFixture = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-' + variant };
     submitted.clear();
