@@ -1290,11 +1290,12 @@ export class Session {
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also' | 'navigation'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also' | 'navigation' | 'recoveryLinks'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const navigation: { name: string; path: string }[] = [];
       const also = new Map<string, string[]>();
+      const links = new Map<string, string>();
       let unnamed = 0;
       const add = (el: Element) => {
         const name = called(el);
@@ -1307,6 +1308,10 @@ export class Session {
           return;
         }
         if (name.length >= 60) return;
+        const key = name.toLowerCase();
+        const link = el instanceof HTMLAnchorElement && el.origin === location.origin &&
+          !el.hasAttribute('download') && !links.has(key);
+        links.set(key, link ? name : '');
         if (!out.includes(name)) out.push(name);
         if (navigation.length < 32 && el instanceof HTMLAnchorElement && el.closest('nav') &&
             !el.hasAttribute('download') && !el.hasAttribute('onclick') && !el.hasAttribute('target') &&
@@ -1352,8 +1357,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+      return { controls: out, unnamed, submits, navigation, recoveryLinks: [...links.values()].filter(Boolean), also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], navigation: [], recoveryLinks: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1369,6 +1374,7 @@ export class Session {
       fields,
       controls: interactive.controls,
       ...(interactive.navigation.length ? { navigation: interactive.navigation } : {}),
+      ...((this.#lastStatus ?? 0) >= 500 ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submits: interactive.submits,
       also: interactive.also,
       unnamed: interactive.unnamed,

@@ -99,6 +99,8 @@ export interface Snapshot {
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
   readonly navigation?: readonly { name: string; path: string }[];
+  /** Unambiguous links within the app that can lead away from a server error. */
+  readonly recoveryLinks?: readonly string[];
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form

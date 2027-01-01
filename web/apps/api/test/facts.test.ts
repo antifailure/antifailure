@@ -76,6 +76,15 @@ test('a rehearsal or an inspection can finish without passing', () => {
   assert.equal(failed.ran[0]?.result, 'fail')
 })
 
+test('selecting and ordering tasks is not evidence that they ran', () => {
+  const report = { Declared: 2, Workflows: [{ Name: 'Save', Verdict: 'pass' }] }
+  assert.deepEqual(factsOf({
+    ...report,
+    scope: 'feature:private',
+    decisions: [{ action: 'Start task 2 in position 2', why: 'private reason' }],
+  }), factsOf(report))
+})
+
 const engine = (file: string) =>
   readFile(new URL('../../../../engine/internal/report/' + file, import.meta.url), 'utf8')
 
@@ -84,6 +93,8 @@ test('every Go Run field has a reader or a reason to stay out', async () => {
   const body = /type Run struct \{([\s\S]*?)\n\}/.exec(source)?.[1]
   assert.ok(body)
   const omitted: Record<string, string> = {
+    Scope: 'The requested scope can name a private feature. Results show what actually ran.',
+    Decisions: 'Reasons for choosing tasks belong in the full report, not the list of results.',
     Environment: 'Already stored alongside facts.',
     URL: 'Preview addresses expire and can carry credentials.',
     Branch: 'The pull request supplies the branch.',
