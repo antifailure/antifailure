@@ -61,8 +61,10 @@ type Run struct {
 	// problem. It sent somebody there: three example legs of this repository's
 	// own nightly were read as declaring no workflows when each declares one,
 	// and the runner they could not find was the actual cause.
-	Declared   int
-	Invariants []Invariant
+	Declared int
+	// DeclaredRules includes the database rules a stopped run never reached.
+	DeclaredRules int `json:",omitempty"`
+	Invariants    []Invariant
 	// Findings are what the run noticed about the change that is not a
 	// workflow or an invariant: migration locks, rewrites, lint, plans, query
 	// counts, an unknown destination, unmasked data, a resource left behind.

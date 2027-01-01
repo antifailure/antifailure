@@ -565,6 +565,9 @@ func runPhases(
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
 				Check: "The run was stopped before it finished", Reason: clean(context.Cause(ctx).Error())})
 		}
+		if plan.App && run.Declared > 0 && len(m.Invariants) > 0 {
+			out.explainMissingData(ctx, m, noRunner)
+		}
 		// The load is joined before the report is assembled, so its figures and its
 		// verdict are in the run that gets written.
 		pending.join(e, run)
@@ -990,7 +993,7 @@ func runPhases(
 		}
 	}
 	if out.Test != nil {
-		run.Workflows = append(run.Workflows, reportWorkflows(out.Test.Results)...)
+		run.Workflows = append(run.Workflows, appResults(out.Test)...)
 		// What the run noticed that belongs to no single workflow. A synthesized
 		// response nobody's window claimed is the case this exists for, and dropping
 		// it here would put the run back where it started: the fact reaching the
@@ -1133,7 +1136,7 @@ func runPhases(
 		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
 		if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
 			out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
-			run.Workflows = reportWorkflows(out.Test.Results)
+			run.Workflows = appResults(out.Test)
 		}
 	}
 
@@ -1199,6 +1202,63 @@ func runPhases(
 
 	finish()
 	return out
+}
+
+// The runner supplies reproduction steps only on failure. A passing
+// task can still leave bad data, so keep its scrubbed actions then too.
+func appResults(test *env.TestReport) []report.Workflow {
+	workflows := reportWorkflows(test.Results)
+	if test.InvariantsViolated() == 0 {
+		return workflows
+	}
+	for n, w := range workflows {
+		if w.Verdict != report.VerdictPass || len(w.Steps) > 0 {
+			continue
+		}
+		for i, step := range test.Results[n].Steps {
+			workflows[n].Steps = append(workflows[n].Steps, fmt.Sprintf("%d. %s", i+1, step))
+		}
+	}
+	return workflows
+}
+
+// A stopped run has no database result to carry the reason. Keep these
+// gaps separate from SQL errors so they do not change the project's policy.
+func (out *checked) explainMissingData(ctx context.Context, m *schema.Manifest, noRunner bool) {
+	var why string
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		why = "The run ran out of time."
+	case ctx.Err() != nil:
+		why = "The run was cancelled."
+	case out.failedMigration || env.StoppedInMigration(out.UpErr):
+		why = "The database change stopped the app from starting."
+	case out.UpErr != nil:
+		why = "The app copy did not start."
+	case noRunner:
+		why = "The task runner was not installed."
+	case out.TestErr != nil:
+		why = "The app test stopped before the database check."
+	default:
+		return
+	}
+	seen := make(map[string]bool)
+	for _, i := range out.Run.Invariants {
+		seen[i.Name] = true
+	}
+	if out.Test != nil {
+		for _, i := range out.Test.MustHappen {
+			seen[i.Name] = true
+		}
+	}
+	for _, i := range m.Invariants {
+		if !i.MustHappen {
+			out.Run.DeclaredRules++
+		}
+		if !seen[i.Name] {
+			out.Run.Unfinished = append(out.Run.Unfinished, report.Unfinished{Check: "Database check " + i.Name + " did not run", Reason: why})
+		}
+	}
 }
 
 // checkFailedStart leaves the start error in place unless all three checks agree.

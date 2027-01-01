@@ -51,6 +51,7 @@ func (r Run) Markdown() string {
 		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
 	}
 
+	b.WriteString(r.appAndDatabase())
 	b.WriteString(r.questionSection())
 	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
@@ -70,6 +71,24 @@ func (r Run) Markdown() string {
 		fmt.Fprintf(&b, ", from database copy %s", codeSpan(r.Golden))
 	}
 	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
+	return b.String()
+}
+
+// A task and a rule belong to the same run, not necessarily to each
+// other. The database is read after all the tasks have finished.
+func (r Run) appAndDatabase() string {
+	tasks, rules := max(r.Declared, len(r.Workflows)), max(r.DeclaredRules, len(r.Invariants))
+	if rules == 0 || tasks == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("| Checked | Passed | Failed | No clear answer |\n| --- | --- | --- | --- |\n")
+	row := func(label string, total, passed, failed int) {
+		fmt.Fprintf(&b, "| %s | %d | %d | %d |\n", label, passed, failed, total-passed-failed)
+	}
+	row("App", tasks, len(r.workflowsWith(VerdictPass)), len(r.workflowsWith(VerdictFail)))
+	row("Database", rules, r.invariantsHeld(), r.InvariantsViolated())
+	b.WriteString("\n")
 	return b.String()
 }
 
@@ -403,8 +422,9 @@ func (r Run) workflowSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
 	b.WriteString("\n")
+	showPassed := r.InvariantsViolated() > 0
 	for _, w := range r.Workflows {
-		if w.Verdict == VerdictPass || len(w.Steps) == 0 {
+		if len(w.Steps) == 0 || (w.Verdict == VerdictPass && !showPassed) {
 			continue
 		}
 		if read(w.Verdict) == VerdictFail && !cutShort(w.Detail) {
@@ -502,6 +522,16 @@ func (r Run) invariantSection() string {
 		fmt.Fprintf(&b, "%s of %d held.\n\n", held, len(r.Invariants))
 	}
 	b.WriteString(polledHeldSentences(r.Invariants))
+	if len(r.Workflows) > 0 {
+		for _, i := range r.Invariants {
+			if i.Held && i.Error == "" && !i.Polled() {
+				fmt.Fprintf(&b, "- %s passed.\n", codeSpan(i.Name))
+			}
+		}
+		if r.invariantsHeld() > 0 {
+			b.WriteString("\n")
+		}
+	}
 	return b.String()
 }
 
