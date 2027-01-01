@@ -17,6 +17,8 @@ import (
 
 // InsightsOptions are the parts of an insights run the caller decides.
 type InsightsOptions struct {
+	// RollingFeature restricts the previous release's workflows during a feature run.
+	RollingFeature string
 	// Limit is how many statements to report.
 	Limit int
 	// Baseline is a report saved on another branch, or nil.
@@ -362,7 +364,7 @@ func (o *Orchestrator) rolling(
 			set = r.Files(os.DirFS(o.opts.Root), o.opts.Manifest)
 		}
 		result = o.rollingCheck(ctx, s, rollingInputs{
-			Config: rc, Golden: golden, Statements: d.statements,
+			Config: rc, Golden: golden, Statements: d.statements, Feature: opts.RollingFeature,
 			Rehearsal: r, Set: set, RunnerPath: opts.RunnerPath,
 		})
 	}

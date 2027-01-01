@@ -705,6 +705,9 @@ func readDatabase(
 	}
 	e.Out.Section("Reading the database")
 	opts := env.InsightsOptions{Limit: 20}
+	if feature, ok := strings.CutPrefix(run.Scope, "feature:"); ok {
+		opts.RollingFeature = feature
+	}
 	if baselinePath != "" {
 		body, rErr := os.ReadFile(baselinePath)
 		var prior insights.Baseline

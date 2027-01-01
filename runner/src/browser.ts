@@ -1346,7 +1346,7 @@ export class Session {
   }
 
   /** snapshot describes the page in the terms a decision is made in. */
-  async snapshot(includePlainLinks = false, openingButtons = false): Promise<Snapshot> {
+  async snapshot(approved?: { name: string; path: string }[], openingButtons = false): Promise<Snapshot> {
     const pw = this.#page;
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
@@ -1363,7 +1363,7 @@ export class Session {
       }));
 
     type Interactive = Required<Pick<Snapshot, 'controls' | 'formOwners' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation' | 'recoveryLinks'>>;
-    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string, plainLinks: boolean) => {
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string, approvedLinks: { name: string; path: string }[] | undefined) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
@@ -1412,7 +1412,9 @@ export class Session {
             submissions.set(name, JSON.stringify([method, 'invalid', destination]));
           }
         }
-        if (navigation.length < 32 && el instanceof HTMLAnchorElement && (plainLinks || el.closest('nav')) &&
+        if (navigation.length < 32 && el instanceof HTMLAnchorElement && (approvedLinks
+              ? approvedLinks.some(link => link.name === name && link.path === el.pathname)
+              : el.closest('nav')) &&
             !el.hasAttribute('download') && !el.hasAttribute('onclick') && !el.hasAttribute('target') &&
             el.origin === location.origin && el.href === location.origin + el.pathname &&
             el.getAttribute('href') === el.pathname && /^\/[a-z/-]{1,80}$/.test(el.pathname)) {
@@ -1484,7 +1486,7 @@ export class Session {
       }
       // From entries, because a control may be called "__proto__".
       return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, openingButtons ? PRESSABLE + ', input[type="button"]' : PRESSABLE, includePlainLinks)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+    }, openingButtons ? PRESSABLE + ', input[type="button"]' : PRESSABLE, approved)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known

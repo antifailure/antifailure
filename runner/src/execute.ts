@@ -880,7 +880,8 @@ async function attemptOnce(
       return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
     };
     if (!links?.length || workflow.openOnly || workflow.control) return blocked();
-    const opening = await session.snapshot(true);
+    const opening = await session.snapshot(links);
+    if ((opening.status ?? 0) >= 400) return finalJudgement(workflow, opening, '', taken);
     const origin = new URL(job.baseURL).origin;
     if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
     const required = await new DeterministicPlanner(identity).next(workflow, opening, []);
@@ -894,12 +895,16 @@ async function attemptOnce(
     record('Follow the approved link.', 'click');
     const result = await session.snapshot();
     observed.visit(result.url);
+    if ((result.status ?? 0) < 400 && newPlatformError(workflow, result, opening)) {
+      job.path.screen(result);
+      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+    }
     return finalJudgement(workflow, result, '', taken);
   }
   // A selected alternative authorizes one button, not form completion,
   // a different control suggested by the planner, or a second click.
   if (approved) {
-    const before = await session.snapshot(false, true);
+    const before = await session.snapshot(undefined, true);
     const visible = before.controls.filter(label => !before.ambiguous?.includes(label)).map(label => ({ label }));
     const choice = approved.resolve(visible) && goalChoice(approved.label, before, []);
     if (job.path && !job.path.screen(before)) {
