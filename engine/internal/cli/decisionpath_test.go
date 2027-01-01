@@ -78,3 +78,12 @@ func TestDecisionPlanOnlyUsesLocalCopies(t *testing.T) {
 	_, err = decisionPlan(m, opts)
 	require.Error(t, err)
 }
+
+func TestEmptyDecisionFlagCannotRunOnStandingCopy(t *testing.T) {
+	for _, flag := range []string{"--save-decisions=", "--replay-decisions="} {
+		cmd := newTestCommand(&Env{})
+		cmd.SetArgs([]string{flag})
+		cmd.SilenceUsage = true
+		require.ErrorContains(t, cmd.Execute(), "provide a decision file path")
+	}
+}

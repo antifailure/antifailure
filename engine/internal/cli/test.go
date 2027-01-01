@@ -100,7 +100,10 @@ them on this machine.
 				Branch: branch, Scope: scope, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
 				Attempts: attempts, Concurrency: concurrency, Headed: headed,
 			}
-			if savePath != "" || replayPath != "" {
+			if cmd.Flags().Changed("save-decisions") || cmd.Flags().Changed("replay-decisions") {
+				if strings.TrimSpace(savePath) == "" && strings.TrimSpace(replayPath) == "" {
+					return &usageError{err: fmt.Errorf("provide a decision file path")}
+				}
 				return runDecisions(cmd.Context(), e, opts, savePath, replayPath)
 			}
 			return runTest(cmd.Context(), e, opts)
