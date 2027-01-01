@@ -479,6 +479,15 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
         <button type="button" aria-label="Open the menu">&#9776;</button>
       </header>
       <h1>Members</h1>
+      <form id="profile"><input type="hidden" name="id"><label>Email<input name="early"></label></form>
+      <form id="123456789" novalidate><label>Email<input name="chosen"></label><button>Apply</button></form>
+      <form><div role="checkbox" aria-label="Agree" aria-checked="false"
+          onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">First</div></form>
+      <form><input type="checkbox" aria-hidden="true" aria-label="Agree">
+        <div role="checkbox" aria-label="Agree" aria-checked="false"
+          onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">Second</div></form>
+      <button form="absent">Unbound</button>
+      <form><button>Submit invitation</button></form>
       <a href="/invitations">Invitations</a>
     </body></html>`);
   });
@@ -492,6 +501,15 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
   try {
     await session.page().goto(`${baseURL}/`);
     const seen = await session.snapshot();
+    assert.deepEqual(seen.submits, ['Apply', 'Submit invitation']);
+    assert.equal(seen.formOwners?.[0], (await import('node:crypto')).createHash('sha256').update('id:profile').digest('hex'));
+    assert.equal(seen.submitForms?.Apply?.skipsValidation, true);
+    assert.equal(seen.submitForms?.Apply?.owner, (await import('node:crypto')).createHash('sha256').update('index:1').digest('hex'));
+    await session.page().check(/^Agree$/, 3);
+    assert.equal((await session.snapshot()).title, 'Second');
+    await session.page().fill(/^Email$/, 'a@example.test', 1);
+    const after = await session.snapshot();
+    assert.deepEqual(after.fields.filter(field => field.name === 'Email').map(field => field.filled), [false, true]);
     // Both halves, so a snapshot that offered nothing at all cannot pass.
     assert.ok(seen.controls.includes('Invitations'), `the visible link is missing from ${seen.controls.join(', ')}`);
     assert.ok(!seen.controls.includes('Open the menu'),
@@ -1720,4 +1738,166 @@ test('an evidence path is joined in the platform separator, not with a forward s
     artifactPath('/work/app/.antifailure/artifacts/env', 'flow-1.png', posix),
     '/work/app/.antifailure/artifacts/env/flow-1.png',
   );
+});
+
+test('a cross-origin beacon that reaches its server prevents another submission', { timeout: 120_000 }, async () => {
+  let writes = 0;
+  const sink = createServer((_req, res) => res.writeHead(204).end());
+  const destination = await listen(sink);
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<script>navigator.sendBeacon('${destination}/submit', 'sample')</script>`);
+  });
+  const origin = await listen(site);
+  const session = await Session.open({
+    artifacts: mkdtempSync(join(tmpdir(), 'af-beacon-')),
+    onWrite: () => { writes++; },
+  });
+  try {
+    await session.page().goto(origin);
+    await poll(() => writes > 0, 20_000);
+    assert.equal(writes, 1);
+  } finally {
+    sink.close();
+    site.close();
+    await session.close('beacon');
+  }
+});
+
+test('an explicit pickup goal never submits checkout on a changed menu', async t => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const { rmSync } = await import('node:fs');
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-pickup-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const pickup = '<button formaction="/pickup">Choose pickup</button>';
+  let choice = pickup;
+  let external = '';
+  let receipt = 'Delivery: pickup';
+  const posts: string[] = [];
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.method === 'POST') {
+      posts.push(req.url!);
+      res.end(receipt);
+      return;
+    }
+    res.end(`<form action="http://["><input type="file" name="upload" required><button>Other</button></form>
+      ${external}<form method="post" action="/checkout"><button>Add another</button>
+      <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseURL = 'http://127.0.0.1:' + address.port;
+  async function visit(expected?: readonly string[], description = 'Press Choose pickup. Confirm the delivery method shown on the receipt.') {
+    posts.length = 0;
+    const path = new DecisionPath(expected);
+    const [result] = await run({
+      baseURL, artifacts, personas: nobody, attempts: 2, path,
+      workflows: [{ name: 'pickup', description,
+        expect: ['"Delivery: pickup"'] }],
+    });
+    return { path, verdict: result!.outcome.verdict };
+  }
+  const saved = await visit();
+  assert.equal(saved.verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  choice = pickup + pickup.replace('<button', '<button style="visibility:hidden"');
+  assert.equal((await visit(saved.path.events)).verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  choice = '';
+  external = '<form method="post" id="external" action="/pickup"><button hidden>Choose pickup</button></form>' +
+    '<button form="external">Choose pickup</button>';
+  receipt = 'Still working';
+  assert.equal((await visit()).verdict, 'fail');
+  assert.deepEqual(posts, ['/pickup']);
+  receipt = 'Delivery: pickup';
+  external = '<form method="post" id="draft" action="/draft"><input type="file" name="file" required></form>' +
+    '<button form="draft" formnovalidate>Save draft</button>';
+  assert.equal((await visit(undefined, 'Press Save draft.')).verdict, 'pass');
+  assert.deepEqual(posts, ['/draft']);
+  external = '';
+  choice = '<input name="profile" value="private-marker">' + pickup;
+  const filled = await visit();
+  assert.equal(filled.verdict, 'pass');
+  assert.ok(!JSON.stringify(filled.path.events).includes('private-marker'));
+  choice = choice.replace('private-marker', 'different-nonempty');
+  assert.equal((await visit(filled.path.events)).path.different, false);
+  choice = choice.replace('<button', '<button onclick="this.form.elements.profile.value=String()"');
+  assert.ok((await visit(filled.path.events)).path.different);
+  assert.deepEqual(posts, ['/pickup']);
+  choice = '<label>Email<input type="email" required oninput="this.form.querySelector(&quot;[disabled]&quot;).disabled=false"></label>' +
+    pickup.replace('<button', '<button disabled');
+  assert.equal((await visit()).verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  external = '<form><button disabled>Choose pickup</button></form>';
+  const oneEditable = await visit();
+  assert.equal(oneEditable.verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  external = '<form><label>Email<input required></label><button disabled>Choose pickup</button></form>';
+  const twoEditable = await visit(oneEditable.path.events);
+  assert.ok(twoEditable.path.different);
+  assert.deepEqual(posts, []);
+  external = '';
+  const second = pickup.replace('/pickup', '/pickup2');
+  for (const disabled of [
+    second.replace('<button', '<button disabled'),
+    '<fieldset disabled>' + second + '</fieldset>',
+    second.replace('<button', '<button aria-disabled="true"'),
+  ]) {
+    for (choice of [disabled + pickup, pickup + disabled]) {
+      const fresh = await visit();
+      assert.equal(fresh.verdict, 'pass');
+      assert.deepEqual(posts, ['/pickup']);
+      const replay = await visit(fresh.path.events);
+      assert.equal(replay.verdict, 'pass');
+      assert.equal(replay.path.different, false);
+      assert.deepEqual(posts, ['/pickup']);
+    }
+  }
+  for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
+    for (const expected of [undefined, saved.path.events]) {
+      const result = await visit(expected);
+      assert.deepEqual(posts, []);
+      assert.equal(result.verdict, 'blocked');
+    }
+  }
+  choice = (pickup + second).replaceAll('Choose pickup', 'Continue');
+  const generic = await visit(undefined, 'Continue');
+  assert.equal(generic.verdict, 'blocked');
+  assert.deepEqual(posts, []);
+  choice = second;
+  const redirected = await visit(saved.path.events);
+  assert.equal(redirected.verdict, 'blocked');
+  assert.ok(redirected.path.different);
+  assert.deepEqual(posts, []);
+  assert.doesNotMatch(JSON.stringify(redirected.path.events), /pickup2/);
+  choice = pickup;
+  receipt = 'Delivery: courier';
+  const changed = await visit(saved.path.events);
+  assert.equal(changed.verdict, 'fail');
+  assert.ok(changed.path.different);
+  receipt = 'Delivery: pickup';
+  const restored = await visit(saved.path.events);
+  assert.equal(restored.verdict, 'pass');
+  assert.deepEqual(restored.path.events, saved.path.events);
+});
+
+test('sign in waits for validation when a heading has the same name', async () => {
+  const app = createServer((_, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<h1>Sign in</h1><button disabled>Continue</button><button id="submit" disabled onclick="document.title='submitted'">Sign in</button>
+      <script>setTimeout(() => document.querySelector('#submit').disabled = false, 800)</script>`);
+  });
+  const origin = await listen(app);
+  const session = await Session.open({ artifacts: mkdtempSync(join(tmpdir(), 'af-signin-')) });
+  try {
+    await session.page().goto(origin);
+    await session.page().click(/^(Sign in|Continue)$/);
+    assert.equal((await session.snapshot()).title, 'submitted');
+  } finally {
+    await session.close('signin');
+    app.close();
+  }
 });

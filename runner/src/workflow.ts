@@ -68,17 +68,17 @@ export interface Workflow {
 }
 
 /** One thing to do next. */
-export type Action = { readonly reason?: string } & (
-  | { readonly kind: 'fill'; readonly field: RegExp; readonly value: string; readonly why: string }
+export type Action = { readonly reason?: string; readonly openingAction?: boolean } & (
+  | { readonly kind: 'fill'; readonly field: RegExp; readonly formIndex?: number; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
-  | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
   | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
-  | { readonly kind: 'stuck'; readonly why: string });
+  | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean });
 
 /** What the page looks like right now, in the terms a decision is made in. */
 export interface Snapshot {
@@ -94,9 +94,16 @@ export interface Snapshot {
   readonly fields: readonly {
     readonly name: string; readonly type: string;
     readonly filled: boolean; readonly required: boolean;
+    readonly formIndex?: number;
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  /** Keep the owner even when the application handles validation. */
+  readonly formOwners?: readonly string[];
+  readonly submitForms?: Readonly<Record<string, { index: number; owner?: string; skipsValidation: boolean }>>;
+  readonly ambiguous?: readonly string[];
+  /** Fingerprints of the declared method and destination of visible submitters. */
+  readonly submissions?: Readonly<Record<string, string>>;
   /** Unambiguous links within the app that can lead away from a server error. */
   readonly recoveryLinks?: readonly string[];
   /** submits are the controls that submit a form, by accessible name.
@@ -272,7 +279,47 @@ export class DeterministicPlanner implements Planner {
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
-    if (meetsAll(workflow.expect, snapshot.text)) {
+    const instruction = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
+      ?.trim();
+    const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
+    const target = quoted?.[2] ?? instruction;
+    let opening: Action | undefined;
+    if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
+      // Keep "to" in labels like Send to review. Only strip an explicit
+      // purpose clause after trying the entire unquoted label.
+      const first = target.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|(?:confirm|view)\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+      const submitters = Object.keys(snapshot.submitForms ?? {});
+      const label = quoted ? target : [target, first, purpose].sort((a, b) => b.length - a.length).find(candidate =>
+        [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
+        (first.length < purpose.length ? first : purpose);
+      const matches = anchored(label);
+      const buttons = snapshot.controls.filter(name => matches.test(name));
+      const forms = submitters.filter(name => matches.test(name));
+      const choice = goalChoice(label, snapshot, []);
+      opening = choice ? { ...choice, openingAction: true, reason: 'named-control' } : {
+        kind: 'stuck', reason: 'no-control', missingControl: true,
+        why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+      };
+      const submit = buttons[0] ?? forms[0];
+      if (!submit || (!choice && (buttons.length || forms.length !== 1))) return opening;
+      const form = snapshot.submitForms?.[submit];
+      if (form && typeof form.index === 'number') {
+        const formIndex = form.index;
+        // For a draft, supply only explicit answers. Guessing would change
+        // the unfinished work the user asked to save.
+        const draft = /\bdraft\b/i.test(submit);
+        const fields = snapshot.fields.filter(field => {
+          if (field.formIndex !== formIndex) return false;
+          if (!form.skipsValidation) return true;
+          return field.type !== 'file' && (!draft || answerFor(workflow, field.name) !== undefined);
+        });
+        snapshot = { ...snapshot, fields };
+      } else if (!snapshot.submits.includes(submit)) {
+        return opening;
+      }
+    }
+    if (!opening && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
 
@@ -291,7 +338,8 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
@@ -313,7 +361,8 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
@@ -331,7 +380,8 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
@@ -353,7 +403,8 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
-        field: anchored(field.name),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`
@@ -362,6 +413,8 @@ export class DeterministicPlanner implements Planner {
             : `${field.name} is a required acknowledgment and it is not ticked.`,
       };
     }
+
+    if (opening) return opening;
 
     // Pressing the same control twice is how an agent loops forever on a page
     // that did not change. Twice is allowed, because one retry is often
@@ -511,6 +564,18 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 }
 
 /** anchored turns an accessible name into a pattern that matches it exactly. */
+export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+  if (history.length) return { kind: 'done', why: 'Observed the result of the approved choice.' };
+  const control = anchored(label);
+  if (!uniqueControl(page, control)) return undefined;
+  return { kind: 'click', control, why: 'The opening screen offers the approved choice.' };
+}
+
+export function uniqueControl(page: Snapshot, control: RegExp): boolean {
+  return !page.ambiguous?.some(name => control.test(name))
+    && page.controls.filter(name => control.test(name)).length === 1;
+}
+
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
 }

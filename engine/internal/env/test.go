@@ -85,13 +85,14 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
-	PathEvents []string         `json:"pathEvents,omitempty"`
-	Results    []WorkflowResult `json:"results"`
-	Passed     int              `json:"passed"`
-	Failed     int              `json:"failed"`
-	Flaky      int              `json:"flaky"`
-	Blocked    int              `json:"blocked"`
-	Unverified int              `json:"unverified"`
+	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
+	PathEvents      []string         `json:"pathEvents,omitempty"`
+	Results         []WorkflowResult `json:"results"`
+	Passed          int              `json:"passed"`
+	Failed          int              `json:"failed"`
+	Flaky           int              `json:"flaky"`
+	Blocked         int              `json:"blocked"`
+	Unverified      int              `json:"unverified"`
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
@@ -416,7 +417,9 @@ func (r TestReport) NothingVerified() bool {
 // DecisionPath asks for deterministic browser decisions. Expected events
 // can stop a different choice, never tell the browser what to do.
 type DecisionPath struct {
-	Expected []string `json:"expected,omitempty"`
+	Discovered []string `json:"-"`
+	Observed   []string `json:"-"`
+	Expected   []string `json:"expected,omitempty"`
 }
 
 // jobDocument is what the runner reads.
@@ -640,7 +643,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		report := &TestReport{}
-		o.askAfterWorkflows(ctx, report, nil)
+		var baseline *InvariantsBefore
+		if opts.Decisions != nil {
+			baseline = opts.Before
+		}
+		o.askFinal(ctx, report, nil, baseline)
 		return report, nil
 	}
 

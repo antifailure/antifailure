@@ -540,6 +540,7 @@ async function runOne(
     let session: SessionLike | undefined;
     let opening: Promise<SessionLike> | undefined;
     let interrupted = false;
+    let submitted = false;
     const stopOpening = new AbortController();
     const taken: string[] = [];
     // A fresh identity per attempt, so a retry of a sign up is a sign up rather
@@ -568,6 +569,7 @@ async function runOne(
         const open = job.open ?? Session.open;
         opening = open({
           artifacts: job.artifacts,
+          onWrite: () => { if (marks.signedIn) submitted = true; },
           ...(job.path ? { unrecorded: true, reply: job.path.reply, option: job.path.option } : {}),
           ...(deadline === undefined
             ? {}
@@ -631,6 +633,9 @@ async function runOne(
       // second, emptier evidence record that overwrote the good one, so a
       // passing run came back with no screenshot and no trace.
       if (job.path?.different || interrupted || cause === 'succeeded') break;
+      // A failed reply can arrive after the application accepted the write.
+      // Only an explicit recovery action should submit it again.
+      if (submitted || (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method)))) break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
@@ -843,7 +848,14 @@ async function attemptOnce(
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
-    if (job.path && !job.path.choose(action)) {
+    if (action.kind === 'click' && snapshot.ambiguous?.some(name =>
+      action.control.test(name) && snapshot.submissions && Object.hasOwn(snapshot.submissions, name))) {
+      job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Ambiguous submit control.' });
+      return { cause: 'runner-failure', detail: 'More than one visible control has this submit label.', taken };
+    }
+    // A changed response vetoes further interactions. Still judge the
+    // current screen when the next decision is already terminal.
+    if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {
       return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
     }
     history.push(action);
@@ -851,15 +863,18 @@ async function attemptOnce(
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
+        if (action.kind === 'stuck' && action.missingControl && (snapshot.status ?? 0) < 400) {
+          return { cause: 'runner-failure', detail: action.why, taken };
+        }
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);
-        await page.fill(action.field, action.value);
-        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
+        await page.fill(action.field, action.value, action.formIndex);
+        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'fill');
         break;
       case 'check':
-        await page.check(action.field);
-        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
+        await page.check(action.field, action.formIndex);
+        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'check');
         break;
       case 'click':
         await page.click(action.control, action.linkOnly);

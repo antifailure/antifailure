@@ -20,13 +20,17 @@ export class ActionTree {
       return { kind: 'stuck', reason: 'unchanged-form', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
+    const choice = await rules.next(task, page, history);
+    if (choice.kind === 'stuck' && choice.missingControl) return choice;
     const recovery = (page.status ?? 0) >= 500;
     const named = namedControls(task, page, recovery);
     if (recovery) {
       const excluded = task.description.split(/[.!?;]/)
         .filter((sentence) => /\b(?:not|never|without|avoid|skip|except|\w+n['’]t)\b/i.test(sentence))
         .flatMap((description) => namedControls({ description }, page, true));
-      const link = named.find((name) => page.recoveryLinks?.includes(name) && !excluded.includes(name) &&
+      const link = named.find((name) =>
+        (!choice.openingAction || (choice.kind === 'click' && choice.control.test(name))) &&
+        page.recoveryLinks?.includes(name) && !excluded.includes(name) &&
         !this.#choices.slice(0, index).some((step) => step.state === state && step.control?.test(name)));
       if (link && !meetsAll(task.expect, page.text)) {
         const control = anchored(link);
@@ -35,13 +39,19 @@ export class ActionTree {
       }
       return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error and there is no clear link to follow.' };
     }
-    const choice = await rules.next(task, page, history);
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
       action = { kind: 'click', control: prior.control, reason: 'retry', why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
-      action = await adviser.next(task, page, history);
+      const suggestion = await adviser.next(task, page, history);
+      if (!choice.openingAction) {
+        action = suggestion;
+      } else if (choice.kind === 'fill' && suggestion.kind === 'fill' && page.fields.some(field =>
+        field.formIndex === choice.formIndex && choice.field.test(field.name) && suggestion.field.test(field.name))) {
+        // Accept an answer without letting the adviser change form or skip submission.
+        action = { ...choice, value: suggestion.value };
+      }
     }
     const control = action.kind === 'click' ? action.control : undefined;
     if (prior?.control?.source !== control?.source) this.#choices.length = index;
@@ -51,6 +61,7 @@ export class ActionTree {
 }
 
 function decided(task: Workflow, page: Snapshot, action: Action, named: readonly string[]): boolean {
+  if (action.openingAction && action.kind === 'click') return true;
   switch (action.kind) {
     case 'done': return task.expect.every((e) => quotedParts(e).length > 0);
     case 'fill': return page.fields.some((f) =>
@@ -68,21 +79,23 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
 // Keep comparison data separate from the report, which can quote the page.
 // A saved event can veto a choice, but cannot supply an action or an answer.
 export class DecisionPath {
+  readonly observed: string[] = [];
   readonly #events: string[] = [];
-  readonly #replies: string[] = [];
+  readonly #reads: string[] = [];
+  #batch = 0;
 
   get events(): string[] {
     this.#flush();
     return this.#events;
   }
 
-  // Parallel requests can finish in either order between two choices.
   #flush(): void {
-    for (const event of this.#replies.sort()) {
-      if (!this.#note(event)) break;
+    for (const event of this.#reads.sort()) {
+      if (!this.#compare(event)) break;
     }
-    this.#replies.length = 0;
+    this.#reads.length = 0;
   }
+
   readonly #expected: readonly string[] | undefined;
   different = false;
 
@@ -90,7 +103,17 @@ export class DecisionPath {
     this.#expected = expected;
   }
 
-  #note(event: string): boolean {
+  #note(event: string, legacy?: string): boolean {
+    this.#flush();
+    if (this.different) return false;
+    // Older recordings can only check the evidence they actually stored.
+    // Accept their exact fingerprint at this position, including the route.
+    if (legacy && this.#expected?.[this.#events.length] === legacy) event = legacy;
+    this.observed.push(event);
+    return this.#compare(event);
+  }
+
+  #compare(event: string): boolean {
     if (this.different) return false;
     if (this.#events.length >= 2048) {
       this.#events.push('overflow');
@@ -103,28 +126,82 @@ export class DecisionPath {
   }
 
   begin(task: Workflow, attempt: number): boolean {
-    this.#flush();
     return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
       && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
   }
 
-  readonly reply = (method: string, url: string, status: number, from?: string): void => {
+  readonly reply = (method: string, url: string, status: number, from?: string, batch = 0, filled?: readonly boolean[]): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
-    if (this.different || this.#replies.length > 2048) return;
-    this.#replies.push(`reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`);
+    if (this.different || this.observed.length > 2048) return;
+    const routes = [from ? route(from) : null, route(url)];
+    const prefix = `reply ${verb} ${status} `;
+    const routeEvent = prefix + fingerprint(JSON.stringify(routes));
+    let event = routeEvent;
+    if (verb === 'POST') {
+      this.#flush();
+      const expected = this.#expected?.[this.#events.length];
+      // Only legacy recordings omit the presence marker altogether.
+      if (expected && filled && expected === prefix + fingerprint(JSON.stringify([...routes, filled]))) {
+        event = expected;
+      } else if (expected !== routeEvent) {
+        event += ' presence ' + (filled ? fingerprint(JSON.stringify(filled)) : 'unavailable');
+      }
+    }
+    // Only reads started before any response in this group can commute.
+    if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
+      this.#note(event);
+      return;
+    }
+    if (batch !== this.#batch) this.#flush();
+    if (this.different) return;
+    this.#batch = batch;
+    this.observed.push(event);
+    this.#reads.push(event);
   };
 
   readonly option = (value: string, label = '', unique = true): boolean => {
-    this.#flush();
     const stable = unique && label && looksMinted(value) ? null : value;
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
-  choose(action: Action): boolean {
-    this.#flush();
-    const target = action.kind === 'click' ? action.control.source
+  goal(name: string, seed: string, description: string): boolean {
+    return this.#note(`goal ${fingerprint(JSON.stringify([name, seed, description]))}`);
+  }
+
+  discover(kind: 'click' | 'goto' | 'fill', target: string): boolean {
+    return this.#note(`discover ${kind} ${fingerprint(kind === 'goto' ? route(target) : target)}`);
+  }
+
+  screen(page: Snapshot): boolean {
+    // Keep the full screen out of the trace, including URLs and form values.
+    const state = [route(page.url), page.title, page.text];
+    if (page.ambiguous?.length) state.push(JSON.stringify(page.ambiguous));
+    return this.#note(`screen ${fingerprint(JSON.stringify(state))}`);
+  }
+
+  choose(action: Action, page?: Snapshot): boolean {
+    let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
-    return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
+    const event = (value: string) => `${action.kind} ${action.reason ?? 'unknown'}${value ? ' ' + fingerprint(value) : ''}`;
+    let previous: string | undefined;
+    if ((action.kind === 'fill' || action.kind === 'check') && action.formIndex !== undefined) {
+      this.#flush();
+      if (this.#expected?.[this.#events.length] === event(target)) {
+        return this.#note('ownership-unrecorded');
+      }
+      const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
+      target = JSON.stringify([target, page?.formOwners?.[action.formIndex] ?? form?.owner ?? action.formIndex]);
+    }
+    if (action.kind === 'click' && page?.submissions) {
+      const name = page.controls.find(label => action.control.test(label));
+      if (name && Object.hasOwn(page.submissions, name)) {
+        const owner = page.submitForms?.[name];
+        previous = JSON.stringify([target, page.submissions[name]]);
+        target = JSON.stringify(owner ? [target, page.submissions[name], owner.owner ?? owner.index, owner.skipsValidation]
+          : [target, page.submissions[name]]);
+      }
+    }
+    return this.#note(event(target), this.#expected && previous && target !== previous ? event(previous) : undefined);
   }
 }
 
@@ -133,7 +210,7 @@ function fingerprint(value: string): string {
 }
 
 function route(url: string): string {
-  const address = new URL(url);
+  const address = new URL(url, 'http://copy.invalid');
   address.search = '';
   address.hash = '';
   return reduceURL(address.href, []);

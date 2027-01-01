@@ -13,13 +13,14 @@ import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Landed, Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
+import { createHash } from 'node:crypto';
 import { PRESSABLE, withNames } from './names.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { buttonsBeside, canBeSeen, FIELDS, findField, formOf, nameOf, onField, readFields } from './fields.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { MACHINE, PageLost, isNetworkChanged, retryNetworkChange } from './navigate.ts';
-import { ReachedLog, reduceURL } from './observe.ts';
+import { looksMinted, ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
@@ -573,7 +574,8 @@ export class Session {
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string, unique: boolean) => boolean;
-    readonly reply?: (method: string, url: string, status: number, from?: string) => void;
+    readonly onWrite?: () => void;
+    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number, filled?: readonly boolean[]) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -718,15 +720,40 @@ export class Session {
       session.#sources = true;
     }
     context.on('page', () => { session.#windows++; });
-    context.on('request', (r) => session.#noteElsewhere(r));
+    let batch = 0;
+    const started = new WeakMap<PWRequest, number>();
+    const applicationRequest = (r: PWRequest) => r.isNavigationRequest() || CALLS.has(r.resourceType());
+    const writes = (r: PWRequest) => /^(POST|PUT|PATCH|DELETE)$/.test(r.method());
+    context.on('request', (r) => {
+      if (applicationRequest(r) && writes(r)) options.onWrite?.();
+      if (options.reply) started.set(r, batch);
+      session.#noteElsewhere(r);
+    });
     // An aborted request is a page that moved on, not a part that is missing.
     context.on('requestfailed', (r) => {
       const why = r.failure()?.errorText ?? '';
       if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
     });
     context.on('response', (r) => {
+      // A cross-origin beacon may itself save data. A refused beacon
+      // never reached its destination and cannot have committed a write.
+      if (!applicationRequest(r.request()) && writes(r.request()) && !refusedByGate(r)) options.onWrite?.();
       if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
-        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url());
+        // A write flushes earlier replies but does not separate two
+        // outstanding reads whose replies both arrive after it.
+        if (r.request().method() === 'GET') batch++;
+        const request = r.request();
+        const type = request.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
+        // Observe what left the page after submit handlers ran. Neither
+        // field names nor their contents cross the decision boundary.
+        let filled: boolean[] | undefined;
+        if (type === 'application/x-www-form-urlencoded' && request.method() === 'POST') {
+          const body = request.postData();
+          if (body !== null && body.length <= 65536) {
+            filled = Array.from(new URLSearchParams(body).values(), value => value.length > 0);
+          }
+        }
+        options.reply(request.method(), r.url(), r.status(), request.redirectedFrom()?.url(), started.get(request) ?? batch, filled);
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
@@ -1107,15 +1134,15 @@ export class Session {
         self.#lastStatus = response ? response.status() : undefined;
         await settled(pw);
       },
-      async fill(field: RegExp, value: string) {
+      async fill(field: RegExp, value: string, formIndex?: number) {
         await onField(pw, field, 'type', async (found, timeout) => {
           // A dropdown cannot be typed into. Its answer is the option to choose,
           // matched by value or by label.
           if (await found.evaluate((el) => el.tagName) === 'SELECT') await found.selectOption(value, { timeout });
           else await found.fill(value, { timeout });
-        });
+        }, formIndex);
       },
-      async check(field: RegExp) {
+      async check(field: RegExp, formIndex?: number) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
@@ -1136,7 +1163,7 @@ export class Session {
           const { value, label } = values[0]!;
           if (self.#option && !self.#option(value, label, values.every((o, i) => i === 0 || o.label !== label))) throw new Error('Saved option differs.');
           await found.selectOption({ value }, { timeout });
-        });
+        }, formIndex);
       },
       async has(field: RegExp, timeoutMs: number) {
         // Whether it is there, not whether it can be typed into yet: a form
@@ -1192,10 +1219,10 @@ export class Session {
         const press = async () => {
           if (linkOnly) {
             if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
-            const target = (await pw.evaluateHandle<Element>(withNames(({ name }, source: string, flags: string) => {
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, source: string, flags: string) => {
               const pattern = new RegExp(source, flags);
               const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
-                .filter((el) => el.checkVisibility() && pattern.test(name(el)));
+                .filter((el) => enabled(el) && el.checkVisibility({ visibilityProperty: true }) && pattern.test(name(el)));
               const link = links[0];
               return links.length === 1 && link && link.origin === location.origin &&
                 !link.hasAttribute('download') ? link : null;
@@ -1203,12 +1230,12 @@ export class Session {
             if (target) await target.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
-          const button = pw.getByRole('button', { name: control });
+          const button = pw.getByRole('button', { name: control, disabled: false });
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
-          const link = pw.getByRole('link', { name: control });
+          const link = pw.getByRole('link', { name: control, disabled: false });
           if (await link.count() > 0) {
             await link.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
@@ -1216,11 +1243,18 @@ export class Session {
           // An icon drawn by a font is a letter in the name the browser gives, so
           // neither of them finds "Users" there. The snapshot called it that, so what
           // the snapshot meant is pressed.
-          const meant = (await pw.evaluateHandle<Element>(withNames(({ name }, all: string, source: string, flags: string) =>
-            [...document.querySelectorAll(all)].find((e) => e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
+          const meant = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, all: string, source: string, flags: string) =>
+            [...document.querySelectorAll(all)].find((e) => enabled(e) && e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
           PRESSABLE, control.source, control.flags))).asElement();
           if (meant) {
             await meant.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
+          // A submitter can still be awaiting validation. Wait for that
+          // button instead of falling through to a heading with its name.
+          const pending = pw.getByRole('button', { name: control });
+          if (await pending.count() > 0) {
+            await button.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
           // Falls back to anything with that accessible name, which covers the
@@ -1286,7 +1320,7 @@ export class Session {
   async sameAddressLink(control: RegExp): Promise<boolean> {
     const pw = this.#page;
     try {
-      const link = pw.getByRole('link', { name: control }).first();
+      const link = pw.getByRole('link', { name: control, disabled: false }).first();
       if (await link.count() === 0) return false;
       const href = await link.getAttribute('href');
       if (href === null || href === undefined) return false;
@@ -1310,11 +1344,21 @@ export class Session {
       .filter((field) => field.visible && field.enabled && nameOf(field) !== '')
       .map((field) => ({
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
+        ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
-    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'formOwners' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string) => {
       const out: string[] = [];
+      const ambiguous = new Set<string>();
+      const submissions = new Map<string, string>();
+      const forms = Array.from(document.forms);
+      // Named fields can shadow both form.id and form.getAttribute.
+      const ids = forms.map(form => Element.prototype.getAttribute.call(form, 'id') ?? '');
+      const counts = new Map<string, number>();
+      for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const formOwners = ids.map(id => id && counts.get(id) === 1 ? id : '');
+      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1334,6 +1378,24 @@ export class Session {
           !el.hasAttribute('download') && !links.has(key);
         links.set(key, link ? name : '');
         if (!out.includes(name)) out.push(name);
+        else ambiguous.add(name);
+        if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
+            (el.type === 'submit' || el.type === 'image') && el.form) {
+          submitForms.set(name, {
+            index: forms.indexOf(el.form),
+            skipsValidation: el.formNoValidate || el.form.noValidate,
+          });
+          const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
+          const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
+          const url = URL.parse(destination, location.href);
+          // The local copy receives a fresh address on replay.
+          if (url) {
+            const origin = url.origin === location.origin ? 'local' : url.origin;
+            submissions.set(name, JSON.stringify([method, origin, url.pathname, url.search]));
+          } else {
+            submissions.set(name, JSON.stringify([method, 'invalid', destination]));
+          }
+        }
         // Two controls with one name are one to whoever presses by name, so what
         // either of them says counts.
         const more = [...names(el), leads(el)].filter((n) => n && n !== name);
@@ -1350,8 +1412,8 @@ export class Session {
         // submits list below already asked this question; the list the
         // planner chooses from did not.
         if (typeof (el as HTMLElement).checkVisibility === 'function'
-          && !(el as HTMLElement).checkVisibility()) continue;
-        add(el);
+          && !(el as HTMLElement).checkVisibility({ visibilityProperty: true })) continue;
+        if (enabled(el)) add(el);
       }
       for (const input of document.querySelectorAll('input[type=button], input[type=reset], input[type=image]')) {
         if (input.checkVisibility()) links.delete(called(input).toLowerCase());
@@ -1366,17 +1428,41 @@ export class Session {
       // document already knows which control submits; asking it is better
       // than adding another word to a list that can never be finished.
       const submits: string[] = [];
+      // Only forms with editable fields can be unlocked by typing. Count
+      // even optional fields so we never probe two plausible owners.
+      const editable = new Set(Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        'input, textarea, select',
+      )).filter(field => enabled(field) && !field.hasAttribute('readonly') &&
+        !['hidden', 'submit', 'image', 'reset', 'button'].includes(field.type) &&
+        field.checkVisibility({ visibilityProperty: true })).map(field => field.form));
+      const disabled = new Set<string>();
       for (const el of document.querySelectorAll(
-        'button[type="submit"], input[type="submit"], form button:not([type])')) {
+        'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
-        if (input.disabled) continue;
-        if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
+        if (!input.form) continue;
+        if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
-        if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
+        if (!name || name.length >= 60) continue;
+        if (enabled(input)) {
+          if (!submits.includes(name)) submits.push(name);
+          continue;
+        }
+        // A unique disabled submitter can identify fields that unlock it.
+        // It never enters the list of controls available to press.
+        if (out.includes(name) || !editable.has(input.form)) continue;
+        if (disabled.has(name)) {
+          submitForms.delete(name);
+          continue;
+        }
+        disabled.add(name);
+        submitForms.set(name, {
+          index: forms.indexOf(input.form),
+          skipsValidation: input.formNoValidate || input.form.noValidate,
+        });
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, unnamed, submits, recoveryLinks: [...links.values()].filter(Boolean), also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], recoveryLinks: [], also: {} }));
+      return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1386,11 +1472,22 @@ export class Session {
     // scan by shape, deduped and bounded like the response bodies. Text from
     // somebody else's page is not this application's to leak.
     if (this.#ours(url)) this.#keep(this.#dom, MAX_DOM, text, this.#domFrom, { url: reduceURL(url, []) });
+    const formOwners = interactive.formOwners.map((id, index) => {
+      const owner = id && !looksMinted(id) ? 'id:' + id : 'index:' + index;
+      return createHash('sha256').update(owner).digest('hex');
+    });
     return {
       url,
       title: await pw.title().catch(unlessSilent('')),
       fields,
+      formOwners,
       controls: interactive.controls,
+      submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) => {
+        return [name, { ...form, owner: formOwners[form.index]! }];
+      })),
+      submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
+        [name, createHash('sha256').update(target).digest('hex')])),
+      ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),
       ...((this.#lastStatus ?? 0) >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, url)
         ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submits: interactive.submits,
