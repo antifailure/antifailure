@@ -316,6 +316,23 @@ they fail while nothing is wrong. `just gate` says so when the load average is
 above one and a half times the core count, and the remedy is to re-run the
 failure on its own before believing it.
 
+### Adding a journey check
+
+Use `runTree` in `engine/internal/cli` to decide which work the current
+copy needs. Put the evidence that can change the next action in a typed
+result. Make the decision before dispatch, including a reason that names
+the observation. Use `RunPlannedChecks` for the whole batch so every
+command uses the same selection and redaction setup. Preserve declared
+order for ordinary commands.
+
+For an example of adding behavior without changing the engine, see
+`examples/stack-journeys/adapter.py`. Assign stable numbered slots to
+project actions. A branch that cannot inspect a required result returns
+`blocked`. Test both orders of independent events and remove one source of
+evidence to check that another branch still runs. From the repository root
+run `go test ./engine/internal/check ./engine/internal/cli -run Journey`.
+The CLI or library guide explains how to repeat the example on fresh copies.
+
 ## Writing a provider
 
 Providers are the main extension point and they are meant to be written by

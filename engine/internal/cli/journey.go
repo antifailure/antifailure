@@ -21,10 +21,11 @@ func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix
 	}
 	parts := map[string]bool{}
 	paths := map[string]bool{}
-	affected := map[string]bool{}
+	dependencies := map[string][]string{}
 	var queue []string
 	consumers := map[string][]string{}
 	for _, svc := range manifest.Services {
+		dependencies[svc.Name] = svc.DependsOn
 		for _, dep := range svc.DependsOn {
 			consumers[dep] = append(consumers[dep], svc.Name)
 		}
@@ -51,22 +52,36 @@ func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix
 	for _, file := range profile.Unclassified {
 		add(file)
 	}
-	for len(queue) > 0 {
-		service := queue[0]
-		queue = queue[1:]
-		if !affected[service] {
-			affected[service] = true
-			queue = append(queue, consumers[service]...)
-		}
-	}
+	// A consumer also needs its other dependencies. Do this in two
+	// passes so a shared dependency does not pull in every unrelated
+	// sibling that happens to use it.
+	downstream := reachableServices(queue, consumers)
+	affected := reachableServices(downstream, dependencies)
 	var names []string
 	for _, c := range manifest.Checks {
 		feature, _, _ := strings.Cut(c.Name, "-")
-		if parts[feature] || affected[c.Service] || changedInput(c.Inputs, paths) {
+		if parts[feature] || slices.Contains(affected, c.Service) || changedInput(c.Inputs, paths) {
 			names = append(names, c.Name)
 		}
 	}
 	return names
+}
+
+func reachableServices(start []string, edges map[string][]string) []string {
+	seen := map[string]bool{}
+	var services []string
+	queue := slices.Clone(start)
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		services = append(services, name)
+		queue = append(queue, edges[name]...)
+	}
+	return services
 }
 
 func changedInput(patterns []string, paths map[string]bool) bool {

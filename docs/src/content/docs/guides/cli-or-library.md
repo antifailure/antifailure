@@ -293,10 +293,27 @@ In a project of independent journey checks, a changed file such as
 `gateway.tf` moves checks like `gateway-orders` ahead of the other checks.
 A changed file that matches a check's `inputs` also moves it forward.
 If the diff identifies a changed service, the engine follows `depends_on`
-to its consumers and prioritizes their service checks in manifest order.
+to its consumers. It also includes the services they need. For example,
+a change to the gateway can move checkout and its stock service ahead
+of other checks. These checks run in manifest order.
 The engine still runs the other checks because they may use the same data.
 A name match says nothing about what the cloud would do with that file.
 App scope uses manifest order. Feature scope selects the named group.
+
+A check inside a running service can inspect the results of browser tasks.
+For example, name the check `order-receipt` and the expected write
+`order-created`. In app scope the first word before the dash groups them.
+In feature scope the selected feature name groups them. Offer both
+`inspect-write` and `inspect-worker` at the start. If every expected write
+in the group appeared, the engine checks the worker first. If a write is
+missing, it checks storage first. If the database could not answer, it
+keeps the normal order. Both inspections still run. A row seen during
+several tasks does not prove which request wrote it.
+
+Service checks share the active copy. Keep inspections read only. If a
+step sends a retry, use a stable ID for that retry so later calls can read
+its result without sending another request. The next run needs a fresh
+copy to repeat the experiment.
 
 The last argument `--af-journey-v1` opts a check into this protocol. Use
 zero as the expected exit status. The engine
@@ -345,7 +362,7 @@ Use `option-1` through `option-32` for project actions. For example, bind
 one slot to an employee checking a balance and another to a customer reading
 a receipt. Offer only the actions the current person can take. Built-in
 actions have priority, then the numbered slots run in numeric order.
-The engine tries shorter paths first. Each path starts with a fresh copy.
+The engine tries shorter paths first. The host examples start each path with a fresh copy.
 
 An observation can include a `state` object with whole numbers from 0 to
 65535. Use stable synthetic numbers for `actor`, `permission`, `goal`,
@@ -357,3 +374,10 @@ customer identifiers, response bodies and credentials out of observations.
 
 In a mixed project, checks keep their declared order. If a command fails
 or lacks evidence, later checks run again even if the cache holds a pass.
+
+
+A passing journey answers only the checks it ran. The overall report may
+still say it could not tell if the change is ready to merge. For example,
+outside a Git checkout the engine may be unable to list files for a
+repository check. Read the missing evidence in the report before deciding
+whether another run can help.

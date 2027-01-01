@@ -24,3 +24,20 @@ func TestJourneyDownstreamScope(t *testing.T) {
 	p.Truncated = true
 	require.Empty(t, affectedJourneys(p, m, ""))
 }
+
+func TestJourneyDependenciesOfConsumers(t *testing.T) {
+	m := &schema.Manifest{
+		Services: []schema.Service{
+			{Name: "checkout", DependsOn: []string{"gateway", "inventory"}},
+			{Name: "inventory", DependsOn: []string{"store"}},
+			{Name: "billing", DependsOn: []string{"store"}},
+		},
+		Checks: []schema.Check{
+			{Name: "unrelated", Service: "billing"},
+			{Name: "records", Service: "store"},
+			{Name: "receipt", Service: "checkout"},
+		},
+	}
+	p := &change.Profile{Facts: []change.Fact{{Surface: change.SurfaceService, Subject: "gateway"}}}
+	require.Equal(t, []string{"records", "receipt"}, affectedJourneys(p, m, ""))
+}
