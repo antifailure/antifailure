@@ -1,4 +1,4 @@
-// Migration 0058 on the rows it is for, run by the kind of owner a managed Postgres
+// Migration 0059 on the rows it is for, run by the kind of owner a managed Postgres
 // has: one that owns the table and cannot bypass its row policies. As a superuser the
 // same file passes with the policy left on, so that would prove nothing.
 
