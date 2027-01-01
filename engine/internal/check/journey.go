@@ -370,10 +370,6 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				} else {
 					gap(failure.Detail)
 				}
-				if raw.timedOut {
-					frontier = append([]branch{b}, frontier...)
-					break
-				}
 				continue
 			}
 			var why string
