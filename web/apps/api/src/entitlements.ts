@@ -134,10 +134,7 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
     unit: 'GB',
     description: 'Space for recordings this organization may use.',
     byPlan: fromQuota('artifactGigabytes'),
-    enforcedAt: null,
-    notEnforcedBecause:
-      'The size of a recording is reported after it was uploaded, when there is nothing ' +
-      'left to refuse, so this limit is shown and not enforced.',
+    enforcedAt: 'artifacts/routes.ts:refuseOverQuota',
   },
   perRunHours: {
     kind: 'number',

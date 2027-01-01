@@ -145,6 +145,7 @@ helm	value	providerKeys.secretKeys.secret	string	optional
 helm	value	providerKeys.secretKeys.secrets	string	optional
 helm	value	providerKeys.secrets	string	optional
 helm	value	providerKeys.version	string	optional
+helm	value	recordings.existingClaim	string	optional
 helm	value	replicaCount	number	optional
 helm	value	resources.limits.memory	string	optional
 helm	value	resources.requests.cpu	string	optional
@@ -278,6 +279,9 @@ terraform:modules/control-plane	variable	provider_key_secret_enabled	bool	option
 terraform:modules/control-plane	variable	provider_key_secrets_name	string	optional
 terraform:modules/control-plane	variable	provider_key_version	string	optional
 terraform:modules/control-plane	variable	public_url	string	optional
+terraform:modules/control-plane	variable	recordings_backup_days	number	optional
+terraform:modules/control-plane	variable	recordings_share_enabled	bool	optional
+terraform:modules/control-plane	variable	recordings_share_quota_gb	number	optional
 terraform:modules/control-plane	variable	resend_api_key_secret_name	string	optional
 terraform:modules/control-plane	variable	resource_group_name	string	required
 terraform:modules/control-plane	variable	self_serve_signup	bool	optional
@@ -378,6 +382,9 @@ terraform:stacks/control-plane	variable	provider_key_secret_enabled	bool	optiona
 terraform:stacks/control-plane	variable	provider_key_secrets_name	string	optional
 terraform:stacks/control-plane	variable	provider_key_version	string	optional
 terraform:stacks/control-plane	variable	public_url	string	optional
+terraform:stacks/control-plane	variable	recordings_backup_days	number	optional
+terraform:stacks/control-plane	variable	recordings_share_enabled	bool	optional
+terraform:stacks/control-plane	variable	recordings_share_quota_gb	number	optional
 terraform:stacks/control-plane	variable	resend_api_key_secret_name	string	optional
 terraform:stacks/control-plane	variable	resource_group_name	string	optional
 terraform:stacks/control-plane	variable	response_time_threshold_ms	number	optional

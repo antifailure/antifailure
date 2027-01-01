@@ -16596,8 +16596,7 @@ one.
 ## Turning it on
 
 Storage is off for every organization until somebody turns it on. An owner or
-an administrator does that in the console, under **Settings**, **Artifact
-storage**, and chooses how many days to keep each file, from 1 to 365. The
+an administrator does that in the console, under **Settings**, **Recordings**, and chooses how many days to keep each file, from 1 to 365. The
 default is 30. Every change is written to the audit log with the value it
 replaced.
 
@@ -16692,15 +16691,20 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. Recordings of workflows
+With a directory, each organization gets the space on its plan. Free has 1 GB,
+Team has 50 GB and Enterprise has 1000 GB. Each GB here is 1024 MiB. A grant
+can change that allowance. With Postgres the smaller of that allowance and
+256 MiB applies. An operator can set a fixed limit for everyone with
+` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` on either store. Settings shows the limit in use
+and counts recordings in both stores together.
+
+Recordings of workflows
 that passed may take half of that, so that there is room for the ones that fail.
 An upload that would go past either is refused, and the report says how much is
 held and how many files stayed on the machine. Nothing is deleted to make room.
 Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
-more than the quota. A self-hosted installation can change the quota with
-` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + `; see the
-[control plane reference](/docs/reference/control-plane).
+more than the quota.
 
 One control plane process holds at most 128 MiB of uploads in memory at once.
 One organization may hold at most 64 MiB of that, in at most two uploads, and
@@ -16716,18 +16720,22 @@ a row the engine stops and leaves the rest on the machine.
 
 ## Where they are stored
 
-In the control plane's Postgres database, in one megabyte chunks in the
-` + "`" + `artifact_chunks` + "`" + ` table. That has two consequences for a self-hosted
-installation. A database backup includes the recordings, so plan backup storage
-for up to 256 MiB per organization that turns this on, or for whatever
-` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` sets. Restoring a backup also
-restores the recordings it held.
+By default the control plane keeps recordings in Postgres, in one megabyte
+pieces in ` + "`" + `artifact_chunks` + "`" + `. A database backup includes these recordings.
 
-Each artifact row names the backend that holds its bytes, and the control plane
-reads and writes through a store interface chosen by that name. Postgres is the
-only backend today. An object store such as Azure Blob Storage can be added as a
-second backend without moving the files already stored, because each row keeps
-the name of the backend that holds it.
+To keep new recordings in files, set ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` to the absolute path
+of a dedicated directory. Mount the same share on every replica before
+startup. An empty directory gets a marker named ` + "`" + `.antifailure-recordings` + "`" + `.
+The control plane refuses a nonempty directory without it. If the marker
+disappears, the control plane can tell a missing mount from a missing file.
+
+Old recordings stay in Postgres and remain available until they expire.
+Keep the share mounted and configured while it holds recordings. Deleting
+an organization removes its files and its database rows. If the share is
+unavailable, deletion waits for it and retries. Back up the
+directory separately, including its marker. A share backup keeps deleted
+recordings until the backup expires. See the
+[control plane reference](/docs/reference/control-plane).
 
 ## What this does not do
 
@@ -25311,7 +25319,8 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to drop the ` + "`" + `Secure` + "`" + ` attribute from cookies. For local development over plain HTTP and nothing else. |
 | ` + "`" + `AF_RATE_LIMIT_FACTOR` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplies every declared rate limit, from 1 to 100. For a test environment, where one address opens the console like many people at once. The process refuses to start with more than ` + "`" + `1` + "`" + ` unless ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` is ` + "`" + `1` + "`" + `, so an installation behind HTTPS always keeps its limits. |
 | ` + "`" + `AF_TRUSTED_PROXY_HOPS` + "`" + ` | ` + "`" + `1` + "`" + ` | How many proxies every request passes through before it reaches the process, which decides which entry of ` + "`" + `X-Forwarded-For` + "`" + ` is believed. Every proxy **appends** the peer address it saw to the end of that header and leaves whatever the caller sent in front, so the entries a deployment can trust are the last ones, one per proxy, and the client is the entry this many places from the end. ` + "`" + `1` + "`" + ` is the Azure Container Apps ingress alone, which is what the Terraform module builds, and one ingress controller, which is what the Helm chart assumes; Microsoft documents that only the rightmost entry is provided by Container Apps and everything else must be treated as the caller's. Set ` + "`" + `2` + "`" + ` when a Front Door, an Application Gateway or a WAF that also appends to the header sits in front of the ingress. It must be the number of proxies that **every** request passes through: a proxy some requests can skip is not a trusted hop, because a caller who reaches the inner one directly gets to write the entry this count attributes to the outer one. The address chosen here keys the sign-in, magic link, device code and OAuth callback rate limits and is what the sign-in audit trail records, so a count that is too high hands every caller their own limit and lets them write their own audit entry; a count that is too low limits everybody behind the same outer proxy together. When the header is absent, as it is for a direct connection or the local twin, or when the chosen entry is not an address, the request is limited in one shared bucket rather than exempted, and nothing is recorded as its address. A value that is not a whole number from 1 to 16 stops the process at startup. |
-| ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | ` + "`" + `256` + "`" + ` | How many MiB of uploaded run recordings each organization may keep at once, counted across every file it holds that has not been removed. The recordings are stored in this control plane's own database, so the quota is what keeps one organization from filling the volume every other organization's runs and audit log share: at the default, a 64 GiB database holds the full quota of 256 organizations. Raise it only with the database's storage. An upload that would pass it is refused with the sizes, and room comes back as files expire. The value is printed at startup. A value that is not a whole number from 1 to 1048576 stops the process at startup. See [run recordings](/docs/guides/run-recordings). |
+| ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` | unset | Absolute path to a dedicated directory for new recordings. Leave blank for Postgres. Mount it on every replica. Startup checks that the directory is empty or has the ` + "`" + `.antifailure-recordings` + "`" + ` marker and that files can be written, read and removed. Back it up separately. Older Postgres recordings remain readable. |
+| ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | unset | A whole number from 1 to 1048576 gives every organization the same limit in MiB. Otherwise the plan and any overrides set the limit, capped at 256 MiB for Postgres. The limit covers retained recordings across both stores. See [run recordings](/docs/guides/run-recordings). |
 | ` + "`" + `AF_MIGRATE` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to apply migrations at startup. Requires ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + `. |
 | ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + ` | unset | A connection string for a role that may run DDL. |
 | ` + "`" + `AF_VERSION` + "`" + ` | ` + "`" + `dev` + "`" + ` | The build's version, reported by ` + "`" + `/readyz` + "`" + `. Stamped into the image at build time; setting it by hand only makes the endpoint lie. |
@@ -32573,14 +32582,17 @@ rather than uploaded. A video or a trace may be at most 64 MiB and a screenshot
 8 MiB. The control plane checks the declared type against the file's own first
 bytes, and the SHA-256 against the body it received.
 
-**Where they are kept.** In the control plane's own Postgres database, in an
+**Where they are kept.** By default, in the control plane's own Postgres database, in an
 ` + "`" + `artifact_chunks` + "`" + ` table, so a database backup holds them too. The table is under
 the same row-level security as every tenant table. The installation operator's
 read role, ` + "`" + `antifailure_admin` + "`" + `, is granted read on every table by default and
 has that grant revoked on this one: it can read that an artifact exists, its
-size and its hash, and not its contents. The code reads and writes through a store interface named by a
-` + "`" + `backend` + "`" + ` column on each artifact, so a later object-store backend changes where
-the bytes are and not who may read them.
+size and its hash, and not its contents.
+
+With ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` set, new recordings go to a directory outside the
+database. Restrict access to the share and its backups. Anyone with file
+access can read recordings without going through the console. Deleting an
+organization removes its files. Copies in backups remain until they expire.
 
 **How long.** 30 days unless the organization chooses between 1 and 365. The
 expiry is computed by the database's clock when the file is stored, so a change
@@ -34686,6 +34698,23 @@ different failure mode: it produces a file you hold, readable by any Postgres,
 which is what covers the case where the Azure subscription itself is the
 problem. Its recovery point is however long ago somebody last ran it, so it is
 worth a schedule of its own if you rely on it.
+
+### Back up recordings
+
+The database backup includes recordings stored in Postgres. It does not
+include files in ` + "`" + `AF_ARTIFACT_DIR` + "`" + `. Copy that directory separately, including
+the hidden ` + "`" + `.antifailure-recordings` + "`" + ` marker. Back up and restore the share
+and database together with uploads and sweeps stopped. The database drill
+does not check the share. Check the mount before starting the API, then
+open a restored recording in the console.
+
+With Terraform, ` + "`" + `recordings_share_enabled` + "`" + ` creates a private share and a
+daily backup. ` + "`" + `recordings_share_quota_gb` + "`" + ` defaults to 1024 for the whole
+share. ` + "`" + `recordings_backup_days` + "`" + ` sets both the backup and deleted share
+retention to 14 days by default. With Helm, ` + "`" + `recordings.existingClaim` + "`" + `
+mounts a claim you provide and back up yourself. Deleting an organization
+removes its files from the share. A backup keeps deleted recordings until
+it expires.
 
 ### Take a backup
 

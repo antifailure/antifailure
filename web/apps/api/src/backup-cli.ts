@@ -182,6 +182,7 @@ try {
       console.log(`dump      ${result.dumpPath}`)
       console.log(`roles     ${result.rolesPath}`)
       console.log(`manifest  ${result.manifestPath}`)
+      if (result.manifest.recordingsNotice) console.log(result.manifest.recordingsNotice)
       console.log(
         `${result.manifest.bytes} bytes, sha256 ${result.manifest.sha256}, ` +
           `${result.seconds.toFixed(1)}s`,
