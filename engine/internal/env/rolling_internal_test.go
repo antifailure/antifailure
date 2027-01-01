@@ -148,3 +148,17 @@ func TestRollingStatements_PrefersTheFileOverTheRecordedTiming(t *testing.T) {
 
 	require.Empty(t, rollingStatements(nil))
 }
+
+func TestRollingWorkflowsRespectFeatureScope(t *testing.T) {
+	m := &schema.Manifest{Workflows: []schema.Workflow{
+		{Name: "order"}, {Name: "order-submit"}, {Name: "orders"}, {Name: "settings"},
+	}}
+	names, ok := rollingWorkflows(m, "order")
+	require.True(t, ok)
+	require.Equal(t, []string{"order", "order-submit"}, names)
+	_, ok = rollingWorkflows(m, "billing")
+	require.False(t, ok)
+	names, ok = rollingWorkflows(m, "")
+	require.True(t, ok)
+	require.Empty(t, names)
+}
