@@ -23,6 +23,12 @@ before the change merges. The program is called `af`. A test checks every path a
 | `deploy/`, `infra/` | How the hosted control plane is built, deployed and configured. |
 | `.changes/` | Old release notes, frozen, for the changelog page. `.ignore` keeps them and the largest generated files out of searches. |
 
+## Share work with another agent
+
+If the team uses the local task list, run `python3 tools/tasks.py list` before
+starting. Claim an open task first. If the claim fails, leave it to its owner.
+See [Sharing tasks](CONTRIBUTING.md#sharing-tasks) for examples and file sync.
+
 ## Ten common jobs
 
 Every job also needs a test that fails without your change. "Generated" files are listed further down.

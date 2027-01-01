@@ -712,6 +712,7 @@ coverage:
 # deliberately broken install.sh was reported ok from cache: the only gate
 # protecting the installer went green without running.
 test-tools:
+    python3 -B -m unittest discover -s tools -p test_tasks.py
     cd tools && go test ./... -count=1 -timeout 5m
 
 # The vendor's own SDK, against the emulator, with no endpoint override.

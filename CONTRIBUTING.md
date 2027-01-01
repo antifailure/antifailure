@@ -157,6 +157,50 @@ stripping it by hand each time. The two shapes it usually takes, a
 `Co-Authored-By:` trailer and a `Generated with ...` line, are both refused, and
 so is the bare session URL that arrives with no key in front of it.
 
+## Sharing tasks
+
+Agents in one clone and its Git worktrees share a local task list. It lives
+in Git's common directory, not in a commit. For separate clones on the same
+machine, pass the same `--db /absolute/path/to/tasks.sqlite` before each
+command. Use a private local directory outside the checkout. Share only with
+people you trust: names identify owners but are not passwords.
+
+```sh
+python3 tools/tasks.py add orders-1 "Check the receipt total"
+python3 tools/tasks.py list
+python3 tools/tasks.py claim orders-1 ana
+python3 tools/tasks.py update orders-1 ana blocked "Waiting for a sample receipt"
+python3 tools/tasks.py list --since 2
+python3 tools/tasks.py update orders-1 ana done "Receipt matches the order"
+```
+
+Only one claim wins. Use a different name for each agent. Use `working`
+to post progress or `open` to hand the task back with a note. The next
+owner sees that note. Keep each field to one line of at most 240 characters.
+Save the largest `rev` from a list and pass it to `list --since` next time
+to read only changed tasks. Each task appears once, with its latest note.
+
+### Sync a local file
+
+This does not contact Axis. If you have tasks from Axis, first put them
+in this local JSON format, keeping the same ID each time:
+
+```json
+[{"id":"orders-1","title":"Check the receipt total"}]
+```
+
+Run `python3 tools/tasks.py sync tasks.json` with the path to that file.
+New tasks default to open. To edit existing tasks, save the output of
+`python3 tools/tasks.py list` to a private JSON file outside the repo.
+Edit the title, status, owner or note, keep the ID and revision, then
+sync the file back to **the same database**. A revision only has meaning
+there. A blocked or done task needs a note. Open tasks have an empty owner.
+
+Sync prints only the tasks it changed. Repeating the same edits does nothing.
+Missing tasks and omitted fields stay as they were. A stale edit, duplicate
+ID or invalid entry stops the whole import. Read the latest list and apply
+your edits there. Never put secrets or customer data in a task.
+
 ## Branches and pull requests
 
 Branch names are `area/short-description`, for example `masking/fpe-tweak` or
