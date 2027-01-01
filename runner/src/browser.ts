@@ -1217,12 +1217,12 @@ export class Session {
         // blocked with nothing explored. The ten second timeout still bounds
         // finding and pressing the control, which is what it is for.
         const press = async () => {
-          const button = pw.getByRole('button', { name: control });
+          const button = pw.getByRole('button', { name: control, disabled: false });
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
-          const link = pw.getByRole('link', { name: control });
+          const link = pw.getByRole('link', { name: control, disabled: false });
           if (await link.count() > 0) {
             await link.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
@@ -1230,8 +1230,8 @@ export class Session {
           // An icon drawn by a font is a letter in the name the browser gives, so
           // neither of them finds "Users" there. The snapshot called it that, so what
           // the snapshot meant is pressed.
-          const meant = (await pw.evaluateHandle<Element>(withNames(({ name }, all: string, source: string, flags: string) =>
-            [...document.querySelectorAll(all)].find((e) => e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
+          const meant = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, all: string, source: string, flags: string) =>
+            [...document.querySelectorAll(all)].find((e) => enabled(e) && e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
           PRESSABLE, control.source, control.flags))).asElement();
           if (meant) {
             await meant.click({ timeout: 10_000, noWaitAfter: true });
@@ -1300,7 +1300,7 @@ export class Session {
   async sameAddressLink(control: RegExp): Promise<boolean> {
     const pw = this.#page;
     try {
-      const link = pw.getByRole('link', { name: control }).first();
+      const link = pw.getByRole('link', { name: control, disabled: false }).first();
       if (await link.count() === 0) return false;
       const href = await link.getAttribute('href');
       if (href === null || href === undefined) return false;
@@ -1328,7 +1328,7 @@ export class Session {
       }));
 
     type Interactive = Required<Pick<Snapshot, 'controls' | 'formOwners' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
-    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
@@ -1391,7 +1391,7 @@ export class Session {
         // planner chooses from did not.
         if (typeof (el as HTMLElement).checkVisibility === 'function'
           && !(el as HTMLElement).checkVisibility({ visibilityProperty: true })) continue;
-        add(el);
+        if (enabled(el)) add(el);
       }
       // Which of those controls submits a form, by name.
       //
@@ -1406,7 +1406,7 @@ export class Session {
       for (const el of document.querySelectorAll(
         'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
-        if (!input.form || input.matches(':disabled')) continue;
+        if (!input.form || !enabled(input)) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
