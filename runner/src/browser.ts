@@ -1333,9 +1333,11 @@ export class Session {
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
       const forms = Array.from(document.forms);
+      // Named fields can shadow both form.id and form.getAttribute.
+      const ids = forms.map(form => Element.prototype.getAttribute.call(form, 'id') ?? '');
       const counts = new Map<string, number>();
-      for (const { id } of forms) counts.set(id, (counts.get(id) ?? 0) + 1);
-      const formOwners = forms.map(({ id }) => id && counts.get(id) === 1 ? id : '');
+      for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const formOwners = ids.map(id => id && counts.get(id) === 1 ? id : '');
       const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
