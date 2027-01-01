@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // A docs base appears in both a quoted HTML attribute and a Markdown link.
@@ -598,7 +600,7 @@ func (r Run) migrationSection() string {
 				took = "under 1ms"
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s |",
-				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(strings.Join(st.Rewrote, ", ")))
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(coverage.Names(st.Rewrote)))
 			if hasAdvice {
 				fmt.Fprintf(&b, " %s |", cell(st.Advice))
 			}

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -209,7 +210,7 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		if len(rewrote) > 0 {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite,
-				Where:  strings.Join(rewrote, ", "),
+				Where:  coverage.Names(rewrote),
 				Title:  fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
 				Detail: "Postgres copied every row while holding a lock that blocks reads and writes.",
 				Fix:    "For a type change, add a new column. Fill it in batches, then switch columns.",

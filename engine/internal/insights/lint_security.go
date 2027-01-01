@@ -295,7 +295,7 @@ func roleName(sql, upper string) string {
 	if strings.HasPrefix(upper, "CREATE ROLE") {
 		keyword = "CREATE ROLE"
 	}
-	for _, w := range strings.Fields(fold(sql[strings.Index(upper, keyword)+len(keyword):])) {
+	for _, w := range strings.Fields(foldUnquoted(sql[strings.Index(upper, keyword)+len(keyword):])) {
 		switch w {
 		case "IF", "NOT", "EXISTS", "ONLY":
 			continue

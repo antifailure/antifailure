@@ -197,6 +197,25 @@ func fold(sql string) string {
 	return strings.ToUpper(strings.Join(strings.Fields(sql), " "))
 }
 
+// quotedName is one plain word in quotes. With anything else between them, the first quote
+// can be the end of a text and the second one the beginning of a name.
+var quotedName = regexp.MustCompile(`"[\pL\pN_-]+"`)
+
+// foldUnquoted is fold for a reader that wants the names too: Postgres keeps the case of a
+// name in quotes, and "Order" and "order" are two tables.
+func foldUnquoted(sql string) string {
+	sql = strings.Join(strings.Fields(sql), " ")
+	var out strings.Builder
+	rest := 0
+	for _, at := range quotedName.FindAllStringIndex(sql, -1) {
+		out.WriteString(strings.ToUpper(sql[rest:at[0]]))
+		out.WriteString(sql[at[0]:at[1]])
+		rest = at[1]
+	}
+	out.WriteString(strings.ToUpper(sql[rest:]))
+	return out.String()
+}
+
 // unquote strips one layer of double quotes from an identifier and lower cases
 // it when there were none, which is what Postgres itself does.
 func unquote(name string) string {
