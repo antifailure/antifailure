@@ -21,6 +21,8 @@ async function open(startPath: string, more: Partial<Job> = {}) {
   const app = createServer((q, r) => {
     const page = (status: number, body: string) => { r.writeHead(status, { 'content-type': 'text/html' }); r.end(body); };
     if (q.url === '/reports') return page(500, '<h1>Oops</h1><a href="/orders">Orders</a>');
+    if (q.url === '/submit') return page(503, '<form action="/orders"><button>Orders</button></form>');
+    if (q.url === '/ambiguous') return page(500, '<button>Orders</button><a href="/orders">Orders</a>');
     if (q.url === '/last') return page(500, '<h1>Orders</h1><p>paid</p>');
     if (q.url === '/to-last') return page(200, '<h1>Shop</h1><a href="/last">Orders</a>');
     // A picture, a call that fails and one that is broken off, and a page of somebody else's.
@@ -78,4 +80,12 @@ test('what fails beside the page is not a page on the way', async () => {
 test('a page that asks for a sign in first is no error of the server', async () => {
   const { outcome } = await open('/wall');
   assert.equal(outcome.verdict, 'pass', outcome.detail);
+});
+
+test('a server error never triggers a form submission or an ambiguous press', async () => {
+  for (const path of ['/submit', '/ambiguous']) {
+    const { outcome, steps } = await open(path);
+    assert.equal(outcome.cause, 'application-error');
+    assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
+  }
 });
