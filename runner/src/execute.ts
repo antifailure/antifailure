@@ -850,6 +850,11 @@ async function attemptOnce(
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
+    if (action.kind === 'click' && snapshot.ambiguous?.some(name =>
+      action.control.test(name) && snapshot.submissions && Object.hasOwn(snapshot.submissions, name))) {
+      job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Ambiguous submit control.' });
+      return { cause: 'runner-failure', detail: 'More than one visible control has this submit label.', taken };
+    }
     // A changed response vetoes further interactions. Still judge the
     // current screen when the next decision is already terminal.
     if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {

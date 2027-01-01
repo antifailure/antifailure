@@ -282,17 +282,22 @@ export class DeterministicPlanner implements Planner {
     // different form or let a receipt on the opening page stand in for it.
     const target = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
       ?.trim().replace(/^["']|["']$/g, '');
-    if (target && history.length === 0) {
-      const choice = goalChoice(target, snapshot, history);
-      if (!choice) {
+    let opening: Action | undefined;
+    if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
+      // Prefer a literal label (including "to"). Otherwise allow a trailing purpose.
+      const label = snapshot.controls.some(name => anchored(target).test(name))
+        ? target : target.split(/\s+to\s+/i, 1)[0]!;
+      opening = goalChoice(label, snapshot, []);
+      if (!opening) {
         return {
           kind: 'stuck', reason: 'no-control', missingControl: true,
           why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
         };
       }
-      return { ...choice, reason: 'named-control' };
+      opening = { ...opening, reason: 'named-control' };
+      if (!snapshot.submits.some(name => anchored(label).test(name))) return opening;
     }
-    if (!pendingPress && meetsAll(workflow.expect, snapshot.text)) {
+    if (!pendingPress && !opening && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
 

@@ -29,7 +29,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
 		return nil
 	}
-	key := cacheKey(s, files, "journey-bfs-v2", r.envPrints(s))
+	key := cacheKey(s, files, "journey-bfs-v3", r.envPrints(s))
 	c := &checkpoint{
 		dir:   filepath.Join(r.CacheDir, "journey-v1"),
 		entry: cacheEntry{V: cacheVersion, Name: s.Name, Repo: r.RepoID, Key: key, At: r.now()},
@@ -70,7 +70,7 @@ func (c *checkpoint) save(index int, path []string, o observation, deliveries []
 	if c == nil || index != len(c.saved) || index >= maxJourneyPrefixes {
 		return
 	}
-	c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
+	c.saved = append(c.saved, savedPrefix{Path: path, Result: o, Deliveries: deliveries})
 	data, err := json.Marshal(c.saved)
 	if err != nil {
 		return

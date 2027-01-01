@@ -42,6 +42,9 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 	if s.Service == "" || r.ReadOutbox == nil || s.ExpectExit != 0 {
 		return finish(VerdictBlocked, "outbox delivery requires a service and the local PostgreSQL copy")
 	}
+	if _, err := inputFiles(r.Root, s.Inputs); err != nil {
+		return finish(VerdictBlocked, err.Error())
+	}
 	var first Outbox
 	var previous int64
 	for step := 0; ; step++ {
@@ -79,8 +82,15 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 		request := s
 		request.Args = append(slices.Clone(s.Args[:len(s.Args)-2]), "deliver", strconv.Itoa(int(state.Slot)))
 		raw := r.runInService(ctx, request)
-		if raw.blocked != "" || raw.timedOut || raw.exitCode != 0 {
+		if raw.blocked != "" {
 			return finish(VerdictBlocked, "the delivery command did not confirm completion")
+		}
+		res.ExitCode = raw.exitCode
+		if raw.timedOut {
+			return finish(VerdictFail, "the delivery command timed out")
+		}
+		if raw.exitCode != 0 {
+			return finish(VerdictFail, fmt.Sprintf("the delivery command exited with status %d", raw.exitCode))
 		}
 	}
 }

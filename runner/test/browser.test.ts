@@ -1762,7 +1762,8 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       res.end(receipt);
       return;
     }
-    res.end(`<form method="post" action="/checkout"><button>Add another</button>
+    res.end(`<form action="http://["><button>Other</button></form>
+      <form method="post" action="/checkout"><button>Add another</button>
       <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1770,12 +1771,12 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const baseURL = 'http://127.0.0.1:' + address.port;
-  async function visit(expected?: readonly string[]) {
+  async function visit(expected?: readonly string[], description = 'Press Choose pickup. Confirm the delivery method shown on the receipt.') {
     posts.length = 0;
     const path = new DecisionPath(expected);
     const [result] = await run({
       baseURL, artifacts, personas: nobody, attempts: 2, path,
-      workflows: [{ name: 'pickup', description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+      workflows: [{ name: 'pickup', description,
         expect: ['"Delivery: pickup"'] }],
     });
     return { path, verdict: result!.outcome.verdict };
@@ -1791,6 +1792,10 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       assert.equal(result.verdict, 'blocked');
     }
   }
+  choice = (pickup + second).replaceAll('Choose pickup', 'Continue');
+  const generic = await visit(undefined, 'Continue');
+  assert.equal(generic.verdict, 'blocked');
+  assert.deepEqual(posts, []);
   choice = second;
   const redirected = await visit(saved.path.events);
   assert.equal(redirected.verdict, 'blocked');
