@@ -14,6 +14,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -25,19 +26,20 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
-	Version         int               `json:"version"`
-	Scope           string            `json:"scope"`
-	Attempts        int               `json:"attempts"`
-	Start           []report.Decision `json:"start"`
-	ObservedBrowser []string          `json:"observedBrowser,omitempty"`
-	Browser         []string          `json:"browser"`
-	PageErrors      []string          `json:"pageErrors,omitempty"`
-	Services        []string          `json:"services"`
-	State           []string          `json:"state"`
-	Outcomes        []string          `json:"outcomes"`
-	Follow          []report.Decision `json:"follow"`
-	Checks          []string          `json:"checks"`
-	Verdict         string            `json:"verdict"`
+	PlatformCallsUnobserved bool              `json:"platformCallsUnobserved,omitempty"`
+	Version                 int               `json:"version"`
+	Scope                   string            `json:"scope"`
+	Attempts                int               `json:"attempts"`
+	Start                   []report.Decision `json:"start"`
+	ObservedBrowser         []string          `json:"observedBrowser,omitempty"`
+	Browser                 []string          `json:"browser"`
+	PageErrors              []string          `json:"pageErrors,omitempty"`
+	Services                []string          `json:"services"`
+	State                   []string          `json:"state"`
+	Outcomes                []string          `json:"outcomes"`
+	Follow                  []report.Decision `json:"follow"`
+	Checks                  []string          `json:"checks"`
+	Verdict                 string            `json:"verdict"`
 }
 
 func pathID(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -169,6 +171,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	if got.PlatformCallsUnobserved {
+		source = strings.TrimSpace(source + " Limited replay of observed UI decisions. Outside calls from the platform app were unobserved.")
+	}
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
 		if difference != "" {
@@ -191,6 +196,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	if difference != "" {
 		return replayExit(&replay.Report{Verdict: "FAIL"})
+	}
+	if got.PlatformCallsUnobserved && got.Verdict == report.VerdictBlocked {
+		return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "a required platform task or service check lacks evidence"))
 	}
 	if m.ChecksOnly() || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
@@ -322,6 +330,26 @@ func commandRecord(out *checked, attempts int) (decisionFile, error) {
 	return f, nil
 }
 
+// Native clients do not route their traffic through the service proxy. Keep
+// the local proxy requirement and never waive a missing browser gate.
+func platformObservation(m *schema.Manifest, r *env.TestReport) bool {
+	if r == nil || len(r.PathEvents) == 0 || len(r.Results) == 0 {
+		return false
+	}
+	for _, event := range r.PathEvents {
+		if !strings.HasPrefix(event, "platform ") {
+			return false
+		}
+	}
+	return slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool {
+		switch w.Surface {
+		case schema.SurfaceDesktop, schema.SurfaceIOS, schema.SurfaceAndroid:
+			return slices.ContainsFunc(r.Results, func(result env.WorkflowResult) bool { return result.Workflow == w.Name })
+		}
+		return false
+	})
+}
+
 func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	r := out.Test
 	run := out.Run
@@ -339,6 +367,12 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 		return f, fmt.Errorf("invalid observed browser events")
 	}
 	f = decisionFile{Version: 2, ObservedBrowser: r.ObservedBrowser, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Browser: r.PathEvents, Follow: run.Decisions[out.pathStart:], Verdict: decisionVerdict(run)}
+	f.PlatformCallsUnobserved = out.platformCallsUnobserved
+	if f.PlatformCallsUnobserved && f.Verdict != report.VerdictFail {
+		if rules, checks := run.Unevaluated(); rules+checks > 0 || run.RequiredBlocked > 0 {
+			f.Verdict = report.VerdictBlocked
+		}
+	}
 	if x := run.Exploration; x != nil {
 		complete := len(x.Results) > 0 && len(x.Results) == len(x.Declared) && x.Unavailable == ""
 		for _, goal := range x.Results {
@@ -418,6 +452,9 @@ func comparisonReason(why string) string {
 }
 
 func (f decisionFile) difference(g decisionFile) string {
+	if f.PlatformCallsUnobserved != g.PlatformCallsUnobserved {
+		return "platform outside-call coverage changed"
+	}
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
 	}

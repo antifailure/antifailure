@@ -88,11 +88,12 @@ type checkOptions struct {
 
 // checked is what a run found, with what the report has no field for.
 type checked struct {
-	pathServices []local.Decision
-	pathStart    int
-	Run          report.Run
-	Plan         checkPlan
-	Profile      *change.Profile
+	pathServices            []local.Decision
+	platformCallsUnobserved bool
+	pathStart               int
+	Run                     report.Run
+	Plan                    checkPlan
+	Profile                 *change.Profile
 	// Test and Checks are the results as they came back, for a caller that prints
 	// more of them than the report holds.
 	Test   *env.TestReport
@@ -1217,7 +1218,9 @@ func runPhases(
 
 	if opts.decisions != nil {
 		ds, _, err := log.decisions(ctx)
-		if err != nil || len(o.BrowserUnwatched()) > 0 {
+		unwatched := len(o.BrowserUnwatched()) > 0
+		out.platformCallsUnobserved = unwatched && platformObservation(m, out.Test)
+		if err != nil || (unwatched && !out.platformCallsUnobserved) {
 			out.TestErr = errors.New("could not verify service calls")
 		} else {
 			out.pathServices = ds

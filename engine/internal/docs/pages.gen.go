@@ -17908,13 +17908,9 @@ Antifailure drives the program you name. It does not give it a shell, so
 ` + "`" + `args` + "`" + ` are passed as written and nothing in them is expanded, and a pipeline or
 a redirection belongs in a script you name as the ` + "`" + `command` + "`" + `.
 
-Android is declared in the surface abstraction and is not built. A manifest may
-still name it, in a ` + "`" + `workflows` + "`" + ` entry's
-[` + "`" + `surface` + "`" + `](/docs/guides/workflows): it is refused by name, against the
-surfaces this build does carry, rather than returning a green verdict that
-tested nothing. [Desktop](/docs/guides/desktop) and iOS are built and
-driveable, so naming either one runs it; a desktop workflow also needs a
-` + "`" + `desktop` + "`" + ` block saying which application it is driven in.
+For an Android or iOS app, use a [workflow](/docs/guides/workflows) with a
+` + "`" + `mobile` + "`" + ` block at the top of the manifest. For a [desktop app](/docs/guides/desktop),
+use a ` + "`" + `desktop` + "`" + ` block instead.
 `,
 	"guides/webhooks.md": `---
 title: Webhooks
@@ -29615,6 +29611,11 @@ For example, it sends 3 for ` + "`" + `3. Next page` + "`" + `. Repeated keys or
 ambiguous label prevent selection. Use a written terminal workflow for
 a longer sequence.
 
+Android requires an engine and runner with the Android driver from
+[the Android integration](https://github.com/antifailure/antifailure/pull/1610).
+Older builds without its registry entry reject Android before preview.
+Use a local emulator and Appium for an Android run.
+
 For ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + ` or ` + "`" + `android` + "`" + `, omit ` + "`" + `command` + "`" + `. Declare the desktop
 or mobile app and a test persona as for a written task. Each launch
 looks for one matching button in the accessibility tree. Keep one
@@ -29629,6 +29630,13 @@ is advisory. Missing tools leave coverage blocked. Use
 observed results. Platform events use fingerprints in the shared
 decision file. A changed observation and a failed expectation appear
 separately in the comparison and app verdict.
+
+Desktop and mobile apps can make calls outside the local proxy. The
+record sets ` + "`" + `platformCallsUnobserved` + "`" + ` when the engine cannot observe those
+calls. Replay compares observed UI decisions and any measured
+service evidence. It cannot confirm the app's outside calls. Required
+checks without evidence stay blocked. A proxy log error still prevents
+saving the run.
 
 ## ` + "`" + `terminal_workflows` + "`" + `
 

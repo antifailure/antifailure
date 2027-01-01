@@ -235,3 +235,26 @@ func TestPlatformDecisionPlan(t *testing.T) {
 	require.True(t, validBrowser([]string{"platform " + pathID("menu")}))
 	require.False(t, validBrowser([]string{"platform private data"}))
 }
+
+func TestLimitedPlatformReplay(t *testing.T) {
+	m := &schema.Manifest{Workflows: []schema.Workflow{{Name: "shop", Surface: schema.SurfaceIOS}}}
+	result := env.WorkflowResult{Workflow: "shop"}
+	result.Outcome.Verdict = report.VerdictPass
+	events := []string{"platform " + pathID("item")}
+	r := &env.TestReport{Results: []env.WorkflowResult{result}, PathEvents: events, ObservedBrowser: events}
+	require.True(t, platformObservation(m, r))
+	out := &checked{Test: r, pathStart: 1, platformCallsUnobserved: true, Run: report.Run{
+		Cleanup: &report.Cleanup{}, Decisions: []report.Decision{{Action: "Open"}}, Workflows: reportWorkflows(r.Results),
+	}}
+	f, err := decisionRecord(out, 1)
+	require.NoError(t, err)
+	require.True(t, f.PlatformCallsUnobserved)
+	require.Equal(t, report.VerdictPass, f.Verdict)
+	require.Empty(t, f.difference(f))
+	out.Run.Checks = []report.Check{{Verdict: report.VerdictBlocked}}
+	blocked, err := decisionRecord(out, 1)
+	require.NoError(t, err)
+	require.Equal(t, report.VerdictBlocked, blocked.Verdict)
+	r.PathEvents = append(r.PathEvents, "task "+pathID("shop")+" attempt 1")
+	require.False(t, platformObservation(m, r))
+}
