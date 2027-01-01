@@ -50,7 +50,7 @@ on:
         type: choice
         options: [up, agents, load]
       workflows:
-        description: Comma separated workflow names for agents. Empty means all of them.
+        description: Task names, scope:change or scope:feature:NAME. Empty tests the whole app.
         required: false
         default: ''
       duration:
@@ -258,12 +258,9 @@ jobs:
               ./bin/af -C . up
               ;;
             agents|load)
-              # The engine starts an environment itself only for a run of the
-              # timer, which it knows by this prefix. For a run that a person
-              # started it expects one that is already up, and this machine is
-              # new, so there is none.
-              case "$AF_RUN_ID" in
-                scheduled-*) ;;
+              # Ordinary Tasks decide whether this scope needs a copy.
+              case "$AF_COMMAND:$AF_RUN_ID" in
+                agents:|*:scheduled-*) ;;
                 *) ./bin/af -C . up ;;
               esac
               # An empty value is one nobody set. Nobody comes back to this

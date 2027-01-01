@@ -47,6 +47,9 @@ func (p *Plan) Argv() []string {
 		return appendOnly(argv, p.Select)
 	case BrowserWorkflow:
 		argv := []string{"af", "test", "--attempts", strconv.Itoa(p.Attempts)}
+		if p.Scope != "" {
+			argv = append(argv, "--scope", p.Scope)
+		}
 		if p.Concurrency > 0 {
 			argv = append(argv, "--concurrency", strconv.Itoa(p.Concurrency))
 		}

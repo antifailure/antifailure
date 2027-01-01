@@ -304,7 +304,6 @@ export function recentRunSummary(t: RecentTally): { tone: Tone; text: string } |
 export interface AgentsRunArgs {
   envId: string;
   workflows?: string[];
-  seed?: number;
 }
 
 /** The load.run argument for a set of raw form fields. */
@@ -338,17 +337,19 @@ function optionalPositiveNumber(raw: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-export function agentsRunArgs(envId: string, workflowsRaw: string, seedRaw: string): AgentsRunArgs {
-  const workflows = workflowsRaw
-    .split(",")
-    .map((w) => w.trim())
-    .filter(Boolean);
-  const seed = optionalNonNegativeInt(seedRaw);
-  return {
-    envId,
-    ...(workflows.length ? { workflows } : {}),
-    ...(seed !== undefined ? { seed } : {}),
-  };
+export function agentsRunArgs(envId: string, raw: string, scope: string): AgentsRunArgs {
+  if (scope === "app") return { envId };
+  if (scope === "change") return { envId, workflows: ["scope:change"] };
+  const name = raw.trim();
+  if (scope === "feature") {
+    if (!name || name.includes(",")) throw new Error("Enter one feature name.");
+    return { envId, workflows: ["scope:feature:" + name] };
+  }
+  const workflows = raw.split(",").map((w) => w.trim()).filter(Boolean);
+  if (scope !== "names" || !workflows.length || workflows.some((w) => w.startsWith("scope:"))) {
+    throw new Error("Enter task or check names, separated by commas.");
+  }
+  return { envId, workflows };
 }
 
 export function loadRunArgs(
