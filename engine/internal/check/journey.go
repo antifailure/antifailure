@@ -42,7 +42,7 @@ func actionOrder() []string {
 }
 
 var orderedActions = actionOrder()
-var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision")
+var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows")
 
 func (o observation) summary() string {
 	parts := slices.Clone(o.Facts)

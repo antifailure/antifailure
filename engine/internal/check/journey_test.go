@@ -136,6 +136,9 @@ func TestJourneyStateAffectsReplay(t *testing.T) {
 	b := branch{path: []string{"option-2"}, before: []observation{original}}
 	_, why := observe(`[{"facts":["ready"],"offers":["option-10","option-2"],"state":{"tick":3,"pending":0}},{"facts":["consistent"],"verdict":"pass"}]`, b)
 	require.Equal(t, "copy changed at step 0", why)
+	original.State = map[string]uint16{"rows": 1, "retries": 1, "posts": 2}
+	require.True(t, original.valid())
+	require.Equal(t, "ready, posts=2, retries=1, rows=1", original.summary())
 	original.State["private"] = 1
 	require.False(t, original.valid())
 }

@@ -11981,7 +11981,8 @@ The engine tries shorter paths first. The host examples start each path with a f
 An observation can include a ` + "`" + `state` + "`" + ` object with whole numbers from 0 to
 65535. Use stable synthetic numbers for ` + "`" + `actor` + "`" + `, ` + "`" + `permission` + "`" + `, ` + "`" + `goal` + "`" + `,
 ` + "`" + `personality` + "`" + `, ` + "`" + `tick` + "`" + `, ` + "`" + `pending` + "`" + `, ` + "`" + `seed` + "`" + `, ` + "`" + `response` + "`" + `, ` + "`" + `rule` + "`" + `, ` + "`" + `service` + "`" + `,
-` + "`" + `job` + "`" + ` and ` + "`" + `revision` + "`" + `. Keep the mapping with the adapter. A clock tick
+` + "`" + `job` + "`" + ` and ` + "`" + `revision` + "`" + `. Use ` + "`" + `posts` + "`" + `, ` + "`" + `retries` + "`" + ` and ` + "`" + `rows` + "`" + ` for observed counts.
+Keep the mapping with the adapter. A clock tick
 cannot go backwards. The engine compares these values on each rebuilt
 prefix, so two identical screens can lead to different checks. Leave
 customer identifiers, response bodies and credentials out of observations.
