@@ -689,3 +689,16 @@ test('a follow-up purpose identifies Close and a field instruction allows fillin
     page({ submitForms: {}, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }), [save]);
   assert.equal(email.kind, 'fill');
 });
+
+test('a later field instruction cannot skip an intervening click or accept a stale receipt', async () => {
+  const task = { ...review, description: 'Click Save then Close then enter your email.', expect: ['"Saved"'] };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const receipt = page({ text: 'Saved', controls: ['Close'], submitForms: {} });
+  const close = await next(task, receipt, [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  assert.equal((await next(task, receipt, [save, close])).kind, 'stuck');
+  const fill = await next(task, { ...receipt, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }, [save, close]);
+  assert.equal(fill.kind, 'fill');
+  assert.equal((await next(task, receipt, [save, close, fill])).kind, 'done');
+});

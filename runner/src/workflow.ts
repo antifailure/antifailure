@@ -294,6 +294,22 @@ export class DeterministicPlanner implements Planner {
     const lastClick = history.findLastIndex(action => action.kind === 'click');
     const pending = snapshot.submitForms && lastClick >= 0
       ? pendingPlatformLabel(workflow, snapshot, history) : undefined;
+    const fieldName = pending && fieldInstruction.exec(pending)?.[1];
+    if (pending && fieldName && !snapshot.controls.some(name => anchored(pending).test(name))) {
+      const fields = snapshot.fields.filter(field => anchored(fieldName).test(field.name) && !field.filled);
+      if (fields.length === 1 && !CHOSEN_TYPES.has(fields[0]!.type)) {
+        const field = fields[0]!;
+        const answer = answerFor(workflow, field.name);
+        const value = answer ?? FIELD_VALUES.find(rule => rule.match.test(field.name))?.pick(this.#identity);
+        if (value !== undefined) {
+          return { kind: 'fill', openingAction: true, field: anchored(field.name), value,
+            ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+            reason: answer === undefined ? 'known-field' : 'workflow-answer',
+            why: 'Fill the field named in the task.' };
+        }
+      }
+      return { kind: 'stuck', missingControl: true, reason: 'no-control', why: 'The named field is missing or ambiguous.' };
+    }
     const target = pending ?? quoted?.[2] ?? instruction;
     let opening: Action | undefined;
     if (target && (pending || history.every(action => action.kind === 'fill' || action.kind === 'check'))) {
@@ -582,6 +598,8 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
   return best;
 }
 
+const fieldInstruction = /^(?:enter|fill(?: in)?|type)\s+(?:your|the|a|an)\s+(.+)$/i;
+
 /** Keep a written sequence of platform labels ahead of a stale receipt.
  * Only enter the sequence after matching its first label exactly. */
 export function pendingPlatformLabel(
@@ -592,16 +610,22 @@ export function pendingPlatformLabel(
   const actions = description.split(/\s+and see\s+/i, 1)[0]!;
   const labels = actions.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
-  // A browser instruction to enter a value belongs to the field planner.
-  if (page.submitForms && labels.slice(1).some(label =>
-    /^(?:enter|fill(?: in)?|type)\s+(?:your|the|a|an)\s+/i.test(label) &&
-    !page.controls.some(name => anchored(label).test(name)))) return undefined;
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
     /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
-  const clicks = history.filter(action => action.kind === 'click');
-  if (!clicks.length && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
-  if (clicks.some((action, i) => !labels[i] || !action.control.test(labels[i]!))) return undefined;
-  return labels[clicks.length];
+  let index = 0;
+  for (const action of history) {
+    const label = labels[index];
+    if (!label) return undefined;
+    if (action.kind === 'click') {
+      if (!action.control.test(label)) return undefined;
+      index++;
+    } else if (page.submitForms && action.kind === 'fill') {
+      const field = fieldInstruction.exec(label)?.[1];
+      if (field && action.field.test(field)) index++;
+    }
+  }
+  if (!index && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
+  return labels[index];
 }
 
 export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Snapshot): boolean {
