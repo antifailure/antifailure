@@ -60,52 +60,6 @@
       },
       "description": "What the agents do, written as sentences. A workflow is a goal, not a script: the runner decides the actions and verifies the outcome."
     },
-    "platform_goals": {
-      "type": "array",
-      "maxItems": 32,
-      "description": "Open each approved control on its own launch. The driver discovers its button or numbered menu key from the opening screen. Supply a command only for terminal goals. An expectation makes the result required.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "surface",
-          "control"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
-          },
-          "surface": {
-            "type": "string",
-            "enum": [
-              "terminal",
-              "desktop",
-              "ios",
-              "android"
-            ]
-          },
-          "control": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "command": {
-            "type": "string",
-            "minLength": 1
-          },
-          "expect": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        }
-      }
-    },
     "terminal_workflows": {
       "type": "array",
       "maxItems": 200,
@@ -1135,6 +1089,12 @@
             }
           }
         },
+        "control": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Select one enabled button by its accessible name on desktop or mobile."
+        },
         "expect": {
           "type": "array",
           "maxItems": 50,
@@ -1202,6 +1162,12 @@
             "maxLength": 1000
           },
           "description": "What a person types, in order.\n\nWithout `screen` each entry is a line written to standard input, followed by a newline.\n\nWith `screen` each entry is keystrokes sent to the program as a keyboard would send them. Text is typed as written, and a name in angle brackets becomes that key: `<enter>`, `<tab>`, `<esc>`, `<space>`, `<backspace>`, `<delete>`, `<insert>`, `<up>`, `<down>`, `<left>`, `<right>`, `<home>`, `<end>`, `<pageup>`, `<pagedown>`, `<f1>` through `<f12>`, `<backtab>`, and `<ctrl-a>` through `<ctrl-z>`. Anything else between angle brackets is typed literally, so a workflow that types `<html>` into a field gets `<html>` and there is no escape syntax to learn. After every entry the driver waits for the program to redraw and reads the screen, so an expectation may name something that was only on screen in the middle of the workflow."
+        },
+        "control": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Select one numbered menu entry by its visible label on a fresh terminal screen. Omit input."
         },
         "expect": {
           "type": "array",

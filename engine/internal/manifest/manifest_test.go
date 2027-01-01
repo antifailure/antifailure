@@ -1381,23 +1381,30 @@ func TestNoPostgresConflicts(t *testing.T) {
 	require.Equal(t, "events", m.Datastores[0].Name)
 }
 
-func TestPlatformGoalsBecomeSelectableTasks(t *testing.T) {
-	m := mustParse(t, minimal+`
-platform_goals:
-  - name: reader-next
-    surface: terminal
-    command: ./reader
-    control: Next page
+func TestWorkflowControl(t *testing.T) {
+	const menu = `
+terminal_workflows:
   - name: reader-open
+    description: Open the book and check the chapter list.
+    command: ./reader
+    control: Open
+    expect: ['"Chapter list"']
+`
+	m := mustParse(t, minimal+menu)
+	require.Len(t, m.TerminalWorkflows, 1)
+	require.Equal(t, "Open", m.TerminalWorkflows[0].Control)
+	require.NotNil(t, m.TerminalWorkflows[0].Screen)
+	require.Equal(t, []string{`"Chapter list"`}, m.TerminalWorkflows[0].Expect)
+	require.Contains(t, manifest.Explain(m, 80), "discover menu choice")
+	_, err := parse(t, minimal+menu+"    input: [a]\n")
+	require.ErrorContains(t, err, "control")
+	_, err = parse(t, minimal+menu+`
+platform_goals:
+  - name: obsolete
     surface: terminal
     command: ./reader
     control: Open
     expect: ['"Chapter list"']
 `)
-	require.Len(t, m.TerminalWorkflows, 2)
-	require.Equal(t, "Next page", m.TerminalWorkflows[0].Control)
-	require.NotNil(t, m.TerminalWorkflows[0].Screen)
-	require.Equal(t, []string{}, m.TerminalWorkflows[0].Expect)
-	require.Len(t, m.TerminalWorkflows[1].Expect, 1)
-	require.Contains(t, manifest.Explain(m, 80), "discover menu choice")
+	require.ErrorContains(t, err, "platform_goals")
 }

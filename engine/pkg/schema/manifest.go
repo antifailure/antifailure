@@ -33,7 +33,7 @@ type Manifest struct {
 	// Workflow: the two share the sentence and nothing else, and see the
 	// schema's terminal_workflow description for why that is a list and not
 	// a conditional.
-	PlatformGoals     []PlatformGoal     `json:"platform_goals,omitempty" yaml:"platform_goals,omitempty"`
+
 	TerminalWorkflows []TerminalWorkflow `json:"terminal_workflows,omitempty" yaml:"terminal_workflows,omitempty"`
 	// Checks are plain commands whose exit status the verdict counts: a unit
 	// test suite, a type checker, a linter. They exist beside the workflows
@@ -847,7 +847,7 @@ type PasswordRules struct {
 
 // Workflow is something an agent does.
 type Workflow struct {
-	Control     string `json:"-" yaml:"-"`
+	Control     string `json:"control,omitempty" yaml:"control,omitempty"`
 	Name        string `json:"name" yaml:"name"`
 	Description string `json:"description" yaml:"description"`
 	Persona     string `json:"persona,omitempty" yaml:"persona,omitempty"`
@@ -871,16 +871,6 @@ type Workflow struct {
 	Budget      *Budget  `json:"budget,omitempty" yaml:"budget,omitempty"`
 	Expect      []string `json:"expect,omitempty" yaml:"expect,omitempty"`
 	Tags        []string `json:"tags,omitempty" yaml:"tags,omitempty"`
-}
-
-// PlatformGoal approves one visible choice. The driver resolves its location
-// on the opening screen of a fresh launch.
-type PlatformGoal struct {
-	Name    string   `json:"name" yaml:"name"`
-	Surface Surface  `json:"surface" yaml:"surface"`
-	Command string   `json:"command,omitempty" yaml:"command,omitempty"`
-	Control string   `json:"control" yaml:"control"`
-	Expect  []string `json:"expect,omitempty" yaml:"expect,omitempty"`
 }
 
 // Surface is what a workflow drives.
@@ -961,7 +951,7 @@ func SurfaceNames(surfaces []Surface) []string {
 // browser with the half that is about a program: what to run, what to type at
 // it, and whether it draws a screen.
 type TerminalWorkflow struct {
-	Control     string   `json:"-" yaml:"-"`
+	Control     string   `json:"control,omitempty" yaml:"control,omitempty"`
 	Name        string   `json:"name" yaml:"name"`
 	Description string   `json:"description" yaml:"description"`
 	Command     string   `json:"command" yaml:"command"`
@@ -1134,7 +1124,7 @@ func (c Check) EffectiveTimeout() time.Duration {
 // declares any of them is not checks-only, whatever else it declares, because
 // the checks would then sit beside something that has to run first.
 var checkOnlyBlockers = []string{
-	"services", "workflows", "terminal_workflows", "platform_goals", "invariants", "datastores",
+	"services", "workflows", "terminal_workflows", "invariants", "datastores",
 	"database", "chaos", "load", "insights", "oracle", "explore", "ui", "fidelity",
 	"security", "change", "diversity", "personas", "auth", "egress",
 }

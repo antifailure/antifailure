@@ -18263,7 +18263,12 @@ owns a field before filling it. A stable, unique form ID lets that form move
 on the page. For missing, repeated or apparently generated IDs such as a
 UUID, replay uses the form position. Reordering those forms can require
 a fresh recording. Record again to check form ownership and submitted
-fields if your saved decisions predate these checks.
+fields if your saved decisions predate these checks. Without a saved
+owner, replay stops before filling the field. A recording with field
+owners but no follow-up evidence can reach the server and submit the
+form before replay asks for a fresh save. An explicit empty list records
+zero follow-ups, so a new check counts as a difference. Use a fresh
+copy for each comparison.
 
 For URL-encoded POST requests up to 65,536 characters, the reply comparison
 includes which fields were empty in submission order. This can reveal a
@@ -29409,7 +29414,6 @@ what it deliberately does not cover.
 | ` + "`" + `egress` + "`" + ` | block | What the environment may reach. |
 | ` + "`" + `personas` + "`" + ` | list | Users the agents sign in as. |
 | ` + "`" + `workflows` + "`" + ` | list | What the agents do. |
-| ` + "`" + `platform_goals` + "`" + ` | list | Approved controls to discover on separate launches. |
 | ` + "`" + `terminal_workflows` + "`" + ` | list | What the agents do at a command line. |
 | ` + "`" + `checks` + "`" + ` | list | Plain commands, such as a unit suite, a type checker or a linter, whose exit status counts toward the verdict. A project with only checks brings no environment up. |
 | ` + "`" + `desktop` + "`" + ` | block | The application the workflows driving the desktop surface are driven in. |
@@ -29693,35 +29697,27 @@ A service receives what it declares and nothing else. The engine's own
 environment is not passed through, or a preview would inherit whatever is
 exported on the laptop that started it.
 
-## ` + "`" + `platform_goals` + "`" + `
+## Select one visible control
 
-Name up to 32 visible choices to discover on the opening screen. Each
-entry supplies a unique task ` + "`" + `name` + "`" + `, a ` + "`" + `surface` + "`" + ` and a ` + "`" + `control` + "`" + ` label.
-The preview includes them with the tasks. Use a separate name for each
-alternative so you can run it with ` + "`" + `--only` + "`" + `.
+Use ` + "`" + `control` + "`" + ` in a desktop or mobile entry under ` + "`" + `workflows` + "`" + `, or in
+` + "`" + `terminal_workflows` + "`" + ` for a numbered menu. Name each choice separately
+so you can run it with ` + "`" + `--only` + "`" + `. Each task starts a fresh launch.
 
 ` + "`" + "`" + "`" + `yaml
-platform_goals:
+terminal_workflows:
   - name: reader-contents
-    surface: terminal
+    description: Open the book and check the chapter list.
     command: ./reader
     control: Contents
     expect: ['"Chapter list"']
-  - name: reader-next
-    surface: terminal
-    command: ./reader
-    control: Next page
 ` + "`" + "`" + "`" + `
 
-A terminal goal requires a command. The driver reads the numbered menu
-on a fresh screen and sends the single digit beside the approved label.
-For example, it sends 3 for ` + "`" + `3. Next page` + "`" + `. Repeated keys or a missing or
-ambiguous label prevent selection. Use a written terminal workflow for
-a longer sequence.
+A terminal task requires a command and an expectation. Omit ` + "`" + `input` + "`" + `.
+The driver reads the numbered menu on a fresh screen and sends the
+single digit beside the approved label. For example, it sends 3 for
+` + "`" + `3. Contents` + "`" + `. Repeated keys or a missing or ambiguous label prevent
+selection. Use ` + "`" + `input` + "`" + ` for a longer sequence.
 
-Android requires an engine and runner with the Android driver from
-[the Android integration](https://github.com/antifailure/antifailure/pull/1610).
-Older builds without its registry entry reject Android before preview.
 Use a local emulator and Appium for an Android run.
 
 For ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + ` or ` + "`" + `android` + "`" + `, omit ` + "`" + `command` + "`" + `. Declare the desktop
@@ -29731,8 +29727,8 @@ graphical surface per manifest. The driver opens the configured app
 on the host or test device. The local service copy is fresh on replay.
 Reset any persistent device or desktop data in the test fixture.
 
-An ` + "`" + `expect` + "`" + ` list makes the result required. Otherwise the observation
-is advisory. Missing tools leave coverage blocked. Replay identifies an
+Desktop and mobile observations are advisory unless you supply an
+` + "`" + `expect` + "`" + ` list. Missing tools leave coverage blocked. Replay identifies an
 unavailable Appium server before launching a phone session. A written
 task that starts with an explicit button instruction also blocks if
 the runner cannot identify a unique opening action. Once the runner
@@ -29771,6 +29767,7 @@ workflow needs a program and, when the program draws a screen, the size of it.
 | --- | --- | --- |
 | ` + "`" + `name` + "`" + ` | string | Required. What the report calls it and what ` + "`" + `--only` + "`" + ` selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. |
 | ` + "`" + `description` + "`" + ` | string | Required. What a person would do and what proves it happened. |
+| ` + "`" + `control` + "`" + ` | string | Choose one numbered menu entry by label. Omit ` + "`" + `input` + "`" + `. |
 | ` + "`" + `command` + "`" + ` | string | Required. The program to run. Never through a shell. |
 | ` + "`" + `args` + "`" + ` | list | Its arguments, one per entry, passed as written. |
 | ` + "`" + `input` + "`" + ` | list | What a person types. Lines without ` + "`" + `screen` + "`" + `, keystrokes with it. |
@@ -31681,7 +31678,6 @@ This page is generated from ` + "`" + `schemas/manifest.v1.json` + "`" + `. Edit
 | ` + "`" + `name` + "`" + ` | string | no | A short name for this application, used in environment hostnames and in the control plane. Defaults to the repository directory name. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `oracle` + "`" + ` | [Oracle](#oracle) | no | Deploy a baseline version alongside the candidate, send both the same requests, and report every difference in what came back and in what ended up in the database. |
 | ` + "`" + `personas` + "`" + ` | list of [Persona](#persona) | no | The accounts agents log in as. Each is created or reconciled in the golden by the authentication adapter, so a persona is a real user of the application rather than a bypass. Max items 50. |
-| ` + "`" + `platform_goals` + "`" + ` | list of object | no | Open each approved control on its own launch. The driver discovers its button or numbered menu key from the opening screen. Supply a command only for terminal goals. An expectation makes the result required. Max items 32. |
 | ` + "`" + `policy` + "`" + ` | [Policy](#policy) | no | What each class of finding does to the pull request check. |
 | ` + "`" + `runtime` + "`" + ` | [Runtime](#runtime) | no | Where and how long the environment runs. |
 | ` + "`" + `security` + "`" + ` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |
@@ -32382,6 +32378,7 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 | ` + "`" + `args` + "`" + ` | list of string | no | The arguments, one per entry. Passed to the program as written and never through a shell, so a space in a value is part of that value and nothing is expanded behind your back. Max items 64. |
 | ` + "`" + `budget` + "`" + ` | object | no | What this workflow may spend. Only a duration, because the two other things a browser workflow spends do not exist here: there are no steps to count, the keys are written down rather than decided, and no model is asked anything, so there is no cost to cap. |
 | ` + "`" + `command` + "`" + ` | string | **yes** | The program to run. Resolved against the working directory and the PATH the engine runs with, so ` + "`" + `./bin/deploy` + "`" + ` and ` + "`" + `psql` + "`" + ` both work. Min length 1, max length 512. |
+| ` + "`" + `control` + "`" + ` | string | no | Select one numbered menu entry by its visible label on a fresh terminal screen. Omit input. Min length 1, max length 128. |
 | ` + "`" + `cwd` + "`" + ` | string | no | Where to run it. Relative paths are resolved against the directory holding the manifest. Defaults to that directory. Max length 512. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do and what proves it happened, in sentences. It is what a reader of the report is told this workflow was for. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | **yes** | What the terminal must show, written as sentences about what a person would read. Judged against every screen the program drew and the scrollback it left behind, not against the bytes it wrote.  At least one is required here, unlike a browser workflow. A terminal workflow with nothing to expect can only ever report that nothing confirmed or contradicted it, which is blocked, so a manifest that declares one has written a workflow that cannot pass.  A sentence in double quotes is required on the screen character for character. Prefer that form here: a screen is small and its words repeat, so the sense of a sentence is matched far more easily on eighty columns than on a page. Min items 1, max items 50. |
@@ -32435,6 +32432,7 @@ One thing the agents do, written as a goal rather than a script. The runner deci
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `budget` + "`" + ` | object | no | What one workflow may spend. ` + "`" + `steps` + "`" + ` is the most actions one attempt may take: a workflow that uses every step passes if everything it expected is visible on the page it reached, fails if that page answered with an HTTP error, and otherwise ends as blocked with the step budget named. ` + "`" + `duration` + "`" + ` is the time the whole workflow may take, retries included: a workflow that reaches it is stopped where it is and ends as blocked with the budget named, and no further attempt starts. A blocked workflow is never a partial pass. |
+| ` + "`" + `control` + "`" + ` | string | no | Select one enabled button by its accessible name on desktop or mobile. Min length 1, max length 128. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do, in sentences. Say the goal and what proves it happened, not the selectors. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | no | Observations that must hold for a pass, written as sentences. These are assertions about what the user can see, not about the DOM. Max items 50. |
 | ` + "`" + `independent` + "`" + ` | boolean | no | Whether this workflow can run at the same time as others. Workflows that share an environment run one at a time unless this says otherwise, because two agents mutating the same data produce failures nobody can reproduce. Defaults to ` + "`" + `false` + "`" + `. |

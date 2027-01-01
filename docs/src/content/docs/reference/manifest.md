@@ -30,7 +30,6 @@ what it deliberately does not cover.
 | `egress` | block | What the environment may reach. |
 | `personas` | list | Users the agents sign in as. |
 | `workflows` | list | What the agents do. |
-| `platform_goals` | list | Approved controls to discover on separate launches. |
 | `terminal_workflows` | list | What the agents do at a command line. |
 | `checks` | list | Plain commands, such as a unit suite, a type checker or a linter, whose exit status counts toward the verdict. A project with only checks brings no environment up. |
 | `desktop` | block | The application the workflows driving the desktop surface are driven in. |
@@ -314,35 +313,27 @@ A service receives what it declares and nothing else. The engine's own
 environment is not passed through, or a preview would inherit whatever is
 exported on the laptop that started it.
 
-## `platform_goals`
+## Select one visible control
 
-Name up to 32 visible choices to discover on the opening screen. Each
-entry supplies a unique task `name`, a `surface` and a `control` label.
-The preview includes them with the tasks. Use a separate name for each
-alternative so you can run it with `--only`.
+Use `control` in a desktop or mobile entry under `workflows`, or in
+`terminal_workflows` for a numbered menu. Name each choice separately
+so you can run it with `--only`. Each task starts a fresh launch.
 
 ```yaml
-platform_goals:
+terminal_workflows:
   - name: reader-contents
-    surface: terminal
+    description: Open the book and check the chapter list.
     command: ./reader
     control: Contents
     expect: ['"Chapter list"']
-  - name: reader-next
-    surface: terminal
-    command: ./reader
-    control: Next page
 ```
 
-A terminal goal requires a command. The driver reads the numbered menu
-on a fresh screen and sends the single digit beside the approved label.
-For example, it sends 3 for `3. Next page`. Repeated keys or a missing or
-ambiguous label prevent selection. Use a written terminal workflow for
-a longer sequence.
+A terminal task requires a command and an expectation. Omit `input`.
+The driver reads the numbered menu on a fresh screen and sends the
+single digit beside the approved label. For example, it sends 3 for
+`3. Contents`. Repeated keys or a missing or ambiguous label prevent
+selection. Use `input` for a longer sequence.
 
-Android requires an engine and runner with the Android driver from
-[the Android integration](https://github.com/antifailure/antifailure/pull/1610).
-Older builds without its registry entry reject Android before preview.
 Use a local emulator and Appium for an Android run.
 
 For `desktop`, `ios` or `android`, omit `command`. Declare the desktop
@@ -352,8 +343,8 @@ graphical surface per manifest. The driver opens the configured app
 on the host or test device. The local service copy is fresh on replay.
 Reset any persistent device or desktop data in the test fixture.
 
-An `expect` list makes the result required. Otherwise the observation
-is advisory. Missing tools leave coverage blocked. Replay identifies an
+Desktop and mobile observations are advisory unless you supply an
+`expect` list. Missing tools leave coverage blocked. Replay identifies an
 unavailable Appium server before launching a phone session. A written
 task that starts with an explicit button instruction also blocks if
 the runner cannot identify a unique opening action. Once the runner
@@ -392,6 +383,7 @@ workflow needs a program and, when the program draws a screen, the size of it.
 | --- | --- | --- |
 | `name` | string | Required. What the report calls it and what `--only` selects. Unique across this list and `workflows` together. |
 | `description` | string | Required. What a person would do and what proves it happened. |
+| `control` | string | Choose one numbered menu entry by label. Omit `input`. |
 | `command` | string | Required. The program to run. Never through a shell. |
 | `args` | list | Its arguments, one per entry, passed as written. |
 | `input` | list | What a person types. Lines without `screen`, keystrokes with it. |

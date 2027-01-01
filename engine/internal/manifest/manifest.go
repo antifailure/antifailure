@@ -222,11 +222,6 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, goal := range m.PlatformGoals {
-		if (goal.Surface == schema.SurfaceTerminal) != (strings.TrimSpace(goal.Command) != "") || strings.TrimSpace(goal.Control) == "" {
-			return nil, fmt.Errorf("platform_goals[%d]: give a visible control and supply a command only for terminal goals", i)
-		}
-	}
 	normalize(m, root)
 	if problems := validate(m, doc, root); len(problems) > 0 {
 		sort.SliceStable(problems, func(i, j int) bool {
@@ -672,7 +667,7 @@ var knownKeys = []string{
 	// program, what it must never show, where it runs, and the screen it is
 	// given when it draws one. command and args are already above, under the
 	// service build block.
-	"platform_goals", "control", "terminal_workflows", "input", "never", "cwd", "screen", "rows", "cols",
+	"control", "terminal_workflows", "input", "never", "cwd", "screen", "rows", "cols",
 	"goals", "goal", "slow_ms",
 	// The diversity block: how many personality varied agents drive each
 	// workflow, which personalities may be drawn, and a workflow's personality

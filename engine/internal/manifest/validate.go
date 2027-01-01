@@ -1625,6 +1625,9 @@ func (v *validator) workflows(m *schema.Manifest) {
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		base := fmt.Sprintf("workflows[%d]", i)
+		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || w.Surface == schema.SurfaceWeb) {
+			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Use control only for a desktop or mobile task with a visible button.")
+		}
 		if names[w.Name] {
 			v.add(base+".name", fmt.Sprintf("Two tasks are both named %q.", w.Name), "")
 		}
@@ -1759,6 +1762,9 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 	for i := range m.TerminalWorkflows {
 		w := &m.TerminalWorkflows[i]
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
+		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || len(w.Input) > 0) {
+			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Give a visible menu label and omit input when choosing a menu entry.")
+		}
 		if names[w.Name] || seen[w.Name] {
 			v.add(base+".name",
 				fmt.Sprintf("Two tasks are both named %q.", w.Name),

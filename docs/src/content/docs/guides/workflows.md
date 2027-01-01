@@ -93,7 +93,12 @@ owns a field before filling it. A stable, unique form ID lets that form move
 on the page. For missing, repeated or apparently generated IDs such as a
 UUID, replay uses the form position. Reordering those forms can require
 a fresh recording. Record again to check form ownership and submitted
-fields if your saved decisions predate these checks.
+fields if your saved decisions predate these checks. Without a saved
+owner, replay stops before filling the field. A recording with field
+owners but no follow-up evidence can reach the server and submit the
+form before replay asks for a fresh save. An explicit empty list records
+zero follow-ups, so a new check counts as a difference. Use a fresh
+copy for each comparison.
 
 For URL-encoded POST requests up to 65,536 characters, the reply comparison
 includes which fields were empty in submission order. This can reveal a

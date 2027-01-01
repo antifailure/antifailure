@@ -135,7 +135,6 @@ func normalize(m *schema.Manifest, root string) {
 	normalizeEgress(m)
 	normalizePersonas(m)
 	normalizeAuth(m)
-	normalizePlatformGoals(m)
 	normalizeWorkflows(m)
 	normalizeTerminalWorkflows(m)
 	normalizeDesktop(m)
@@ -484,6 +483,9 @@ func normalizePersonas(m *schema.Manifest) {
 func normalizeTerminalWorkflows(m *schema.Manifest) {
 	for i := range m.TerminalWorkflows {
 		w := &m.TerminalWorkflows[i]
+		if w.Control != "" && w.Screen == nil {
+			w.Screen = &schema.TerminalScreen{}
+		}
 		if w.Screen != nil {
 			if w.Screen.Rows == 0 {
 				w.Screen.Rows = schema.DefaultTerminalRows
@@ -516,31 +518,12 @@ func normalizeDesktop(m *schema.Manifest) {
 	m.Desktop.Process = strings.TrimSuffix(filepath.Base(m.Desktop.Application), ".app")
 }
 
-// Compile before selection so preview, feature matching and execution use
-// the same names. Consume the declarations once to keep normalization idempotent.
-func normalizePlatformGoals(m *schema.Manifest) {
-	for _, goal := range m.PlatformGoals {
-		if goal.Expect == nil {
-			goal.Expect = []string{}
-		}
-		description := "Find and select the control " + goal.Control
-		if goal.Surface == schema.SurfaceTerminal {
-			m.TerminalWorkflows = append(m.TerminalWorkflows, schema.TerminalWorkflow{
-				Name: goal.Name, Description: description, Command: goal.Command, Screen: &schema.TerminalScreen{},
-				Control: goal.Control, Expect: goal.Expect,
-			})
-		} else {
-			m.Workflows = append(m.Workflows, schema.Workflow{
-				Name: goal.Name, Description: description, Surface: goal.Surface, Control: goal.Control, Expect: goal.Expect,
-			})
-		}
-	}
-	m.PlatformGoals = nil
-}
-
 func normalizeWorkflows(m *schema.Manifest) {
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
+		if w.Control != "" && w.Expect == nil {
+			w.Expect = []string{}
+		}
 		if len(w.Personas) > 0 {
 			// The last one named is the identity the workflow acts as, and
 			// that is what Persona means everywhere else: the report's "as"
