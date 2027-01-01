@@ -343,6 +343,9 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 				return next.Service == s.Service && FollowsOutbox(next.Args) && next.Args[len(next.Args)-2] == notificationFlag
 			})
 			result = r.journey(ctx, s, p)
+			if p.Path != nil && p.Path.Expected != nil && (!p.Path.Matched || p.Path.Difference != "") {
+				waiting = true
+			}
 		default:
 			r.NoCache = fresh || p.Fresh[s.Name]
 			result = r.runSpec(ctx, s)

@@ -71,6 +71,10 @@ func TestSingleRecoveryPath(t *testing.T) {
 						{Name: "bank", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute},
 						{Name: "final", Service: "web", Command: "inspect", Args: []string{notificationFlag, "--af-journey-v1"}, Timeout: time.Minute},
 					}, Plan{Path: selection})
+					if selection.Expected != nil && !selection.Matched {
+						require.Equal(t, VerdictBlocked, results[1].Verdict)
+						require.Contains(t, results[1].Detail, "earlier service journey")
+					}
 					return results[0], service.calls
 				}
 				save := &PathSelection{Number: number + 1}
