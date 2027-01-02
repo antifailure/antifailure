@@ -23,6 +23,7 @@ import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { locate, snapshotFrom, chosen, type AxNode } from './ax.ts';
+import { childEnvironment } from './childenv.ts';
 import type { Snapshot } from '../workflow.ts';
 import type { AxSurface } from './surface.ts';
 
@@ -297,6 +298,25 @@ async function findPid(name: string): Promise<number | undefined> {
   return (await apps()).find((a) => a.name === name)?.pid;
 }
 
+/** launchBundle starts an application bundle.
+ *
+ *  `open` rather than exec'ing the binary, so the application is launched the
+ *  way the platform launches one: a real process with a dock entry, an
+ *  activation policy and a window server connection. A binary started directly
+ *  from the bundle gets none of those and draws nothing.
+ *
+ *  `open` hands its own environment on to the application it starts, so it gets
+ *  the same short list of names as every other program under test. */
+export function launchBundle(
+  bundlePath: string,
+  parent: Readonly<Record<string, string | undefined>> = process.env,
+): ChildProcess {
+  return spawn('open', ['-a', bundlePath], {
+    stdio: 'ignore',
+    env: childEnvironment(parent, undefined, [], { gui: true }),
+  });
+}
+
 /** openMac launches or attaches to a macOS application and returns a surface.
  *
  * The trust check is first and is fatal, because every later symptom of a
@@ -325,11 +345,7 @@ export async function openMac(target: MacTarget): Promise<AxSurface> {
 
   let launched: ChildProcess | undefined;
   if (target.bundlePath) {
-    // `open` rather than exec'ing the binary, so the application is launched
-    // the way the platform launches one: a real process with a dock entry, an
-    // activation policy and a window server connection. A binary started
-    // directly from the bundle gets none of those and draws nothing.
-    launched = spawn('open', ['-a', target.bundlePath], { stdio: 'ignore' });
+    launched = launchBundle(target.bundlePath);
   }
 
   const deadline = Date.now() + (target.readyTimeoutMs ?? DEFAULT_READY_MS);
