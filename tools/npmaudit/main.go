@@ -48,6 +48,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 	"gopkg.in/yaml.v3"
 )
 
@@ -585,7 +586,7 @@ func decideAt(findings []*finding, locked, unlocked []string, pol *policy, out i
 
 	for _, k := range uncovered {
 		f := seen[k]
-		report("ADVISORY   %s  %s  %s  in %s\n", k.id, k.pkg, f.Severity, strings.Join(sortedSet(projects[k]), ", "))
+		report("ADVISORY   %s  %s  %s  in %s\n", k.id, k.pkg, f.Severity, strings.Join(mapkeys.Sorted(projects[k]), ", "))
 		if f.Title != "" {
 			report("           %s\n", f.Title)
 		}
@@ -621,13 +622,4 @@ func decideAt(findings []*finding, locked, unlocked []string, pol *policy, out i
 		return errors.New(strings.Join(problems, "\n  "))
 	}
 	return nil
-}
-
-func sortedSet(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

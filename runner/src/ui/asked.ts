@@ -63,7 +63,18 @@ export function same(s: string): string {
  *  "90d" and "30d" are two buttons. */
 const ERRORS: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'raw_error']);
 /** THROWN are the errors that come from a place in the code. */
-const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
+export const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
+/** NUMBERED is a number that names what went wrong. A 404 is another error than a 500, while
+ *  the number of an order is only which one it was. */
+const NUMBERED = /\b(?:HTTP|status|error|code)\b[\s:=#(]*(?:code\b[\s:=#(]*)?\d+/gi;
+/** oneError is equal for two pages that have one error: the same words with the numbers and
+ *  ids left out, thrown at the same place and reached the same way. It is undefined for one
+ *  whose place is not known each time, because the same words alone are not the same error. */
+export function oneError(all: readonly Met[], seed: string): string | undefined {
+  const { o, condition } = all[0]!; const spots = all.map((m) => m.o.spot);
+  if (!THROWN.has(o.kind) || spots.includes(undefined)) return undefined;
+  return hash(seed, JSON.stringify([o.kind, condition ?? '', same(o.control ?? ''), o.control?.match(NUMBERED) ?? [], [...new Set(spots)].sort()]));
+}
 const REQUESTS: ReadonlySet<string> = new Set(['server_error', 'request_storm']);
 /** file is the address of a file without the server and the hash of what is in it. */
 const file = (s: string): string => s.replace(/https?:\/\/[^\s/)"']+/g, '').replace(/([-._/])(?:(?=\w*[a-f])(?=\w*\d)[0-9a-f]{8,}|(?=\w+[A-Z])(?=\w*[a-z])\w{8,})(?=[-./])/g, '$1#');

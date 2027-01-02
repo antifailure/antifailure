@@ -396,7 +396,7 @@ describe("publishing, restoring, and closing the editor", () => {
   });
 
   it("edit then restore: flush acknowledges the draft before loading restored content", async () => {
-    const { autosave, calls, accept } = setup(page("Current"), 8);
+    const { autosave, accept } = setup(page("Current"), 8);
     autosave.edit(page("Unpublished"));
     autosave.suspend();
     const flushed = autosave.flush();

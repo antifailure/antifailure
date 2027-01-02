@@ -1,6 +1,7 @@
 "use client";
 
 import { runKindWord, wordFor } from "@/lib/tone";
+import { saidWrong } from "@/lib/action-error";
 import { Fragment, Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { bytes, when } from "@/lib/format";
@@ -643,7 +644,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
                   setAsked(`Asked GitHub to run ${kind} against ${chosen}.`);
                   onStarted();
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "That did not work.");
+                  setError(saidWrong(err));
                 } finally {
                   setBusy(false);
                 }

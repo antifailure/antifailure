@@ -43,6 +43,10 @@ func TestRestoreJobs_ClampsToOneAndFour(t *testing.T) {
 
 func fakeTools(t *testing.T, dumpScript, restoreScript string) string {
 	t.Helper()
+	// A real installation outside PATH must not win over the test tools.
+	previous := searchDirs
+	searchDirs = nil
+	t.Cleanup(func() { searchDirs = previous })
 	dir := t.TempDir()
 	bindir := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bindir, 0o755); err != nil {

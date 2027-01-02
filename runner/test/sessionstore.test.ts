@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySessionBundle, type SessionTarget } from '../src/sessionstore.ts';
+import { applySessionBundle } from '../src/sessionstore.ts';
 import type { SessionBundle, SessionItem } from '../src/inbox.ts';
 
 /** Creates a fake SessionTarget that records calls. */
@@ -306,14 +306,7 @@ test('canary: error messages never contain token values', async () => {
     },
   );
 
-  // Empty items list with canary tokens in bundle.
-  const bundleEmpty = localStorageBundle([
-    item('local_storage', 'access-token', 'TOKEN-CANARY-ACCESS'),
-    item('local_storage', 'refresh-token', 'TOKEN-CANARY-REFRESH'),
-  ]);
-  // Note: the bundle has items but they are filtered by kind, so this actually
-  // has valid local_storage items. To test empty, we need a bundle with only
-  // cookie items but storage type local_storage.
+  // Cookie items leave no local storage items after filtering.
   const bundleMismatched: SessionBundle = {
     storage: 'local_storage',
     items: [

@@ -46,12 +46,14 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/nextbuild"
 )
 
 // exempt admits an animation that has earned its loop. The key is the selector
@@ -111,7 +113,7 @@ func run(root string) (int, string) {
 
 		// Which classes actually land on an element, gathered before the
 		// stylesheet is judged, because a rule existing is not an element
-		// carrying it. See usedClasses for what this prevents.
+		// carrying it.
 		used := map[string]bool{}
 		for _, f := range s.html {
 			body, err := os.ReadFile(f)
@@ -119,8 +121,7 @@ func run(root string) (int, string) {
 				continue
 			}
 			files++
-			collectClasses(string(body), used)
-			n, found := scanHTML(s.name, rel(root, f), string(body))
+			n, found := scanHTML(s.name, nextbuild.Rel(root, f), string(body), used)
 			elements += n
 			findings = append(findings, found...)
 		}
@@ -131,12 +132,12 @@ func run(root string) (int, string) {
 				continue
 			}
 			files++
-			findings = append(findings, scanCSS(s.name, rel(root, f), string(body), vars, used)...)
+			findings = append(findings, scanCSS(s.name, nextbuild.Rel(root, f), string(body), vars, used)...)
 		}
 	}
 
 	sort.Strings(findings)
-	findings = dedupe(findings)
+	findings = slices.Compact(findings)
 
 	if len(findings) > 0 {
 		var b strings.Builder
@@ -174,69 +175,16 @@ func run(root string) (int, string) {
 // gate, because it is quoted.
 func discover(root string) ([]builtSite, string) {
 	var sites []builtSite
-	for _, app := range nextApps(root) {
+	for _, app := range nextbuild.Apps(root) {
 		s := builtSite{name: app}
 		s.css, _ = filepath.Glob(filepath.Join(root, app, ".next", "static", "chunks", "*.css"))
-		s.html = prerendered(filepath.Join(root, app, ".next", "server", "app"))
+		s.html = nextbuild.Prerendered(filepath.Join(root, app, ".next", "server", "app"))
 		if len(s.css) == 0 && len(s.html) == 0 {
 			return nil, app
 		}
 		sites = append(sites, s)
 	}
 	return sites, ""
-}
-
-// nextApps names every Next application in the tree, by looking for the config
-// file that makes one, rather than by holding a list.
-//
-// A list was the actual defect. This read `[]string{"www", "console"}` while
-// the console was not built when it ran, so the console was dropped in silence.
-// A hardcoded list has the same shape as that bug even after the silence is
-// fixed: it is a claim about the repository that nothing checks, and the day a
-// third application is added the gate keeps passing and stops meaning
-// anything. Reading the tree cannot go stale.
-func nextApps(root string) []string {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		for _, name := range []string{"next.config.ts", "next.config.js", "next.config.mjs"} {
-			if _, err := os.Stat(filepath.Join(root, e.Name(), name)); err == nil {
-				out = append(out, e.Name())
-				break
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// prerendered returns every .html under dir, at any depth.
-//
-// This was three fixed globs at one, two and three path segments, which was
-// correct for what existed when it was written and silently short by one the
-// moment a page nested deeper. The admin console nests four, as in
-// admin/customers/users/organization, so the fixed list would have walked past
-// the pages and reported a clean run over files it never opened. A walk cannot
-// go out of date when somebody adds a directory.
-func prerendered(dir string) []string {
-	var out []string
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() && strings.HasSuffix(path, ".html") {
-			out = append(out, path)
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
 }
 
 var (
@@ -252,7 +200,6 @@ var (
 
 	varUse = regexp.MustCompile(`var\(\s*(--[a-zA-Z0-9_-]+)\s*[^)]*\)`)
 
-	classAttr  = regexp.MustCompile(`class="([^"]*)"`)
 	styleAttr  = regexp.MustCompile(`style="([^"]*)"`)
 	bannedAnim = regexp.MustCompile(`\banimate-(pulse|ping)\b`)
 
@@ -293,16 +240,6 @@ func unbounded(value string, vars map[string]string) bool {
 		}
 	}
 	return false
-}
-
-// collectClasses records every class that a built page actually puts on an
-// element.
-func collectClasses(html string, into map[string]bool) {
-	for _, m := range classAttr.FindAllStringSubmatch(html, -1) {
-		for _, c := range strings.Fields(m[1]) {
-			into[c] = true
-		}
-	}
 }
 
 // simpleClass returns the class name of a selector that is exactly one class,
@@ -356,13 +293,16 @@ func scanCSS(site, path, css string, vars map[string]string, used map[string]boo
 	return found
 }
 
-func scanHTML(site, path, html string) (int, []string) {
+func scanHTML(site, path, html string, used map[string]bool) (int, []string) {
 	var found []string
 	elements := 0
 
-	for _, m := range classAttr.FindAllStringSubmatch(html, -1) {
+	for attr := range nextbuild.ClassAttrs(html) {
+		for c := range strings.FieldsSeq(attr) {
+			used[c] = true
+		}
 		elements++
-		for _, b := range bannedAnim.FindAllStringSubmatch(m[1], -1) {
+		for _, b := range bannedAnim.FindAllStringSubmatch(attr, -1) {
 			name := "animate-" + b[1]
 			if _, ok := exempt[name]; ok {
 				continue
@@ -435,21 +375,4 @@ func firstWord(s string) string {
 		}
 	}
 	return strings.TrimSpace(s)
-}
-
-func dedupe(in []string) []string {
-	var out []string
-	for i, s := range in {
-		if i == 0 || s != in[i-1] {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func rel(root, path string) string {
-	if r, err := filepath.Rel(root, path); err == nil {
-		return r
-	}
-	return path
 }

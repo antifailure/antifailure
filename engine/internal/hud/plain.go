@@ -3,6 +3,7 @@ package hud
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 
@@ -127,7 +128,7 @@ func (p *Plain) Summary() {
 		types = append(types, fmt.Sprintf("%s=%d", t, n))
 		total += n
 	}
-	sortStrings(types)
+	slices.Sort(types)
 	if _, err := fmt.Fprintf(p.w, "%d further events not shown individually: %s\n",
 		total, strings.Join(types, " ")); err != nil && p.err == nil {
 		p.err = err
@@ -154,14 +155,4 @@ func (p *Plain) Suppressed(t events.Type) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.suppressed[t]
-}
-
-// sortStrings avoids pulling sort into this file's import list twice over; the
-// list is tiny and stability is all that is wanted.
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }

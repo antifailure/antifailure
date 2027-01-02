@@ -341,7 +341,6 @@ describe('reading the sealing keys from the environment', () => {
 
 describe('more than one sealing key open at once', () => {
   const v1only = Keyring.of(K1, 'v1')
-  const v2only = Keyring.of(K2, 'v2')
   const both = Keyring.from([['v1', K1], ['v2', K2]], 'v2')
 
   test('a row sealed under the old key still opens while the new one is current', () => {

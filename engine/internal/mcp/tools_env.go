@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -385,7 +386,7 @@ func groupEnvironments(items []provider.Resource, projectID string) []machineEnv
 		if !item.CreatedAt.IsZero() && (a.oldest.IsZero() || item.CreatedAt.Before(a.oldest)) {
 			a.oldest = item.CreatedAt
 		}
-		if name := item.Labels["service"]; name != "" && !containsString(a.services, name) {
+		if name := item.Labels["service"]; name != "" && !slices.Contains(a.services, name) {
 			a.services = append(a.services, name)
 		}
 		if item.Labels["state"] == "running" {
@@ -1410,7 +1411,7 @@ func sendWebhookEvent(
 			strings.Join(webhook.Names(), ", "))
 	}
 	known := webhook.EventNames(providerName)
-	if !containsString(known, event) {
+	if !slices.Contains(known, event) {
 		return nil, fieldFault(FaultInvalidArgument, "event",
 			"%s has no event by that name here. It has: %s.",
 			providerName, strings.Join(known, ", "))
@@ -1610,15 +1611,6 @@ func describeSetDifference(planned, confirmed []string, noun string) string {
 			clip(strings.Join(missing, ", "), 300))
 	}
 	return strings.TrimSpace(b.String())
-}
-
-func containsString(items []string, want string) bool {
-	for _, s := range items {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
 
 func orNotRecorded(s string) string {

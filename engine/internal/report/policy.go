@@ -97,8 +97,8 @@ type Policy struct {
 	// and a check that was blocked, so nothing was looked at. It is read by
 	// unevaluatedFinding in engine/internal/cli/gate.go, by its near copy in
 	// engine/internal/mcp/tools_explore.go, and by af invariants and af test
-	// through those. Blocked workflows are not counted here: their gap is
-	// WorkflowsUnverified's to report. Defaults to fail, so a run in which
+	// through those. DialogFinding also uses it for a task stopped by a
+	// browser question on its last step. Defaults to fail, so a run in which
 	// nobody looked at the data does not read as a pass.
 	Unevaluated Level
 	// MustHappen is something the manifest says a run must do and this one

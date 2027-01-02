@@ -2083,3 +2083,35 @@ func TestAfCI_ServiceWithoutDatabase(t *testing.T) {
 	require.NotContains(t, profile.Runnable(), change.CheckMasking)
 	require.NotContains(t, profile.Runnable(), change.CheckMigration)
 }
+
+func TestLastDialogBlocksBothCommandsBesideAPass(t *testing.T) {
+	for _, tc := range []struct {
+		cause string
+		level schema.PolicyLevel
+		fail  bool
+	}{
+		{"dialog-blocked", "", true},
+		{"dialog-blocked", schema.PolicyWarn, false},
+		{"dialog-blocked", schema.PolicyIgnore, false},
+		{"runner-failure", "", false},
+	} {
+		t.Run(tc.cause+"/"+string(tc.level), func(t *testing.T) {
+			forTest, forCI := newFakeCopy("app.js"), newFakeCopy("app.js")
+			for _, f := range []*fakeCopy{forTest, forCI} {
+				f.m.Policy = &schema.Policy{Unevaluated: tc.level}
+				f.results[1].Outcome.Verdict = report.VerdictBlocked
+				f.results[1].Outcome.Cause = tc.cause
+			}
+			_, _, testErr := afTest(t, context.Background(), forTest, CheckOptions{})
+			ci, ciErr := afCI(t, context.Background(), forCI)
+			require.Equal(t, report.VerdictBlocked, ci.Run.Workflows[1].Verdict)
+			for _, err := range []error{testErr, ciErr} {
+				if tc.fail {
+					require.Equal(t, aferrors.ExitInterruptedClean, exitOf(err))
+				} else {
+					require.NoError(t, err)
+				}
+			}
+		})
+	}
+}

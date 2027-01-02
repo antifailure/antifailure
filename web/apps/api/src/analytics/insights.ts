@@ -38,6 +38,7 @@
 // it is SUBJECT_DAYS_KEPT rather than an index. A comment beside each says what
 // it costs at what row count, and a test measures the one that matters.
 
+import { asDay } from '../dates.ts'
 import type postgres from 'postgres'
 import { CATALOG, FUNNEL_DEFINITIONS, type FunnelDefinition } from './catalog.ts'
 import { TAKE_ROLLUP_LOCK } from './lock.ts'
@@ -209,7 +210,7 @@ export async function recomputeRetention(
 ): Promise<{ rows: number; completeThrough: string | null }> {
   // The oldest cohort the working set can honestly describe: a Monday, at least
   // RETENTION_WEEKS weeks back, and never older than what has been kept.
-  const oldest = dayString(new Date(today.getTime() - RETENTION_WEEKS * 7 * 86_400_000))
+  const oldest = asDay(new Date(today.getTime() - RETENTION_WEEKS * 7 * 86_400_000))
 
   const rows = await admin.begin(async (tx) => {
     // One writer at a time, for the reason in lock.ts.
@@ -251,7 +252,7 @@ export async function recomputeRetention(
     SELECT max(cohort_week) AS week
     FROM analytics_retention_cohorts
     WHERE subject_kind = 'organization'
-      AND cohort_week < date_trunc('week', ${dayString(today)}::date)::date`
+      AND cohort_week < date_trunc('week', ${asDay(today)}::date)::date`
   const week = complete[0]?.week ?? null
   return { rows, completeThrough: week === null ? null : asDay(week) }
 }
@@ -293,7 +294,7 @@ export async function recomputeFunnels(
     if (from < earliest) earliest = from
     rows += await recomputeOneFunnel(admin, funnel, from, today)
   }
-  return { rows, finalBefore: dayString(earliest) }
+  return { rows, finalBefore: asDay(earliest) }
 }
 
 async function recomputeOneFunnel(
@@ -306,8 +307,8 @@ async function recomputeOneFunnel(
   // Exclusive, and a day past today so an event stamped a few minutes from now
   // by a clock that is slightly fast is still inside the range rather than
   // invisible until tomorrow.
-  const to = dayString(new Date(today.getTime() + 86_400_000))
-  const fromDay = dayString(from)
+  const to = asDay(new Date(today.getTime() + 86_400_000))
+  const fromDay = asDay(from)
 
   const statement = `
     INSERT INTO analytics_funnel_weeks (funnel, entered_week, steps_completed, subjects, computed_at)
@@ -409,7 +410,7 @@ export async function pruneSubjectDays(
   today: Date,
   keepDays: number,
 ): Promise<number> {
-  const cutoff = dayString(new Date(today.getTime() - keepDays * 86_400_000))
+  const cutoff = asDay(new Date(today.getTime() - keepDays * 86_400_000))
   let deleted = 0
   for (let pass = 0; pass < 20; pass += 1) {
     const gone = await admin`
@@ -459,18 +460,10 @@ export function subjectKinds(): readonly string[] {
   return SUBJECT_KINDS
 }
 
-function dayString(at: Date): string {
-  return at.toISOString().slice(0, 10)
-}
-
 /** The Monday on or before a day, in UTC, matching date_trunc('week', ...). */
 function weekStart(at: Date): Date {
   const day = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()))
   // getUTCDay is 0 for Sunday, so Sunday is six days after its Monday.
   const back = (day.getUTCDay() + 6) % 7
   return new Date(day.getTime() - back * 86_400_000)
-}
-
-function asDay(v: Date | string): string {
-  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10)
 }

@@ -19,11 +19,11 @@ INSERT INTO visits VALUES (1, '203.0.113.7:51234');
 INSERT INTO visits VALUES (1, split_part('203.0.113.7:51234', ':', 1)::inet) RETURNING ip;
 ```
 
-This is only right for the short kind of address. The long kind, IPv6, has colons itself, so let your web framework separate address and port.
+Split at the colon only for IPv4. IPv6 addresses contain colons, so use your framework's address parser instead.
 
 ## A list from a proxy
 
-The header `X-Forwarded-For` holds all stations of the way, with commas between them:
+The `X-Forwarded-For` header can contain several addresses separated by commas:
 
 ```sql fails
 INSERT INTO visits VALUES (2, '203.0.113.7, 198.51.100.2');
@@ -33,7 +33,7 @@ INSERT INTO visits VALUES (2, '203.0.113.7, 198.51.100.2');
 INSERT INTO visits VALUES (2, trim(split_part('203.0.113.7, 198.51.100.2', ',', 1))::inet) RETURNING ip;
 ```
 
-A visitor can write anything into this header. So the first entry is good enough for statistics, but not for a rule about who may come in.
+This only shows how to split the text. A visitor can supply a false first entry. Do not use it to decide who gets access.
 
 ## Names are not addresses
 

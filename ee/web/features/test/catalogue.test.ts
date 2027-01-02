@@ -124,6 +124,8 @@ function backticked(section: string): string[] {
 
 describe('the feature catalogue is one answer in four places', () => {
   it('change records are a plan entitlement included with every licence', () => {
+    assert.match(entitlementsTs, /^  merge_rule: \{/m)
+    assert.ok(!FEATURES.some((name: string) => name === 'merge_rule'))
     assert.match(entitlementsTs, /^  change_record: \{/m)
     assert.ok(!FEATURES.some((name: string) => name === 'change_record'))
   })

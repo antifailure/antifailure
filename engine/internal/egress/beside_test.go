@@ -155,3 +155,54 @@ func TestFindings_NewSettingsExcuseNoCall(t *testing.T) {
 		"antifailure.yaml is different in this change. So nobody can tell whether the call is new.")
 	require.Contains(t, got[0].Detail, "The base branch tries 169.254.169.254 too. It still counts")
 }
+
+// The pages can have been opened on the base branch too, and that says the same with
+// less: a call that is known exactly keeps the exact sentence.
+func TestFindingsKeepTheExactReasonWhenThePagesSawTheHostToo(t *testing.T) {
+	call := local.Decision{Host: "old.corp", Port: 80, Method: "GET", Path: "/"}
+	e := &report.Egress{Surprises: []string{"old.corp"}}
+	egress.SeenBefore(e, []string{"old.corp"})
+	got := egress.Findings(e, report.Policy{EgressSurprise: report.LevelFail}, &egress.Beside{Base: []local.Decision{call}, All: []local.Decision{call}})
+	require.Len(t, got, 1)
+	require.Equal(t, report.LevelWarn, got[0].Level)
+	require.Contains(t, got[0].Detail, "The version before this change makes the same calls, so this change did not add them.")
+	require.NotContains(t, got[0].Detail, "The target branch asks for the same")
+}
+
+// What fails whatever the base branch did also fails when its pages asked for the same.
+func TestFindingsStillFailWhenThePagesSawTheHostToo(t *testing.T) {
+	metadata := local.Decision{Host: "169.254.169.254", Port: 80, Method: "GET", Path: "/"}
+	refused := local.Decision{Host: "api.corp", Port: 80, Method: "GET", Path: "/"}
+	letOut := refused
+	letOut.Allowed = true
+	otherPath := refused
+	otherPath.Path = "/upload"
+	for name, c := range map[string]struct {
+		host string
+		b    *egress.Beside
+	}{
+		"a cloud's credentials":             {metadata.Host, &egress.Beside{Base: []local.Decision{metadata}, All: []local.Decision{metadata}}},
+		"a cloud's credentials, no base":    {metadata.Host, nil},
+		"a host that another call reached":  {refused.Host, &egress.Beside{Base: []local.Decision{refused}, All: []local.Decision{refused, letOut}}},
+		"the same, and no call on the base": {refused.Host, &egress.Beside{All: []local.Decision{refused, letOut}}},
+		"another path on the same host":     {refused.Host, &egress.Beside{Base: []local.Decision{refused}, All: []local.Decision{refused, otherPath}}},
+		"a base with the new settings":      {refused.Host, &egress.Beside{Base: []local.Decision{refused}, All: []local.Decision{refused}, Settings: "antifailure.yaml is different"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &report.Egress{Surprises: []string{c.host}}
+			egress.SeenBefore(e, []string{c.host})
+			got := egress.Findings(e, report.Policy{EgressSurprise: report.LevelFail}, c.b)
+			require.Len(t, got, 1)
+			require.Equal(t, report.LevelFail, got[0].Level, got[0].Detail)
+		})
+	}
+}
+
+// Where the base made no call to compare with, what its pages asked for is the evidence.
+func TestFindingsBelieveThePagesWhereNothingElseIsKnown(t *testing.T) {
+	e := &report.Egress{Surprises: []string{"font.corp"}}
+	egress.SeenBefore(e, []string{"font.corp"})
+	got := egress.Findings(e, report.Policy{EgressSurprise: report.LevelFail}, &egress.Beside{All: refusedAt("font.corp")})
+	require.Len(t, got, 1)
+	require.Equal(t, report.LevelWarn, got[0].Level)
+}

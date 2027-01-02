@@ -817,3 +817,15 @@ func freePort(t testing.TB) int {
 	}
 	return port
 }
+
+func TestApplyReportsAllPlanProblemsBeforeConnecting(t *testing.T) {
+	table := masking.Table{Schema: "public", Name: "customers"}
+	plan := masking.Plan{Problems: []masking.Assignment{
+		{Table: table, Column: masking.ColumnInfo{Name: "phone"}, Problem: "missing rule"},
+		{Table: table, Column: masking.ColumnInfo{Name: "name"}, Problem: "unknown transform"},
+	}}
+	result, err := new(masking.Executor).Apply(t.Context(), nil, plan)
+	require.True(t, result.Refused)
+	require.EqualError(t, err, "masking: the plan has 2 problems and will not be run; "+
+		"public.customers.phone: missing rule; public.customers.name: unknown transform")
+}

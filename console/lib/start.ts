@@ -62,8 +62,7 @@ export function destinationFor(choice: Choice | null): "/start" | "/environments
 }
 
 /** The hosted instance, which is what `af login` uses when nothing says
- *  otherwise. The same string as controlplane.DefaultBaseURL in the engine and
- *  as HOSTED on the command line page. */
+ *  otherwise. The same string as controlplane.DefaultBaseURL in the engine. */
 export const HOSTED = "https://app.antifailure.dev";
 
 export const INSTALL = "curl -fsSL https://antifailure.dev/install.sh | sh";
@@ -73,8 +72,9 @@ export const INSTALL = "curl -fsSL https://antifailure.dev/install.sh | sh";
  *  written at length on the command line page: a plain `af login` on a self
  *  hosted plane signs the terminal in to a company you may have no account
  *  with. */
-export function loginCommand(origin: string): string {
-  return origin === HOSTED ? "af login" : `af login --control-plane ${origin}`;
+export function loginCommand(origin: string, scope?: "tokens.manage"): string {
+  const command = scope ? `af login --scope ${scope}` : "af login";
+  return origin === HOSTED ? command : `${command} --control-plane ${origin}`;
 }
 
 /** The hosted MCP endpoint, which is the origin and `/mcp`. The same rule as

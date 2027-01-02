@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { WithRepository } from "@/components/RepositoryPicker";
-import { Fact, Said, saidWrong } from "@/components/exits";
+import { Fact, Said } from "@/components/exits";
 import { useSessionContext } from "@/components/session";
 import { ApiError, mutate, query, useApi } from "@/lib/api";
 import {

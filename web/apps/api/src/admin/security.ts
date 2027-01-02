@@ -62,6 +62,7 @@ import { sql } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { verifyAdminAuditChain, type Db } from '@antifailure/db'
 import { router } from '../trpc.ts'
+import { cursorTime, pageOf } from './pagination.ts'
 import { adminProcedure, adminAudit, type AdminContext } from './trpc.ts'
 import { stepOf } from '../enterprise/deletion.ts'
 
@@ -109,29 +110,6 @@ function safeName(value: string): string {
 }
 
 /**
- * Turns one extra row into a cursor.
- *
- * Copied in shape from router.ts rather than imported, because that one is not
- * exported and reaching into another lane's file for a four line helper is how
- * two lanes end up editing one function. Asking for limit + 1 answers "is there
- * more" without a count query, which on cross-tenant tables is the expensive
- * one.
- */
-function pageOf<Row, Out>(
-  rows: Row[],
-  limit: number,
-  cursorOf: (row: Row) => string,
-  map: (row: Row) => Out,
-): { rows: Out[]; nextCursor: string | null } {
-  const more = rows.length > limit
-  const visible = more ? rows.slice(0, limit) : rows
-  return {
-    rows: visible.map(map),
-    nextCursor: more && visible.length > 0 ? cursorOf(visible[visible.length - 1]!) : null,
-  }
-}
-
-/**
  * A keyset cursor over a timestamp and a tie breaking id.
  *
  * A timestamp alone is not a key: two credentials created in the same
@@ -139,14 +117,7 @@ function pageOf<Row, Out>(
  * ambiguous and rows fall through it. The id is what makes the ordering total.
  */
 function encodeCursor(at: Date | string, id: string): string {
-  // The timestamp as the database printed it, and not through iso(). That
-  // goes by way of a JavaScript date, which holds milliseconds where the
-  // column holds microseconds, so the cursor named an instant just before the
-  // row it was taken from and the next page began after every other row in
-  // that millisecond. The id beside it only decides between timestamps that
-  // are equal, and the cursor's no longer equalled anything. The same change,
-  // for the same reason, as cursorTime in operations.ts.
-  return `${typeof at === 'string' ? at : at.toISOString()}|${id}`
+  return `${cursorTime(at)}|${id}`
 }
 
 function decodeCursor(cursor: string | null | undefined): { at: string; id: string } | null {

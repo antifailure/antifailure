@@ -16,6 +16,7 @@
  *  presence rather than by status code, and no captured byte crosses the
  *  boundary. */
 
+import { joinURL } from './navigate.ts';
 import { DEFAULT_VIEWPORT, Session } from './browser.ts';
 import type { Exploration, Observation } from './explore.ts';
 import type { InboxSource } from './inbox.ts';
@@ -297,7 +298,7 @@ export function objectUrl(baseURL: string, route: string, id: string): string {
   if (!replaced) {
     path = route.replace(/\/+$/, '') + '/' + encoded;
   }
-  return join(baseURL, path);
+  return joinURL(baseURL, path);
 }
 
 /** isDynamicSegment reports whether a path segment is a route parameter in any
@@ -308,11 +309,4 @@ function isDynamicSegment(s: string): boolean {
     s.startsWith(':') ||
     (s.startsWith('[') && s.endsWith(']'))
   );
-}
-
-/** join is url composition that leaves an absolute path alone. The same shape
- *  the other passes use, kept local so the pass does not reach into one. */
-function join(base: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }

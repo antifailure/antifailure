@@ -21,6 +21,9 @@ import (
 // take a page out.
 var plainPages = []string{
 	"README.md",
+	"AGENTS.md",
+	"CONTRIBUTING.md",
+	".github/pull_request_template.md",
 	"docs/src/content/docs/index.md",
 	"docs/src/content/docs/getting-started/quickstart.md",
 	"docs/src/content/docs/getting-started/install.md",

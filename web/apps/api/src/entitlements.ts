@@ -33,6 +33,7 @@
 // enforced and is not is a lie the test refuses to let ship.
 
 import { sql } from 'drizzle-orm'
+import { asDate } from './dates.ts'
 import type { Db } from '@antifailure/db'
 import { PLAN_QUOTAS, DEFAULT_PLAN } from './limits.ts'
 import type { QuotaVerdict } from './limits.ts'
@@ -212,6 +213,15 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   // of which the overrides table already carries. That is the shape of the
   // sales exception this file was written for, and it is also the shape of a
   // customer withdrawing consent, which is what support_access below is.
+  merge_rule: {
+    kind: 'boolean',
+    description: 'Require approval before the Antifailure check passes on GitHub.',
+    byPlan: { free: false, team: true, enterprise: true },
+    enforcedAt: null,
+    enforcedInTheEditionThatHasIt: true,
+    notEnforcedBecause:
+      'The enterprise edition checks this when publishing a pass and recording an approval.',
+  },
   change_record: {
     kind: 'boolean',
     description: 'Keep, search and export the checks on every pull request.',
@@ -336,8 +346,6 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
     enforcedAt: 'admin/customers.ts:supportAccessVerdict',
   },
 }
-
-export type EntitlementKey = string
 
 // ---------------------------------------------------------------------------
 // Resolution
@@ -591,31 +599,6 @@ function coerce(spec: EntitlementSpec, raw: unknown): EntitlementValue | null {
   return null
 }
 
-/**
- * `db.execute` hands back what the driver parsed, and for a `timestamptz` in a
- * raw statement that is a STRING, not a `Date`: `2026-04-14 19:00:00-05`. A
- * field typed `Date` that holds one of those compiles, reads correctly in a log
- * line, and throws the first time anybody calls `.getTime()` on it.
- *
- * So the row type at every such read is `Date | string`, and the union is the
- * load bearing half rather than defensive noise to be tidied away later. A
- * declared `Date` does not fail, it lies: the compiler stops asking, and the
- * error moves to whichever caller first treats the string as a date. The union
- * is what makes the compiler demand this call. `auth/session.ts` reached the
- * same conclusion independently and types `expires_at`, `last_seen_at` and
- * `revoked_at` that way.
- *
- * Found by a test rather than by the compiler or the logs, which is the whole
- * argument for asserting a shape at the boundary instead of trusting the
- * interface that declares it.
- *
- * Exported so `billing-summary.ts` uses this one rather than growing another
- * copy that parses differently.
- */
-export function asDate(v: string | Date): Date {
-  return v instanceof Date ? v : new Date(v)
-}
-
 // ---------------------------------------------------------------------------
 // The verdicts
 //
@@ -797,4 +780,3 @@ export function seatVerdict(
       `member, or change the plan. Nobody was removed.`,
   }
 }
-

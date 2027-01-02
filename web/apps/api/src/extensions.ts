@@ -31,6 +31,8 @@
 // not import anything. That is what keeps the boundary checkable by grep, which
 // is how CI checks it.
 
+import type { Db } from '@antifailure/db'
+import type { LifecycleDeps } from './github/lifecycle.ts'
 import type { Context } from 'hono'
 import type { EndpointLimit } from './limits.ts'
 import { PERMISSIONS, type Permission, type Role } from './permissions.ts'
@@ -53,6 +55,7 @@ interface RouteShape {
 
 /** The signed-in person the server has already checked for a member route. */
 export interface RouteCaller {
+  impersonating: boolean
   sessionId: string
   userId: string
   label: string
@@ -68,7 +71,7 @@ export interface RouteCaller {
  */
 export interface MemberRoute extends RouteShape {
   permission: Permission
-  handler: (c: Context, caller: RouteCaller) => Response | Promise<Response>
+  handler: (c: Context, caller: RouteCaller, lifecycle: LifecycleDeps | null) => Response | Promise<Response>
 }
 
 /**
@@ -180,6 +183,7 @@ export function extensionRoutes(): readonly ExtensionRoute[] {
  *  from an empty server rather than from whatever ran before it. */
 export function clearExtensions(): void {
   extensions.length = 0
+  setMergeRule(null)
 }
 
 // ---------------------------------------------------------------------------
@@ -268,4 +272,18 @@ export async function decideSignIn(
     if (purpose === 'switch') throw error
     return { orgId: attempt.orgId }
   }
+}
+
+/** Null when no rule applies here. 'approved' when one does and nothing waits. */
+export type MergeRule = (db: Db, change: {
+  orgId: string
+  pullRequestId: string
+  headSha: string
+  attempt: number
+}) => Promise<{ role: 'member' | 'admin' | 'owner'; pullRequest: number | null } | 'approved' | null>
+
+export let mergeRule: MergeRule | null = null
+
+export function setMergeRule(next: MergeRule | null): void {
+  mergeRule = next
 }

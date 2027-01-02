@@ -28,22 +28,11 @@
 # by different readers, so it is one variable in render.sh rather than a guess
 # repeated in four places.
 
-def esc: if . == null then "" else (tostring | @html) end;
-def iso: try fromdateiso8601 catch null;
+include "status";
 def rfc: strftime("%Y-%m-%dT%H:%M:%SZ");
-def stamp:
-  (strftime("%b") + " " + (strftime("%d") | sub("^0"; "")) + ", " + strftime("%Y"))
-  + " - " + strftime("%H:%M") + " UTC";
-def plural($n; $one; $many): "\($n) " + (if $n == 1 then $one else $many end);
-def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
-               elif has("ready") and ((.ready | type) == "boolean") then .ready
-               else false end;
-def readingId: if has("id") and ((.id | type) == "string") and (.id | length) > 0 then .id
-               elif has("name") and ((.name | type) == "string") then .name
-               else null end;
 
 ($targets[0]) as $targets
-| ($history[0]) as $history
+| ($history[0] | readingsById) as $byId
 | ($incidents[0]) as $incidents
 | ($now | floor) as $nowS
 | ($targets | map({key: .id, value: .name}) | from_entries) as $names
@@ -53,7 +42,7 @@ def readingId: if has("id") and ((.id | type) == "string") and (.id | length) > 
 # after one, so a component that fails twice with a pass between them is two
 # outages and not one, which is what actually happened.
 | [ $targets[] | .id as $id
-    | ($history | map(select(readingId == $id and (.checked_at | iso) != null)) | sort_by(.checked_at)) as $reads
+    | (($byId[$id] // []) | map(select(._epoch != null))) as $reads
     | ($reads | reduce .[] as $r ({runs: [], open: null};
         if ($r | readingOk)
         then (if .open == null then . else {runs: (.runs + [.open]), open: null} end)

@@ -52,6 +52,32 @@ variables {
   alert_emails       = ["oncall@example.test"]
 }
 
+run "sms_alone_can_receive_alerts" {
+  command = plan
+
+  variables {
+    alert_emails           = []
+    alert_sms_country_code = "1"
+    alert_sms_number       = "2025550100"
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_action_group.pager.sms_receiver) == 1
+    error_message = "An SMS-only pager needs a receiver."
+  }
+}
+
+run "incomplete_sms_without_email_is_rejected" {
+  command = plan
+
+  variables {
+    alert_emails     = []
+    alert_sms_number = "2025550100"
+  }
+
+  expect_failures = [azurerm_monitor_action_group.pager]
+}
+
 run "slow_responses_reads_the_ingress_response_time" {
   command = plan
 

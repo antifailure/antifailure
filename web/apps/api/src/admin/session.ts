@@ -20,18 +20,11 @@
 // broken integration with that provider must not depend on it.
 
 import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
-import { promisify } from 'node:util'
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
 import { appendAdminAudit } from '@antifailure/db'
 import type { AdminRole } from './permissions.ts'
 import { readCookie } from '../auth/session.ts'
-
-const scrypt = promisify(scryptCb) as (
-  password: string,
-  salt: Buffer,
-  keylen: number,
-) => Promise<Buffer>
 
 export const ADMIN_SESSION_COOKIE = 'af_admin_session'
 

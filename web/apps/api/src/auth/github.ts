@@ -20,12 +20,6 @@ export interface GitHubOrg {
   login: string
 }
 
-export interface GitHubInstallation {
-  id: number
-  accountLogin: string
-  accountType: 'Organization' | 'User'
-}
-
 /** One installation as GitHub reports it for a repository, with what that
  *  installation was actually granted rather than what the App asked for. */
 export interface InstalledOn {

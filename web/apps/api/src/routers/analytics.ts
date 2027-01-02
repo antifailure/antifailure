@@ -23,6 +23,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
+import { asDay } from '../dates.ts'
 import { router, orgProcedure, type OrgContext } from '../trpc.ts'
 import {
   CATALOG,
@@ -142,8 +143,8 @@ async function provenanceFor(c: OrgContext, days: number): Promise<Provenance> {
   const state = await c.pool.withoutTenant((db) => freshness(db))
   return {
     windowDays: days,
-    from: dayString(new Date(today.getTime() - (days - 1) * 86_400_000)),
-    to: dayString(today),
+    from: asDay(new Date(today.getTime() - (days - 1) * 86_400_000)),
+    to: asDay(today),
     lastRolledUpAt: state.lastRunAt,
     settledAfter: state.settledAfter,
     recording: c.analytics.enabled,
@@ -208,7 +209,7 @@ export const analyticsRouter = router({
               FUNNEL_DEFINITIONS.map((f) => conversion(db, f.id, RETENTION_WEEKS, today)),
             )
           ).filter((f) => f !== null),
-          cohorts: await retentionGrid(db, today),
+          cohorts: await retentionGrid(db),
           minCohortForARate: MIN_COHORT_FOR_A_RATE,
           windowsKept: ACTIVE_WINDOWS,
         },
@@ -275,7 +276,3 @@ export const analyticsRouter = router({
     }))
   }),
 })
-
-function dayString(at: Date): string {
-  return at.toISOString().slice(0, 10)
-}

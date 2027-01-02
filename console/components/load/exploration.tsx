@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { query } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
@@ -155,7 +156,7 @@ export function Promote({
                   setResult(promotion);
                   if (promotion.slug) onPromoted(promotion.slug);
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "That did not work.");
+                  setError(saidWrong(err));
                 } finally {
                   setBusy(false);
                 }

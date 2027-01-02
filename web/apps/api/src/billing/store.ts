@@ -16,8 +16,8 @@ import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
 import type { Analytics } from '../analytics/record.ts'
-import type { StripeClient } from './stripe.ts'
-import { LIVE_STATUSES, type StripeConfig } from './plans.ts'
+import type { StripeCheckoutState, StripeClient, StripeSubscription } from './stripe.ts'
+import { ENTITLING_STATUSES, LIVE_STATUSES, planForPrice, type StripeConfig } from './plans.ts'
 import { lockBillingCustomer, recomputePlan, resolvePending, writeInvoice, writeSubscription } from './webhook.ts'
 
 export interface BillingCustomer {
@@ -159,6 +159,42 @@ export async function readBillingState(db: Db, orgId: string): Promise<BillingSt
   }
 }
 
+/** Fill a missing row only. A webhook that got here first, including a
+ * cancellation, takes precedence over the checkout snapshot. */
+export async function recoverCheckout(
+  db: Db,
+  clock: Clock,
+  config: StripeConfig,
+  orgId: string,
+  session: StripeCheckoutState,
+  subscription: StripeSubscription,
+  analytics: Analytics,
+): Promise<boolean> {
+  if (
+    session.status !== 'complete' || !session.attemptId ||
+    session.subscriptionId !== subscription.id || session.customerId !== subscription.customerId ||
+    !ENTITLING_STATUSES.includes(subscription.status) || !planForPrice(config, subscription.priceId)
+  ) return false
+
+  // Take the same lock as writeSubscription before checking for a racing
+  // delivery. Recheck ownership and terms after both network reads.
+  await db.execute(sql`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`)
+  const match = await db.execute(sql`
+    SELECT 1 FROM billing_checkout_attempts a
+    JOIN billing_customers c USING (org_id, stripe_customer_id)
+    WHERE a.org_id = ${orgId}::uuid AND a.attempt_id::text = ${session.attemptId}
+      AND a.stripe_session_id = ${session.id} AND a.stripe_customer_id = ${session.customerId}
+      AND a.price_id = ${subscription.priceId}
+      AND NOT EXISTS (
+        SELECT 1 FROM subscriptions
+        WHERE org_id = a.org_id AND stripe_subscription_id = ${subscription.id}
+      )
+    FOR UPDATE OF a`)
+  if (!match.length) return false
+  const written = await writeSubscription(db, clock, config, orgId, subscription, clock.now(), analytics)
+  return written.outcome === 'applied'
+}
+
 /** What reconciliation found, per subscription it asked about. */
 export interface Reconciliation {
   checked: number
@@ -244,17 +280,21 @@ export async function reconcile(
   // proved this account holds the customer, so a 404 for the page is a page
   // this account cannot take a payment on.
   const recorded = attempt[0]
-  const forgotten = recorded?.stripe_session_id
-    ? await client
-        .getCheckoutSession(recorded.stripe_session_id)
-        .then((session) => session === null)
-        .catch(() => false)
-    : false
+  const session = recorded?.stripe_session_id
+    ? await client.getCheckoutSession(recorded.stripe_session_id).catch(() => undefined)
+    : undefined
+  // The customer listing can lag behind a completed checkout. Only ask
+  // about the subscription named by this organization's recorded page.
+  const missing = !subscriptions.error && session?.status === 'complete' &&
+    session.customerId === customerId && session.attemptId === recorded?.attempt_id &&
+    session.subscriptionId && !subscriptions.list.some((sub) => sub.id === session.subscriptionId)
+    ? await client.getSubscription(session.subscriptionId).catch(() => null)
+    : null
 
   return pool.withTenant({ orgId }, async (db) => {
     const notes: string[] = []
     let changed = 0
-    if (forgotten && recorded && !subscriptions.error) {
+    if (session === null && recorded && !subscriptions.error) {
       // Compare and set on the attempt this read saw, so a checkout that moved
       // on in the meantime is not undone. A fresh attempt with no session is
       // what the next press claims, sweeps and opens.
@@ -284,6 +324,11 @@ export async function reconcile(
       notes.push(`${subscription.id}: ${subscription.status}, ${written.detail}`)
     }
 
+    if (session && missing && await recoverCheckout(db, clock, config, orgId, session, missing, analytics)) {
+      changed += 1
+      notes.push('recovered the subscription from the completed checkout')
+    }
+
     // Invoices too, and for the same reason. A missed invoice.paid delivery is
     // a gap in somebody's billing history, and the only way to notice one is to
     // ask Stripe what it issued.
@@ -300,7 +345,7 @@ export async function reconcile(
     if (!subscriptions.error) {
       notes.push(await recomputePlan(db, clock, orgId, analytics))
     }
-    return { checked: subscriptions.list.length, changed, notes }
+    return { checked: subscriptions.list.length + (missing ? 1 : 0), changed, notes }
   })
 }
 

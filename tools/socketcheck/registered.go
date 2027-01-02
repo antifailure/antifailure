@@ -89,6 +89,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 // notRegistered names a socket that no binary a customer runs puts anything
@@ -739,7 +741,7 @@ func classify(mains []string, l lists, report *Report) []string {
 					"with the reason", dir))
 		}
 	}
-	for _, key := range sortedKeys(l.notShipped) {
+	for _, key := range mapkeys.Sorted(l.notShipped) {
 		if !isMain[key] && coveredBy[key] {
 			report.NotRead = append(report.NotRead, key+", every main package in it: "+l.notShipped[key])
 		}
@@ -749,7 +751,7 @@ func classify(mains []string, l lists, report *Report) []string {
 		if name == "notShipped" {
 			entries = l.notShipped
 		}
-		for _, key := range sortedKeys(entries) {
+		for _, key := range mapkeys.Sorted(entries) {
 			if strings.TrimSpace(entries[key]) == "" {
 				report.Problems = append(report.Problems, fmt.Sprintf(
 					"%s is listed in socketcheck's %s with no reason. Say how it reaches a customer, "+
@@ -769,15 +771,6 @@ func classify(mains []string, l lists, report *Report) []string {
 				"count and the question of whether a socket is filled was not asked")
 	}
 	return binaries
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // checkRegistered asks, of every socket, whether a binary a customer runs puts
@@ -846,7 +839,7 @@ func checkRegistered(root string, report *Report, calls map[string]string, l lis
 		if rerr != nil {
 			return rerr
 		}
-		for _, name := range sortedKeys(addNames) {
+		for _, name := range mapkeys.Sorted(addNames) {
 			socket := addNames[name]
 			sites := found[socket]
 			if len(sites) == 0 {
@@ -911,7 +904,7 @@ func checkRegistered(root string, report *Report, calls map[string]string, l lis
 // found stale because there is nothing for it to go stale against.
 func exemptionProblems(list string, entries map[string]string, sockets map[string]*Socket) []string {
 	var out []string
-	for _, name := range sortedKeys(entries) {
+	for _, name := range mapkeys.Sorted(entries) {
 		if strings.TrimSpace(entries[name]) == "" {
 			out = append(out, fmt.Sprintf(
 				"%s is listed in socketcheck's %s with no reason. An exemption nobody can reread is "+

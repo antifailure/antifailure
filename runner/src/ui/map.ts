@@ -83,7 +83,7 @@ export interface FlowMap {
   readonly untaken?: readonly { readonly state: FlowState; readonly actions: number }[];
   /** more is there when no further place fits on the map and known actions are left.
    *  It takes them, for so many milliseconds at most, and gives the whole map. */
-  readonly more?: (maxMs: number) => Promise<FlowMap>;
+  readonly more?: (maxMs: number, forChanged?: number) => Promise<FlowMap>;
 }
 
 /** template turns the parts of a path that name one record into a stand-in. */
@@ -417,6 +417,8 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
 
   interface Job { readonly state: FlowState; readonly action: Way }
   let queue: Job[] = [];
+  /** missed is every action the time ran out for. Each is asked again when there is more. */
+  let missed: Job[] = [];
   /** known is every action of the places the last level found. */
   const known = (): Job[] => { const all = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
     if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${otherwise(action.name, action.alone ?? action.name)}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
@@ -464,7 +466,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
     for (const d of done) {
       const action = plain(d.action);
       const base = { from: d.state.id, action };
-      if ('late' in d) { untaken.set(d.state, (untaken.get(d.state) ?? 0) + 1); continue; }
+      if ('late' in d) { untaken.set(d.state, (untaken.get(d.state) ?? 0) + 1); missed.push({ state: d.state, action: d.action }); continue; }
       if ('unfilled' in d && d.unfilled) gaps.push(`A field on ${d.state.place} could not be filled in in time, so "${action.name}" was tried without it.`);
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
       if ('lost' in d && d.lost) { transitions.push({ ...base, result: 'failed', detail: LOST }); lost.push({ to: d.lost, name: action.name, from: d.state.place }); continue; }
@@ -480,14 +482,22 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   };
   const rest = () => queue.length > 0 || frontier.length > 0;
   while (rest() && states.size < maxStates) await some();
-  if (!rest()) return whole();
+  // What the time ran out for is asked again in the time the checks leave. It was
+  // dropped, and a change to many pages had no answer while longer walks took that time.
+  const more = async (ms: number, forChanged = 0) => {
+    end = Date.now() + (ms > 0 ? ms : -1); moreMs = Math.max(0, forChanged - Math.max(0, ms));
+    queue = [...missed, ...queue]; missed = []; untaken.clear();
+    while (rest()) await some();
+    return whole();
+  };
+  if (!rest()) return missed.length > 0 ? { ...whole(), more } : whole();
   // With every place taken, what is left to find is where the other actions lead. The
   // pages are waiting to be checked, and that comes first. Only what leads on from a
   // page of the change is still asked, because that says which pages are near it.
   const wanted = new Set(o.wanted?.([...states.values()]).map((s) => s.id));
   if (wanted.size > 0) { queue.push(...known()); await some(wanted); }
   moreMs = 0;
-  return { ...whole(), more: async (ms) => { end = ms > 0 ? Date.now() + ms : 0; while (rest()) await some(); return whole(); } };
+  return { ...whole(), more };
 
   function whole(): FlowMap {
   const missing = [...gaps];

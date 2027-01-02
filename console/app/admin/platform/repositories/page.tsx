@@ -29,7 +29,6 @@ import {
   usePullRequests,
   useRepositories,
   useRepository,
-  type AdminGeneration,
   type AdminPullRequest,
   type AdminRepository,
 } from "@/lib/admin-platform";

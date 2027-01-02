@@ -5,8 +5,8 @@ message: zero-length delimited identifier at or near "%s"
 kind: query
 related: column-does-not-exist, unterminated-quoted-string, syntax-error-at-or-near
 ---
-**`""` is an empty name, and names cannot be empty. For an empty text write two single quotes: `''`.** In Postgres
-double quotes are only for names of tables and columns.
+**Two double quotes (`""`) mean an empty name, which Postgres rejects. Use two single quotes (`''`) for empty text.**
+That finds Ada, but not Grace. To include missing phone numbers too, also test for `NULL`.
 
 ```sql setup
 CREATE TABLE users (id integer PRIMARY KEY, name text, phone text);

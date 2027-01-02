@@ -67,6 +67,9 @@ func (r Run) because(answer readiness) string {
 		}
 		return r.Headline()
 	case notReady:
+		if r.ReplayCommand != "" && r.ReplaySummary != "" {
+			return prose(r.ReplaySummary)
+		}
 		var parts []string
 		if n := len(r.workflowsWith(VerdictFail)); n > 0 {
 			parts = append(parts, plural(n, "task", "tasks")+" failed")

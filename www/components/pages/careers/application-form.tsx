@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { controlPlaneUrl } from "@/lib/control-plane-routes";
 import { cn } from "@/utils/cn";
+import { applicationError, RETRY } from "./application-error";
 
 import {
   Checkbox,
@@ -58,9 +59,7 @@ import {
  * round trip. It still enforces exactly those constraints and still focuses
  * that control; constraintProblems in form-kit reads the same validity the
  * bubble did and writes the sentence under the field in the page's own type.
- * Everything the browser cannot check, which is the work link's scheme beyond
- * being a URL, the hidden field, the rate limit and a refused write, still
- * renders in the alert above the button, in the control plane's own words.
+ * Server validation errors appear above the button in the server's own words.
  *
  * tools/sitesmoke reads two sentences out of this file, "Application
  * received." and "Try it again", and drives this form on the deployed site by
@@ -91,10 +90,10 @@ type State =
 const MESSAGES: Record<string, ConstraintMessages> = {
   role: { valueMissing: "Choose a role." },
   name: { valueMissing: "Enter your name." },
-  email: { valueMissing: "Enter your email.", typeMismatch: "Enter a valid email address." },
+  email: { valueMissing: "Enter your email.", typeMismatch: "Check your email address. It should look like name@example.com." },
   projectUrl: { typeMismatch: "Use a full link that starts with https://" },
   why: { valueMissing: "Tell us what you have built or grown, and why this role." },
-  compensation: { valueMissing: "Confirm you have read the compensation terms." },
+  compensation: { valueMissing: "Check the box to confirm you understand the pay and equity terms." },
 };
 
 const ApplicationForm = () => {
@@ -194,29 +193,13 @@ const ApplicationForm = () => {
     } catch {
       setState({
         kind: "failed",
-        message:
-          "We could not connect. Check your connection and try again. Your answers are saved on this page.",
+        message: `Check your connection. We couldn’t confirm your application. ${RETRY}`,
       });
       return;
     }
 
-    if (response.status === 429) {
-      setState({ kind: "failed", message: "Please wait a minute before trying again." });
-      return;
-    }
-
     if (!response.ok) {
-      // The server's own sentence when it gave one: its refusals name the
-      // field to fix, and a generic message here would hide that.
-      let message = "We could not submit your application. Please try again in a moment.";
-      try {
-        const body = (await response.json()) as { error?: unknown };
-        if (typeof body.error === "string" && body.error) message = body.error;
-      } catch {
-        // Keep the default. A body that is not JSON says nothing the status
-        // has not already said.
-      }
-      setState({ kind: "failed", message });
+      setState({ kind: "failed", message: await applicationError(response) });
       return;
     }
 
@@ -235,8 +218,7 @@ const ApplicationForm = () => {
     ) {
       setState({
         kind: "failed",
-        message:
-          "We could not confirm your application. Please try again. Your answers are saved, and retrying will not create a duplicate.",
+        message: `We couldn’t tell if your application went through. ${RETRY}`,
       });
       return;
     }
@@ -250,10 +232,10 @@ const ApplicationForm = () => {
           Application received.
         </h3>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
-          Thank you for applying. We will review your work privately. Keep the reference below if you want to contact us about your application.
+          Thanks for applying. We’ve saved your application.
         </p>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
-          Keep this reference if you need to ask us to remove it.
+          Save this reference. Include it if you contact us about your application or ask us to delete it.
         </p>
         <p className="mt-2 font-mono text-sm leading-6 break-all text-[#0c0d0d]">{state.reference}</p>
       </div>
@@ -374,8 +356,8 @@ const ApplicationForm = () => {
 
       <div className="col-span-full mt-2 flex items-end justify-between gap-6 sm:flex-col sm:items-stretch sm:gap-4">
         <p className="max-w-[300px] text-sm leading-[1.5] tracking-tight text-gray-new-30 sm:max-w-full">
-          Read by a person, never sold or added to a newsletter. Removed after 180 days, and
-          described in our{" "}
+          We never sell your details or sign you up for a newsletter.
+          We delete your application during the next cleanup after 180 days, even if it’s unread. See our{" "}
           <a className={inlineLinkClassName} href="/privacy">
             privacy policy
           </a>
@@ -389,13 +371,13 @@ const ApplicationForm = () => {
           {/* The label says what is happening. There is no spinner: a disabled
               control with a changed label carries the same state without
               animating. */}
-          {sending ? "Recording it" : state.kind === "failed" ? "Try it again" : "Send application"}
+          {sending ? "Sending application" : state.kind === "failed" ? "Try it again" : "Send application"}
         </button>
       </div>
 
       <noscript>
         <p className="col-span-full text-sm leading-6 tracking-tight text-[#b3261a]">
-          Enable JavaScript in your browser to submit this form.
+          Turn on JavaScript in your browser to send your application.
         </p>
       </noscript>
     </form>

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -74,7 +75,7 @@ func (s Store) ImportIncident(ctx context.Context, next Incident) error {
 		if reason == "capture_pending" || reason == "unfinished_operations" {
 			continue
 		}
-		if !contains(next.Issues, reason) {
+		if !slices.Contains(next.Issues, reason) {
 			return fmt.Errorf("late capture removed an unresolved issue")
 		}
 	}
@@ -97,7 +98,7 @@ func (s Store) CheckIncidentActive(id string) error {
 		if entry.Error != "" || Decode(entry.Value, &record) != nil {
 			return fmt.Errorf("repair retirement %s before importing evidence", entry.ID)
 		}
-		if contains(record.Incidents, id) {
+		if slices.Contains(record.Incidents, id) {
 			return fmt.Errorf("incident is retired; capture a new run")
 		}
 	}
@@ -105,12 +106,4 @@ func (s Store) CheckIncidentActive(id string) error {
 }
 func fills(old, newer json.RawMessage) bool {
 	return len(old) == 0 || string(old) == "null" || Equal(old, newer)
-}
-func contains(values []string, value string) bool {
-	for _, v := range values {
-		if v == value {
-			return true
-		}
-	}
-	return false
 }

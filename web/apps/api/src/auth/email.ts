@@ -14,7 +14,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
-import type { Mailer } from './mail.ts'
+import { escapeHtml, type Mailer } from './mail.ts'
 import { safeRedirect } from './signin.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
 
@@ -228,12 +228,4 @@ function bodyHtml(product: string, link: string): string {
     '<p>It works once and expires in 15 minutes.</p>',
     '<p>If you did not ask for it, nothing has happened and you can ignore this.</p>',
   ].join('\n')
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/emulator"
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 // Container is a running emulator, addressed the way the sidecar addresses it.
@@ -51,7 +52,7 @@ func StartAWS(port int) (*Container, error) {
 	}
 	// Sorted, so that the command this runs is the same command twice and a
 	// failure can be reproduced from the log by hand.
-	for _, k := range sortedKeys(spec.Env) {
+	for _, k := range mapkeys.Sorted(spec.Env) {
 		args = append(args, "-e", k+"="+spec.Env[k])
 	}
 	args = append(args, spec.Image)
@@ -172,19 +173,6 @@ func parseSize(s string) int64 {
 		return int64(n * u.scale)
 	}
 	return 0
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j] < out[j-1]; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
-	return out
 }
 
 // DockerAvailable reports whether there is a daemon to talk to.

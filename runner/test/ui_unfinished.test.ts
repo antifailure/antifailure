@@ -112,7 +112,9 @@ test('a defect on a changed page whose second try had no time is reported, and t
 })
 
 // History called an old error repaired when its button had only not been pressed.
-test('a page with buttons the map had no time for is not inspected, and only the changed ones are unfinished', { timeout: 300_000 }, async () => {
+// A change to many pages had no answer, because the map may use a part of the time only. The
+// walks that no answer needs had the rest.
+test('what the map had no time for is asked again in the time that is left, on the pages of the change only', { timeout: 300_000 }, async () => {
   const run = async (hold: number, changed: string[], maxMs = 80_000, moreMs = 0) => {
     let loads = 0
     const server = createServer((q, r) => {
@@ -127,13 +129,50 @@ test('a page with buttons the map had no time for is not inspected, and only the
   }
   assert.deepEqual((await run(0, ['/b'])).inspected, ['/a', '/b'], 'the control: with time for the map both are')
   const got = await run(26_000, ['/b'])
-  assert.deepEqual(got.inspected, [], got.missing)
-  assert.match(got.missing, /The time ran out with 2 known actions never taken/)
-  assert.match(got.missing, /^The time ran out before the map had taken 1 known action on the changed pages, starting with \/b/m)
+  assert.deepEqual(got.inspected, ['/b'], got.missing)
+  assert.match(got.missing, /The time ran out with 1 known action never taken/)
+  assert.doesNotMatch(got.missing, /before the map had taken/)
+  const never = await run(0, ['/b'], 1, 1)
+  assert.deepEqual(never.inspected, [], never.missing)
+  assert.match(never.missing, /^The time ran out before the map had taken 1 known action on the changed pages, starting with \/b/m)
   const longer = await run(0, ['/b'], 1, 120_000)
   assert.deepEqual(longer.inspected, ['/b'], longer.missing)
   assert.match(longer.missing, /The time ran out with 1 known action never taken/)
   assert.doesNotMatch(longer.missing, /The time ran out before|Did not finish/)
+})
+
+/** Inspects pages of which some are slow. `wait` is told the address and how often it was asked for. */
+async function slowly(pages: ReadonlyMap<string, string>, wait: (url: string, load: number) => number, doc: { startPaths: string[]; changed: string[]; maxMs: number; maxPages?: number }) {
+  const loads = new Map<string, number>()
+  const server = createServer((q, r) => {
+    const url = q.url ?? ''; const load = (loads.get(url) ?? 0) + 1; loads.set(url, load)
+    const page = pages.get(url); setTimeout(() => { r.writeHead(page ? 200 : 404, { 'content-type': 'text/html' }); r.end(page ?? NONE) }, wait(url, load))
+  })
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  try {
+    const got = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], ...doc } })
+    return { inspected: [...got.inspected].sort(), missing: got.missing.join('\n') }
+  } finally { server.closeAllConnections(); server.close() }
+}
+
+// The list of pages to check was made before the map was finished. A page of the change that
+// was found later stood in the report as seen, and nothing had checked it.
+test('a changed page that the map finds late is checked as well, or named', { timeout: 300_000 }, async () => {
+  const pages = new Map([['/a', shell(PROFILE.replace('Home', 'Page /a').replace('</h2>', '</h2><p><a href="/c">Orders</a></p>'))], ['/c', shell('<h1>Orders</h1><p>No orders yet.</p>')]])
+  const hold = (url: string, load: number) => (url === '/a' && load === 2 ? 26_000 : 0)
+  const doc = { startPaths: ['/a'], changed: ['/a', '/c'], maxMs: 80_000 }
+  const [got, full] = await Promise.all([slowly(pages, hold, doc), slowly(pages, hold, { ...doc, maxPages: 2 })])
+  assert.ok(got.inspected.includes('/c'), `${got.inspected} ${got.missing}`)
+  assert.ok(!full.inspected.includes('/c'), 'the control: there is no place for it')
+  assert.match(full.missing, /^1 changed state was found late and not inspected, because the limit is 2: \/c/m)
+})
+
+test('the other pages do not use up the time a changed page still needs', { timeout: 300_000 }, async () => {
+  const hold = (url: string, load: number) => (url === '/b' && load === 2 ? 28_000 : url === '/a' && load > 2 ? 12_000 : 0)
+  const got = await slowly(TWO, hold, { startPaths: ['/a', '/b'], changed: ['/b'], maxMs: 88_000 })
+  assert.match(got.missing, /Did not finish .*\/a: the time for it ran out|The time ran out before \d+ of \d+ checks, starting with \/a/, 'the control: the other page filled its time')
+  assert.doesNotMatch(got.missing, /before the map had taken/)
+  assert.ok(got.inspected.includes('/b'), got.missing)
 })
 
 test('the first check left for another page is its short look, and it is said', { timeout: 200_000 }, async () => {

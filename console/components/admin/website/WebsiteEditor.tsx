@@ -6,7 +6,7 @@ import {
   HOME_LEAD_SECTION,
   authoredPage, pageBlockPrefix, projectWebsiteDocument, referencedAssets, resetStyleOverride, setFieldOverride, sitePageSlug, stableStringify, validatePreviewMessage, validateWebsiteDocument,
   type FieldDefinition, type FieldValue, type MediaReference, type WebsiteDocument,
-  type WebsiteManifest, type CustomSectionKind, type CustomSectionGroup, type SectionDefinition,
+  type WebsiteManifest, type CustomSectionKind, type CustomSectionGroup,
 } from "@antifailure/website";
 import { adminMutate, operatorMay, useAdminContext } from "@/lib/admin";
 import { query, useApi } from "@/lib/api";

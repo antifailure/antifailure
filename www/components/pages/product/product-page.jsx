@@ -12,7 +12,7 @@ const [CAUGHT] = QUOTE.split(/(?<=\.)\s/);
 const Hero = () => (
   <Top
     title="Try every change on a copy of your app first."
-    lead="Antifailure copies your app, tries your change on the copy and tells you what broke. Your customers never see it."
+    lead="Antifailure tests your change on a separate copy of your app. The report shows what passed, what failed and what it could not check."
     actions={
       <>
         <Go to={LINKS.requestDemo}>Book a demo</Go>
@@ -26,15 +26,15 @@ const Hero = () => (
       <div className="two">
         <Fit
           first
-          title="It starts on GitHub."
-          text="Share a code change there and the tests start by themselves. There is nothing to remember."
+          title="Open a pull request."
+          text="Once you set up Antifailure on GitHub, opening a pull request starts the tests."
           shot="github"
           alt="A line of code changes. A second line leaves it and passes through a gate before it joins again."
         />
         <Fit
           first
-          title="It ends with one answer."
-          text="One comment on the same page: safe to ship, or what broke and how to see it again."
+          title="Read the results on GitHub."
+          text="A comment on the pull request shows what ran and how to repeat a failure."
           shot="tried"
           alt="A change is tried on the copy of an app."
         />
@@ -46,24 +46,24 @@ const Hero = () => (
 const Copy = () => (
   <Section
     id="architecture"
-    title="The copy works like the real thing."
+    title="What runs on the copy?"
     lead="Your app, your database and your background jobs run together, built from the change you want to ship."
   >
     <Board>
       <div className="two">
         <Fit
           id="production-shape"
-          title="Your real data, with fake names."
-          text="Names, emails and card numbers are replaced. Then the copy is scanned, and one that fails the scan cannot be used."
+          title="Check the copy for personal details."
+          text="Antifailure replaces data according to your rules, then checks a sample. Both the rules and the sample check can miss personal details."
           shot="database"
           alt="Data moving from one database into a copy of it, changing color on the way."
-          more="How names are replaced"
+          more="How personal details are replaced"
           href="/docs/concepts/masking"
         />
         <Fit
           id="containment"
-          title="Nothing gets out."
-          text="Calls to other companies are blocked unless you allow them. No real card is charged. No real email is sent."
+          title="Outside connections are blocked by default."
+          text="Requests to outside services are blocked unless you allow them. Use test accounts for payments and email."
           shot="closed"
           alt="The copy of an app behind closed walls."
           more="How calls are blocked"
@@ -85,21 +85,21 @@ const Tested = () => (
   <Section
     tint
     id="conditions"
-    title="Then it gets used the way your customers use it."
+    title="What can you test?"
     lead="Turn on the checks you need. They all run on the same copy."
   >
     <Board>
       <div className="two">
         <Fit
           id="agents"
-          title="AI agents click around."
-          text="Describe a task in one sentence. An agent does it in a real browser, and you get a video."
+          title="Try a task in a browser."
+          text="Describe a task, like adding a teammate. An AI agent tries it in a browser and records a video."
           shot="pages"
           more="How agents test"
           href={LINKS.agents}
         />
         <Fit
-          title="A crowd shows up."
+          title="Test busy periods."
           text="We send the kind of traffic your real app gets and show you what slows down."
           shot="speed"
           more="How speed is tested"
@@ -109,14 +109,14 @@ const Tested = () => (
       <div className="two">
         <Fit
           id="rehearsal"
-          title="Your database changes."
+          title="Check for database delays."
           text="Some changes make every customer wait while they run. You see which ones, and for how long."
           shot="data"
           more="How data changes are tested"
           href={LINKS.insights}
         />
         <Fit
-          title="Your code gets checked."
+          title="Run your tests and security checks."
           text="Your own tests run. We also look for leaked keys and for users who can see each other’s data."
           shot="code"
           more="What we look for"
@@ -130,14 +130,14 @@ const Tested = () => (
 const Answer = () => (
   <Section
     id="verdicts"
-    title="You always know where you stand."
-    lead="Every change gets one of three answers. When a check could not finish, we say so. We never call it a pass."
+    title="How to read the results."
+    lead="A check that could not finish does not count as a pass."
   >
     <Board>
       <div className="three">
-        <Cell tone="with" mode="Passed" title="Ship it." text="Your checks passed. You can see everything that was tried." />
+        <Cell tone="with" mode="Passed" title="Your checks passed." text="Review what the tests covered before you decide to release the change." />
         <Cell tone="stop" mode="Failed" title="Fix it first." text="Something broke. You see what, and the steps to make it happen again." />
-        <Cell tone="open" mode="Not sure" title="Look again." text="A check could not finish. You see why, so you can run it again." />
+        <Cell tone="open" mode="Not sure" title="Check why the test stopped." text="A check could not finish. You see why, so you can run it again." />
       </div>
     </Board>
   </Section>
@@ -148,20 +148,20 @@ const Agent = () => (
     tint
     id="mcp"
     title="Your coding agent can use it too."
-    lead="It tests its own work and fixes what it broke, before it asks you to look."
+    lead="Ask your coding agent to test a change, read the results and try a fix."
   >
     <Board>
       <div className="two">
         <Fit
-          title="Connect it once."
-          text="Works with Claude Code, Cursor and Codex. After that, just ask: is this change safe to ship?"
+          title="Connect your coding agent."
+          text="In Claude Code, Cursor or Codex, ask: Which checks failed on my change?"
           shot="machine"
           alt="Code changes go into a machine with the Antifailure logo. One is turned away with a cross, the others leave with a check mark."
           more="Connect your agent"
           href={LINKS.mcp}
         />
         <Fit
-          title="You stay in charge."
+          title="Your rules still apply."
           text="Your agent cannot bring back real names, open the network or make a test easier to pass."
           shot="agent"
           alt="An AI agent at a desk, writing code."

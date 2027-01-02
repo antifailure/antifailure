@@ -71,9 +71,10 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/tools/internal/cirun"
 )
 
 // The workflow whose conclusion decides this, named by the file that produced
@@ -171,8 +172,6 @@ type run struct {
 	Conclusion string    `json:"conclusion"`
 	HTMLURL    string    `json:"html_url"`
 	CreatedAt  time.Time `json:"created_at"`
-	Event      string    `json:"event"`
-	HeadBranch string    `json:"head_branch"`
 }
 
 type runList struct {
@@ -254,30 +253,21 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 			"That is not a clean branch, it is an unread one."
 	}
 
-	// Newest first per commit, and sorted here rather than trusted from the
-	// response. The endpoint does return runs newest first today, and a check
-	// whose correctness rests on an ordering nobody promised in writing is a
-	// check that breaks on the day the answer matters. Same reasoning as
-	// tools/cigate, and the same shape.
-	byCommit := map[string][]run{}
+	// Select each commit's newest run without relying on API order.
+	byCommit := map[string]*run{}
 	oldestRun := time.Time{}
-	for _, r := range runs {
+	for i := range runs {
+		r := &runs[i]
 		if r.Path != workflow {
 			continue
 		}
-		byCommit[r.HeadSHA] = append(byCommit[r.HeadSHA], r)
+		prior := byCommit[r.HeadSHA]
+		if prior == nil || cirun.Newer(r.CreatedAt, r.ID, prior.CreatedAt, prior.ID) {
+			byCommit[r.HeadSHA] = r
+		}
 		if oldestRun.IsZero() || r.CreatedAt.Before(oldestRun) {
 			oldestRun = r.CreatedAt
 		}
-	}
-	for sha := range byCommit {
-		rs := byCommit[sha]
-		sort.SliceStable(rs, func(i, j int) bool {
-			if !rs[i].CreatedAt.Equal(rs[j].CreatedAt) {
-				return rs[i].CreatedAt.After(rs[j].CreatedAt)
-			}
-			return rs[i].ID > rs[j].ID
-		})
 	}
 
 	// THE EDGE OF THE PAGE, and the reason this command has a third answer.
@@ -300,16 +290,8 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 
 	for _, c := range commits {
 		f := finding{SHA: c.SHA}
-		rs := byCommit[c.SHA]
+		latest := byCommit[c.SHA]
 		age := now.Sub(c.Commit.Committer.Date)
-
-		// Determine the latest run for this commit (if any) before checking
-		// supersession state, because the current commit's own run does not
-		// count as a "newer" run for itself.
-		var latest *run
-		if len(rs) > 0 {
-			latest = &rs[0]
-		}
 
 		// Handle cancelled runs specially: they pass if a newer commit has
 		// completed success, wait if a newer commit is still running within
@@ -333,19 +315,19 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 			// commits beneath the head carry none. A newer commit that
 			// completed success contains them by ancestry, so it judged them.
 			switch {
-			case len(rs) == 0 && newestSuccessSHA != "":
+			case latest == nil && newestSuccessSHA != "":
 				f.Answer, f.Why = pass, fmt.Sprintf(
 					"no CI run on this commit of its own (it arrived in a push whose run belongs to its head), but a newer commit %s completed successfully and contains it.",
 					newestSuccessSHA[:min(8, len(newestSuccessSHA))])
-			case len(rs) == 0 && unreachable(c):
+			case latest == nil && unreachable(c):
 				f.Answer, f.Why = couldNotLook, fmt.Sprintf(
 					"no run for this commit on the page that was read, and the page does not "+
 						"reach back this far. Ask for more runs or a shorter window.")
-			case len(rs) == 0 && age < grace:
+			case latest == nil && age < grace:
 				f.Answer, f.Why = waiting, fmt.Sprintf(
 					"no CI run yet, and this commit is only %s old, which is inside the %s grace.",
 					short(age), short(grace))
-			case len(rs) == 0:
+			case latest == nil:
 				f.Answer, f.Why = refuse, fmt.Sprintf(
 					"no CI run on this commit at all, %s after it landed. A commit on this branch "+
 						"with no run is a commit nothing ever checked.", short(age))
@@ -354,12 +336,12 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 				switch {
 				case latest.Status != "completed" && age < grace:
 					f.Answer, f.Why = waiting, fmt.Sprintf("CI is %s, %s after the commit landed.",
-						statusWords(latest.Status), short(age))
+						cirun.StatusWords(latest.Status), short(age))
 				case latest.Status != "completed":
 					f.Answer, f.Why = refuse, fmt.Sprintf(
 						"CI is still %s %s after the commit landed, past the %s grace. It has "+
 							"reached no verdict and at this age it is not going to.",
-						statusWords(latest.Status), short(age), short(grace))
+						cirun.StatusWords(latest.Status), short(age), short(grace))
 				default:
 					if why, isVerdict := verdicts[latest.Conclusion]; isVerdict {
 						f.Answer, f.Why = pass, why+"."
@@ -434,19 +416,6 @@ func summary(worst answer, findings []finding) string {
 				"enough to still be earning one (%d of %d).", held, len(findings))
 		}
 		return fmt.Sprintf("every one of the %d commits read on this branch carries a CI verdict.", len(findings))
-	}
-}
-
-// statusWords turns the API's own status into something readable without
-// pretending to know statuses it does not.
-func statusWords(status string) string {
-	switch status {
-	case "queued", "pending", "waiting", "requested":
-		return status + " and has not started"
-	case "in_progress":
-		return "still running"
-	default:
-		return status
 	}
 }
 

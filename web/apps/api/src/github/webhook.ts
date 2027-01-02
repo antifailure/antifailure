@@ -127,9 +127,6 @@ export async function handleDelivery(
   deps: DeliveryDeps,
 ): Promise<WebhookOutcome> {
   const action = typeof payload.action === 'string' ? payload.action : null
-  const installation = payload.installation as
-    | { id?: number; account?: Account; repository_selection?: string }
-    | undefined
 
   switch (event) {
     case 'ping':

@@ -190,6 +190,8 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		// gap, so the answer can be no, and can never be yes.
 		run.Unfinished = append(run.Unfinished[:len(run.Unfinished):len(run.Unfinished)], report.Unfinished{Check: "the_whole_check"})
 	}
+	// It can quote the application, and this answer quotes nothing.
+	run.ReplaySummary = ""
 	said := run.Answer()
 	native := run.Verdict()
 	switch {

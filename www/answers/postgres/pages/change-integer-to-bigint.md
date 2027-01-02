@@ -1,5 +1,5 @@
 ---
-title: Change integer to bigint in Postgres without downtime
+title: Change integer to bigint in Postgres in stages
 description: ALTER COLUMN TYPE bigint rewrites the table and blocks reads. How to move a primary key in eight steps, each with its measured time on 10 million rows.
 change: Change integer to bigint
 compare: bigint-key, bigint-key-safe
@@ -36,6 +36,11 @@ FROM orders_id_seq;
 
 ## The steps that keep the table in use
 
+This example uses a sequence default, not an identity column. The loop assumes a nonempty table
+with positive IDs. Near 2,147,483,647, use `batch::bigint + 10000` for its upper bound so the addition
+does not overflow. Run steps 4 and 5 outside a transaction block: the loop commits each batch and
+`CREATE INDEX CONCURRENTLY` cannot run inside one. Step 8 needs the table to itself.
+
 {{steps bigint-key-safe}}
 
 After step 8 the table has `id` as `bigint` and the old values in `id_old`. Drop `id_old` once you are
@@ -56,6 +61,20 @@ sure. [Dropping a column does not touch the rows](https://www.postgresql.org/doc
 
 If the table is small or you can stop the app for a moment, use the single statement. One million rows
 took {{took bigint-key@1m}} here. Set `lock_timeout` so that it does not sit behind a long query.
+
+## Do the keys match before the swap?
+
+```sql
+SELECT id, id_new
+FROM orders
+WHERE id_new
+      IS DISTINCT FROM id
+LIMIT 10;
+```
+
+Pause before step 8. Expect no rows. Unlike `<>`, this comparison also finds a missing copy.
+A unique index can accept the wrong ID as long as it is unique. If any pair differs, check the
+trigger, correct the copies and run this check again before renaming either column.
 
 ## Find out before you merge
 

@@ -41,11 +41,14 @@ import {
   randomUUID,
   type KeyObject,
 } from 'node:crypto'
+import { sql } from '@antifailure/db'
+import { setMergeRule } from '../src/extensions.ts'
 import { RealRepositoryApi } from '../src/github/api.ts'
 import { FakeRepositoryApi } from '../src/github/fakeapi.ts'
 import { ACTIONS_ISSUER, CALLBACK_AUDIENCE } from '../src/github/oidc.ts'
 import {
   DEFAULT_DEADLINE_MS,
+  republishCurrent,
   FORK_APPROVAL_LABEL,
   sweepGenerations,
   sweepTeardowns,
@@ -430,6 +433,52 @@ describe(
     // -----------------------------------------------------------------------
     // ordering: open then workflow
     // -----------------------------------------------------------------------
+
+    it('only a pass consults the rule and a failed read holds that pass', async () => {
+      const head = sha('test-merge-rule')
+      const deps = { pool: h.pool, clock: h.clock, api, consoleBase: 'https://app.example.test' }
+      let calls = 0
+      setMergeRule(async () => { calls++; return { role: 'admin', pullRequest: null } })
+      try {
+        await deliver('pull_request', pullRequestPayload('opened', 9231, head))
+        const [pr] = await h.admin`SELECT id FROM pull_requests WHERE org_id = ${org.orgId} AND number = 9231`
+        const again = () => republishCurrent(deps, org.orgId, pr!.id)
+        for (const state of GENERATION_STATES.filter(value => value !== 'passed')) {
+          await h.admin`UPDATE pr_generations SET state = ${state} WHERE pull_request_id = ${pr!.id}`
+          await again()
+          const shape = checkShapeFor(state)
+          assert.equal(checkFor(head)?.output.title, shape.title)
+          assert.equal(checkFor(head)?.conclusion, shape.conclusion)
+          assert.equal(checkFor(head)?.status, shape.status)
+        }
+        assert.equal(calls, 0)
+        await h.admin`UPDATE pr_generations SET state = 'passed',
+          verdict = '{"markdown":"### Antifailure: Ready to merge"}' WHERE pull_request_id = ${pr!.id}`
+        await again()
+        assert.ok(calls > 0)
+        assert.equal(checkFor(head)?.conclusion, 'action_required')
+        assert.doesNotMatch(commentFor(9231)!.body, /Ready to merge|check is green/)
+        assert.match(commentFor(9231)!.body, /Waiting for approval/)
+        for (const database of [false, true]) {
+          setMergeRule(async db => {
+            if (database) await db.execute(sql`SELECT 1 / 0`)
+            throw new Error('test failure')
+          })
+          // As on the first publish, when nothing holds the check yet.
+          await h.admin`UPDATE pr_generations SET approval_hold = NULL WHERE pull_request_id = ${pr!.id}`
+          api.checks.find((run) => run.headSha === head)!.conclusion = 'success'
+          await again()
+          assert.equal(checkFor(head)?.output.title, 'The approval rule could not be read')
+          assert.equal(checkFor(head)?.conclusion, 'action_required')
+        }
+        setMergeRule(null)
+        await again()
+        assert.equal(checkFor(head)?.conclusion, 'success')
+        assert.equal(checkFor(head)?.output.title, 'Every check passed')
+      } finally {
+        setMergeRule(null)
+      }
+    })
 
     it('ordering: open then workflow', async () => {
       const head = sha('open-then-workflow')

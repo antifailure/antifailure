@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseReport, segments, type Block } from "./reportblocks.ts";
+import { detailParts, parseReport, segments, type Block } from "./reportblocks.ts";
 
 // ---------------------------------------------------------------------------
 // Inline
@@ -135,4 +135,29 @@ test("web, mail and relative links are still links", () => {
   for (const href of ["https://x.example/a", "http://x.example", "mailto:a@x.example", "/runs?run=1", "#top", "report.md"]) {
     assert.deepEqual(segments(`[t](${href})`), [{ kind: "link", text: "t", href }], href);
   }
+});
+
+test("checkout details keep a task table together without joining the replay steps", () => {
+  const table = ["| Task | Result |", "| --- | --- |", "| checkout | passed |"];
+  const steps = ["1. Press Pay", "2. See confirmation"];
+  assert.deepEqual(detailParts([...table, ...steps]), [table, ...steps]);
+});
+
+test("bold labels show the task name without code delimiters", () => {
+  assert.deepEqual(segments("**How to see `checkout` yourself**"), [
+    { kind: "bold", text: "How to see checkout yourself" },
+  ]);
+});
+
+test("adjacent task and command tables keep their own headers", () => {
+  const tasks = ["| Task | Result |", "| --- | --- |", "| checkout | passed |"];
+  const checks = ["| Check | Result |", "| --- | --- |", "| build | failed |"];
+  assert.deepEqual(detailParts([...tasks, ...checks]), [tasks, checks]);
+});
+
+test("a pipe inside a task detail is not another table column", () => {
+  const md = "| Task | Detail |\n| --- | --- |\n| checkout | paid \\| pending |";
+  assert.deepEqual(parseReport(md), [
+    { kind: "table", header: ["Task", "Detail"], rows: [["checkout", "paid | pending"]] },
+  ]);
 });

@@ -106,6 +106,7 @@
     "test/ui_looks.test.ts": 2.1,
     "test/ui_lost_requests.test.ts": 95,
     "test/ui_map.test.ts": 65,
+    "test/ui_one_error.test.ts": 3,
     "test/ui_opening.test.ts": 81.8,
     "test/ui_outage.test.ts": 122.4,
     "test/ui_patience.test.ts": 82.1,

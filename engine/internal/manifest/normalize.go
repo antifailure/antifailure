@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -279,8 +280,8 @@ func normalizeService(s *schema.Service) {
 	}
 	// Sorting makes the normalized manifest a stable input to the image cache
 	// key, so reordering a list does not force a rebuild.
-	sortStrings(s.Build.AllowHosts)
-	sortStrings(s.DependsOn)
+	slices.Sort(s.Build.AllowHosts)
+	slices.Sort(s.DependsOn)
 }
 
 func normalizeDatabase(m *schema.Manifest) {
@@ -1032,21 +1033,13 @@ func normalizeGitHub(m *schema.Manifest) {
 	if len(g.TeardownOn) == 0 {
 		g.TeardownOn = []string{"close", "merge", "ttl"}
 	}
-	sortStrings(g.TeardownOn)
+	slices.Sort(g.TeardownOn)
 }
 
 func setTrue(p **bool) {
 	if *p == nil {
 		t := true
 		*p = &t
-	}
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
 	}
 }
 

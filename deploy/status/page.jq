@@ -19,9 +19,7 @@
 
 # ---------------------------------------------------------------- formatting
 
-def esc: if . == null then "" else (tostring | @html) end;
-
-def plural($n; $one; $many): "\($n) " + (if $n == 1 then $one else $many end);
+include "status";
 
 # Never round a percentage up. 99.99 becomes 99.9, and only an unbroken run of
 # passing checks is allowed to print 100%. A status page that rounds its way to
@@ -33,12 +31,7 @@ def availability($ok; $total):
     | if ($tenths % 10) == 0 then "\($tenths / 10 | floor)%" else "\($tenths / 10)%" end
   end;
 
-# %-d is a GNU extension and this has to render the same on a BSD userland, so
-# the zero pad comes off with a substitution rather than a format flag.
-def stampDate: strftime("%d %b %Y") | sub("^0"; "");
-def stampTime: strftime("%H:%M");
 def dayKey: strftime("%Y-%m-%d");
-def dayLabel: (. + "T00:00:00Z") | fromdateiso8601 | stampDate;
 
 def humanSecs:
   if . == null then "unknown"
@@ -47,27 +40,6 @@ def humanSecs:
   elif . < 172800 then plural((. / 3600 | round); "hour"; "hours")
   else plural((. / 86400 | round); "day"; "days")
   end;
-
-def iso: try fromdateiso8601 catch null;
-
-# ------------------------------------------------------------- normalisation
-
-# A reading written before components had ids carries `name` where an id
-# belongs and `ready` where `ok` belongs. Both are read here rather than
-# rewritten in the data, because rewriting history to fit a new shape destroys
-# the one thing a status page's history is for.
-#
-# `.ok // .ready` would be a bug and not a shortcut: jq's alternative operator
-# treats `false` as absent, so a reading that recorded a real failure would
-# fall through to the next branch and could be read as passing. has() is the
-# only correct test for a boolean field.
-def readingId: if has("id") and ((.id | type) == "string") and (.id | length) > 0
-               then .id
-               elif has("name") and ((.name | type) == "string") then .name
-               else null end;
-def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
-               elif has("ready") and ((.ready | type) == "boolean") then .ready
-               else false end;
 
 # ------------------------------------------------------------------ the data
 
@@ -83,12 +55,8 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
 | ($now | floor) as $nowS
 | ($stripDays - 1) as $back
 | [range(0; $stripDays) | ($nowS - (($back - .) * 86400)) | dayKey] as $days
-| ($days | last) as $today
 
-| ($history | map(select(readingId != null))) as $rows
-| ($rows | group_by(readingId)
-        | map({key: .[0] | readingId, value: (sort_by(.checked_at))})
-        | from_entries) as $byId
+| ($history | readingsById) as $byId
 | ($daily | group_by(.id)
         | map({key: .[0].id, value: (INDEX(.day))})
         | from_entries) as $dayIndex
@@ -107,19 +75,16 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
 # figure, so the same defect pinned it to its floor and no component could
 # ever read as stale at render time. Consecutive readings of ONE component are
 # one run apart, which is the interval this paragraph is trying to state.
-| ($rows | map(.checked_at | iso) | map(select(. != null)) | unique) as $stamps
-| ([ $byId[] | map(.checked_at | iso) | map(select(. != null)) | unique
+| ([$byId[][] | ._epoch] | max) as $lastSeen
+| ([ $byId[] | map(._epoch | select(. != null)) | unique
      | . as $s | range(1; $s | length) | $s[.] - $s[. - 1] ] | sort) as $gaps
 | (if ($gaps | length) == 0 then null
    else $gaps[(($gaps | length) / 2 | floor)]
    end) as $interval
 | (if $interval == null then null else ([1800, $interval * 3] | max) end) as $staleAfter
-| ($stamps | if length == 0 then null else .[0] end) as $firstSeen
-| ($stamps | if length == 0 then null else .[-1] end) as $lastSeen
 
 # Window eligibility is measured against the ROLLUPS, not against the raw
-# readings, and the difference is a bug rather than a nicety. Raw is pruned to
-# a few weeks, so $firstSeen never reaches back further than that and a check
+# readings. Raw history is pruned to a few weeks, so a check
 # written against it would refuse to print the ninety day figure forever, on a
 # page whose rollups hold a full year. The rollups are the record of how far
 # back this page can see.
@@ -132,8 +97,8 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
     | . as $t
     | ($byId[$t.id] // []) as $reads
     | ($reads | if length == 0 then null else .[-1] end) as $latest
-    | ($latest | if . == null then null else (.checked_at | iso) end) as $latestAt
-    | ($reads | map(select((.checked_at | iso) != null and (.checked_at | iso) > ($nowS - 86400)))) as $day1
+    | $latest._epoch as $latestAt
+    | ($reads | map(select(._epoch != null and ._epoch > ($nowS - 86400)))) as $day1
     | ($day1 | length) as $day1n
     | ($day1 | map(select(readingOk)) | length) as $day1ok
 
@@ -152,35 +117,9 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
                 share: (($roll.checks - $roll.ok) / $roll.checks)}
           end ] as $cells
 
-    | ($cells | map(select(.known))) as $known
-    | ($known | map(.checks) | add // 0) as $allChecks
-    | ($known | map(.ok) | add // 0) as $allOk
-
     | { id: $t.id, name: $t.name, group: $t.group, description: $t.description,
-        url: $t.url, state: $state, latest: $latest, latestAt: $latestAt,
-        cells: $cells, day1n: $day1n, day1ok: $day1ok,
-        allChecks: $allChecks, allOk: $allOk,
-        windows: (
-          ([ (if $day1n > 0 and $recordStart != null and $recordStart <= ($nowS - 86400)
-              then {label: "24h", checks: $day1n, ok: $day1ok, text: availability($day1ok; $day1n)}
-              else empty end),
-             ([ {label: "7d", secs: 604800}, {label: "30d", secs: 2592000}, {label: "90d", secs: 7776000} ][]
-              | . as $w
-              | (($nowS - $w.secs) | dayKey) as $from
-              | ($known | map(select(.day >= $from))) as $in
-              | ($in | map(.checks) | add // 0) as $c
-              | ($in | map(.ok) | add // 0) as $o
-              # A window is only shown once the record actually reaches back
-              # across it. Printing "90 days: 100%" over four days of data is
-              # the specific lie this page exists not to tell.
-              | select($c > 0 and $recordStart != null and $recordStart <= ($nowS - $w.secs))
-              | {label: $w.label, checks: $c, ok: $o, text: availability($o; $c)}) ]) as $w
-          | if ($w | length) > 0 then $w
-            elif $allChecks > 0
-            then [ {label: "since \(($known | first).day | dayLabel)", checks: $allChecks, ok: $allOk,
-                    text: availability($allOk; $allChecks)} ]
-            else [] end)
-      } ] as $components
+        state: $state, latest: $latest, latestAt: $latestAt,
+        cells: $cells, day1ok: $day1ok } ] as $components
 
 # ------------------------------------------------------- the metric series
 #
@@ -225,19 +164,18 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
         | ($nowS - $w.secs) as $from
         | ($w.secs / $slots) as $step
         | ($reads
-            | map(select((.checked_at | iso) != null
-                         and (.checked_at | iso) > $from
+            | map(select(._epoch != null and ._epoch > $from
                          and ((.duration_ms // 0) > 0)))) as $pts
         | ($pts
-            | map(. + {_i: (((((.checked_at | iso) - $from) / $step) | floor)
+            | map(. + {_i: ((((._epoch - $from) / $step) | floor)
                             | if . > ($slots - 1) then $slots - 1 elif . < 0 then 0 else . end)})
             | group_by(._i)
             | map({ i: .[0]._i,
                     v: (((map(.duration_ms) | add) / length) | round),
                     n: length,
-                    at: (map(.checked_at | iso) | max) })
+                    at: (map(._epoch) | max) })
             | sort_by(.i)) as $buckets
-        | { k: $w.k, label: $w.label, secs: $w.secs, from: $from,
+        | { k: $w.k, label: $w.label, from: $from,
             count: ($pts | length),
             buckets: $buckets,
             segs: ($buckets | segments),
@@ -293,11 +231,6 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
 | ($allIncidents | map(select(.type == "maintenance"))) as $maintList
 | ($incidentList | map(select((has("ended_at") | not) or (.ended_at == null)))) as $openIncidents
 | ($maintList | map(select((has("ended_at") | not) or (.ended_at == null)))) as $openMaint
-| ($incidentList
-    | map(select((.started_at | iso) > ($nowS - ($stripDays * 86400))))
-    # Open incidents are rendered in full above the components. Repeating them
-    # here verbatim, on the same screen, is not a second piece of information.
-    | map(select((.ended_at // null) != null))) as $recentIncidents
 
 # ------------------------------------------------------------------ renderer
 
@@ -305,19 +238,7 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
 | ([range(0; 14) | ($nowS - (. * 86400)) | dayKey]) as $pastDays
 | ($allIncidents | map(select((.started_at | iso) > ($nowS - (14 * 86400))))) as $pastWindow
 
-| def esc2: esc;
-
-  def stamp:
-    # "Sep 1, 2026 - 04:12 UTC". Built from parts rather than one format
-    # string, because %-d is a GNU extension and this has to print the same on
-    # a BSD userland.
-    (strftime("%b") + " " + (strftime("%d") | sub("^0"; "")) + ", " + strftime("%Y"))
-    + " - " + strftime("%H:%M") + " UTC";
-
-  def dayStamp:
-    (strftime("%b") + " " + (strftime("%d") | sub("^0"; "")) + ", " + strftime("%Y"));
-
-  def dayStampKey: (. + "T00:00:00Z") | fromdateiso8601 | dayStamp;
+| def dayStampKey: (. + "T00:00:00Z") | fromdateiso8601 | dayStamp;
 
   # Operational, Degraded Performance and an outage word, exactly as a reader
   # of any status page expects them, plus the two states most status pages do
@@ -348,15 +269,15 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
   # blind reader and on a greyscale printout. The cap and the fill proportion
   # are what survive that.
   def bar($d):
-    ($d.day | dayStampKey) as $label
+    ($d.day | dayStampKey) as $barDate
     | if ($d.known | not)
-      then "<i class=\"b b-none\" title=\"\($label): no readings\"></i>"
+      then "<i class=\"b b-none\" title=\"\($barDate): no readings\"></i>"
       elif $d.ok == $d.checks
-      then "<i class=\"b b-up\" title=\"\($label): \(plural($d.checks; "check"; "checks")), all passed\"></i>"
+      then "<i class=\"b b-up\" title=\"\($barDate): \(plural($d.checks; "check"; "checks")), all passed\"></i>"
       elif $d.ok == 0
-      then "<i class=\"b b-out\" title=\"\($label): every one of \(plural($d.checks; "check"; "checks")) failed\"></i>"
+      then "<i class=\"b b-out\" title=\"\($barDate): every one of \(plural($d.checks; "check"; "checks")) failed\"></i>"
       else ((($d.share * 100) | floor) | if . < 8 then 8 elif . > 92 then 92 else . end) as $h
-        | "<i class=\"b b-part\" title=\"\($label): \($d.checks - $d.ok) of \(plural($d.checks; "check"; "checks")) failed\"><s style=\"height:\($h)%\"></s></i>"
+        | "<i class=\"b b-part\" title=\"\($barDate): \($d.checks - $d.ok) of \(plural($d.checks; "check"; "checks")) failed\"><s style=\"height:\($h)%\"></s></i>"
       end;
 
   def chart($c; $s):
@@ -394,8 +315,11 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
         + "<p class=\"ts\">\(.at | iso | stamp | esc)</p></div>") | join(""))
     + "</div>";
 
+  def affectedNames:
+    map(. as $id | ($components | map(select(.id == $id)) | .[0].name) // $id);
+
   def banner($i):
-    ($i.components | map(. as $id | ($components | map(select(.id == $id)) | .[0].name) // $id)) as $names
+    ($i.components | affectedNames) as $names
     | (if $i.type == "maintenance" then "maint"
        elif ($i.severity // "") == "critical" then "crit"
        elif ($i.severity // "") == "major" then "major"
@@ -868,7 +792,7 @@ footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--rule);
        then "<p class=\"none\">No incidents reported\(if $d == $lastDay then " today" else "" end).</p>"
        else ($on | map(
            . as $i
-           | ($i.components | map(. as $id | ($components | map(select(.id == $id)) | .[0].name) // $id)) as $names
+           | ($i.components | affectedNames) as $names
            | "<div class=\"pinc\"><p class=\"pinc-t\(if $i.type == "maintenance" then " t-maint" else "" end)\">\($i.title | esc)</p>"
            + "<p class=\"pinc-m\">\(if $i.type == "maintenance" then "Maintenance" else "\($i.severity // "incident" | esc) incident" end)"
            + " affecting \($names | map(esc) | join(", "))"

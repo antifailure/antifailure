@@ -7,7 +7,7 @@
  * console's design system. Because the alternative, on a portal this size, is
  * twenty two tables with twenty two ideas about where the checkbox goes. These
  * are not a second design system and they do not restyle anything: every one of
- * them is assembled out of ui.tsx's own Card, Table, Th, Td, Badge, Button and
+ * them is assembled out of ui.tsx's own Table, Th, Td, Badge, Button and
  * the three states, using the console's tokens, so a section built with them
  * looks like it was always there.
  *
@@ -17,10 +17,7 @@
  *
  * ONE RULE RUNS THROUGH ALL OF IT: a component never invents a value it was not
  * given. `Metric` says a number is not measured rather than printing a zero,
- * `DataTable` refuses to offer a sort it cannot actually perform, and `Planned`
- * says a section is not built rather than showing an empty dashboard that looks
- * like a platform with nothing on it. A console whose blank means two things is
- * a console nobody can act on.
+ * and `DataTable` refuses to offer a sort it cannot actually perform.
  */
 
 import { wordFor } from "@/lib/tone";
@@ -28,7 +25,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Badge,
   Button,
-  Card,
   Empty,
   NavLink,
   Page,
@@ -41,7 +37,7 @@ import {
   selectClass,
   type Tone,
 } from "@/components/ui";
-import { navItemFor, type AdminNavItem } from "@/lib/admin-nav";
+import { navItemFor } from "@/lib/admin-nav";
 import { isBackdropClick } from "@/lib/backdrop";
 
 /* -------------------------------------------------------------------------
@@ -87,78 +83,6 @@ export function AdminPage({
     >
       {children}
     </Page>
-  );
-}
-
-/* -------------------------------------------------------------------------
- * A section nobody has built yet
- * ---------------------------------------------------------------------- */
-
-/**
- * What stands at a route whose section has not been written.
- *
- * Every entry in the navigation opens something from the first commit, because
- * a rail with a dead link in it teaches the reader to distrust the rail, and
- * they cannot tell a section that is coming from one that is broken. So this
- * says which of the two it is, out loud, and names what will live here so the
- * reader knows whether to wait or to go somewhere else.
- *
- * It is NOT an empty dashboard. A page of zeroes and empty tables is the single
- * most expensive thing this portal could ship: an operator during an incident
- * reads "0 failed runs" as an answer, and it was a placeholder.
- */
-export function Planned({ item }: { item: AdminNavItem }) {
-  return (
-    <Card>
-      <div className="px-6 py-12 text-center">
-        <p className="text-[14px] font-medium text-ink">This section is not built yet</p>
-        {/* The summary is NOT repeated here. AdminPage has already put it under
-            the heading, and saying the same sentence twice on a page whose
-            whole job is to be honest about being empty reads as padding. */}
-        <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
-          Nothing has failed. This page will appear here when it is ready.
-        </p>
-        <p className="mx-auto mt-3 max-w-[52ch] text-[12.5px] leading-5 text-dim">
-          You will need the{" "}
-          <code className="font-mono text-[12px] text-muted">{item.permission}</code> permission.
-        </p>
-      </div>
-    </Card>
-  );
-}
-
-/**
- * A whole section that has not been written: its heading and its explanation.
- *
- * The entire body of nineteen page files, so that replacing one with a real
- * section is deleting a line rather than unpicking a layout, and so that all
- * nineteen say the same thing in the same place until they are.
- *
- * A route with no navigation entry cannot reach this, and it says so rather
- * than rendering an untitled page: an href that does not match the navigation
- * is a typo in one of the two, and a silent blank is how it survives review.
- */
-export function PlannedSection({ href }: { href: string }) {
-  const item = navItemFor(href);
-  if (!item) {
-    return (
-      <AdminPage title="Unknown section">
-        <Card>
-          <div className="px-6 py-12 text-center" role="alert">
-            <p className="text-[14px] font-medium text-ink">This page is not in the navigation</p>
-            <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
-              Nothing declares <code className="font-mono text-[12px]">{href}</code> in
-              lib/admin-nav.ts, so this page cannot load. Check the spelling of both.
-            </p>
-          </div>
-        </Card>
-      </AdminPage>
-    );
-  }
-  return (
-    <AdminPage href={href}>
-      <Planned item={item} />
-    </AdminPage>
   );
 }
 

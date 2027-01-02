@@ -5,8 +5,8 @@ message: COPY delimiter must be a single one-byte character
 kind: data
 related: missing-data-for-column, extra-data-after-last-expected-column
 ---
-**The separator can only be one character, and Postgres got two. For a tab, write `E'\t'` with an `E` in front.** Without the `E`, `'\t'` is a backslash
-and the letter t.
+**A COPY separator must fit in one byte.** With the default string settings, `'\t'` is two bytes: a backslash and a t.
+Write `E'\t'` for one tab. A single character such as é also fails in UTF-8 because it takes two bytes.
 
 ```sql setup
 CREATE TABLE products (sku text, name text, price integer);

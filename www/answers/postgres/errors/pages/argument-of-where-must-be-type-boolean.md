@@ -5,8 +5,8 @@ message: argument of %s must be type %s, not type %s
 kind: query
 related: operator-does-not-exist, multiple-assignments-to-same-column, column-is-of-type-but-expression-is-of-type
 ---
-**A condition has to be true or false, and Postgres does not count a number such as `1` as true.** Write what you compare, for
-example `active = 1` or `stock > 0`. If the message says `AND` and comes from an `UPDATE`, you need a comma there.
+**Postgres needs a boolean expression after `WHERE`. It does not treat the integer `1` as true.** Use `active = 1` for
+an integer flag. Only true keeps a row. Both false and null leave it out.
 
 ```sql setup
 CREATE TABLE products (id integer PRIMARY KEY, name text, active integer, stock integer, price integer);

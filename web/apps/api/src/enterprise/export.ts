@@ -28,6 +28,7 @@
 // can argue with.
 
 import { sql } from 'drizzle-orm'
+import { nullableIso as iso } from '../dates.ts'
 import type { Db } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
 
@@ -313,12 +314,14 @@ export async function buildExport(
     truncated.push(`audit entries, to the most recent ${CAPS.auditEntries}`)
   }
 
-  const repoName = new Map(repositories.map((r) => [r.id, r.full_name]))
+  const maskingByRepo = byRepository(maskingRules)
+  const egressByRepo = byRepository(networkRules)
+  const goldensByRepo = byRepository(goldens)
 
   const files: Record<string, string> = {}
   const repositoryViews = repositories.map((repo) => {
-    const masking = maskingRules.filter((m) => m.repository_id === repo.id)
-    const egress = networkRules.filter((n) => n.repository_id === repo.id)
+    const masking = maskingByRepo.get(repo.id) ?? []
+    const egress = egressByRepo.get(repo.id) ?? []
     const dir = `repositories/${repo.full_name}`
     if (masking.length > 0) files[`${dir}/masking.yaml`] = maskingYaml(masking)
     if (egress.length > 0) files[`${dir}/egress.yaml`] = egressYaml(egress)
@@ -351,18 +354,16 @@ export async function buildExport(
         note: n.note,
         approved: n.approved_at !== null,
       })),
-      goldenVersions: goldens
-        .filter((g) => g.repository_id === repo.id)
-        .map((g) => ({
-          version: g.version,
-          verified: g.verified,
-          sizeBytes: g.size_bytes === null ? null : Number(g.size_bytes),
-          createdAt: iso(g.created_at),
-        })),
+      goldenVersions: (goldensByRepo.get(repo.id) ?? []).map((g) => ({
+        version: g.version,
+        verified: g.verified,
+        sizeBytes: g.size_bytes === null ? null : Number(g.size_bytes),
+        createdAt: iso(g.created_at),
+      })),
     }
   })
 
-  const orgWideEgress = networkRules.filter((n) => n.repository_id === null)
+  const orgWideEgress = egressByRepo.get(null) ?? []
   if (orgWideEgress.length > 0) files['egress.yaml'] = egressYaml(orgWideEgress)
 
   const document: ExportDocument = {
@@ -567,6 +568,18 @@ export async function buildExport(
   return document
 }
 
+/** Keep query order within each repository. A null key holds organization-wide rules. */
+function byRepository<T extends { repository_id: string | null }>(rows: readonly T[]): Map<string | null, T[]> {
+  const groups = new Map<string | null, T[]>()
+  for (const row of rows) {
+    const id = row.repository_id
+    const group = groups.get(id)
+    if (group) group.push(row)
+    else groups.set(id, [row])
+  }
+  return groups
+}
+
 /** The file somebody opens first. */
 function readme(doc: ExportDocument): string {
   const org = doc.organization as { name: string; slug: string }
@@ -694,9 +707,4 @@ function scalar(value: string): string {
  *  characters that need escaping inside one, and both are escaped. */
 function quoted(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"`
-}
-
-function iso(v: Date | string | null): string | null {
-  if (v === null || v === undefined) return null
-  return (v instanceof Date ? v : new Date(v)).toISOString()
 }

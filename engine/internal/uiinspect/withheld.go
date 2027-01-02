@@ -49,7 +49,7 @@ func alike(r *Report, findings []Finding) (also map[int]string, repeats map[int]
 	first, pages := map[string]int{}, map[int][]string{}
 	for i, f := range findings {
 		why := withheld(r, f)
-		if why == "" {
+		if why == "" || f.Same != "" {
 			continue
 		}
 		key := strings.Join([]string{f.Kind, f.Control, f.Detail, refusedJustBefore(r.Refused, f), why}, "\n")

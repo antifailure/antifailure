@@ -53,6 +53,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 // required is the twelve contexts main's protection blocks a merge on.
@@ -1006,7 +1008,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 		}
 		if len(absent) > 0 {
 			problems = append(problems, fmt.Sprintf(
-				"a check run carries none of %v, and this command reads them", sortedKeys(absent)))
+				"a check run carries none of %v, and this command reads them", mapkeys.Sorted(absent)))
 		} else {
 			_, _ = fmt.Fprintf(out, "ok  %-44s %d runs\n", "a check run carries the five fields read", len(runs))
 		}
@@ -1039,7 +1041,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 		}
 		if len(absent) > 0 {
 			problems = append(problems, fmt.Sprintf(
-				"a commit status carries none of %v, and this command reads them", sortedKeys(absent)))
+				"a commit status carries none of %v, and this command reads them", mapkeys.Sorted(absent)))
 		} else {
 			_, _ = fmt.Fprintf(out, "ok  %-44s %d statuses\n", "a commit status carries the four fields read", len(statuses))
 		}
@@ -1079,15 +1081,6 @@ func checkFields(h hub, number int, out io.Writer) error {
 			strings.Join(problems, "\n  "))
 	}
 	return nil
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func main() {

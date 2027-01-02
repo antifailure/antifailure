@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 func main() {
@@ -148,7 +150,7 @@ func render(doc map[string]any, source string) (string, error) {
 			"Edit the schema, then run `just generate`.\n:::\n\n", source)
 
 	defs := object(doc, "$defs")
-	names := sortedKeys(defs)
+	names := mapkeys.Sorted(defs)
 
 	// A section with no opening sentence is a table with no explanation, and
 	// the field that points at it gets an empty cell in the table above.
@@ -207,7 +209,8 @@ func section(heading string, schema map[string]any, defs map[string]any) string 
 
 	b.WriteString("| Field | Type | Required | Notes |\n")
 	b.WriteString("| --- | --- | --- | --- |\n")
-	for _, name := range sortedKeys(props) {
+	names := mapkeys.Sorted(props)
+	for _, name := range names {
 		field := object(props, name)
 		req := "no"
 		if required[name] {
@@ -221,7 +224,7 @@ func section(heading string, schema map[string]any, defs map[string]any) string 
 	// A field whose values are enumerated with a description each gets its own
 	// table. Squeezing sixty event types into a Notes cell makes a page nobody
 	// can read, and dropping them makes a reference that does not reference.
-	for _, name := range sortedKeys(props) {
+	for _, name := range names {
 		field := object(props, name)
 		if t := enumTableFor(name, field); t != "" {
 			b.WriteString(t)
@@ -443,13 +446,4 @@ func list(m map[string]any, key string) []any {
 		return v
 	}
 	return nil
-}
-
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

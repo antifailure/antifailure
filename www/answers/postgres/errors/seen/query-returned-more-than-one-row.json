@@ -1,5 +1,5 @@
 {
- "hash": "6a7778c5c59eeb48",
+ "hash": "ce82c4e093b80e2d",
  "ran": "2027-01-01",
  "names": {
   "P0003": "too_many_rows",
@@ -28,7 +28,15 @@
     "from": "exec_stmt_execsql, pl_exec.c"
    },
    {
-    "out": "NOTICE:  took 1, there are 2\nDO"
+    "out": "NOTICE:  picked ID 1 from 2 matches\nDO"
+   },
+   {
+    "out": "ERROR:  query returned no rows\nCONTEXT:  PL/pgSQL function inline_code_block line 4 at SQL statement",
+    "code": "P0002",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   },
+   {
+    "out": "NOTICE:  result is null: t\nDO"
    },
    {
     "out": "ERROR:  query returned more than one row\nHINT:  Make sure the query returns a single row, or use LIMIT 1.\nCONTEXT:  PL/pgSQL function inline_code_block line 4 at SQL statement",

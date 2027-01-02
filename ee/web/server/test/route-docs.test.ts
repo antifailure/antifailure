@@ -232,7 +232,7 @@ describe('the HTTP paths the documentation names, against the enterprise edition
     // reads no placeholder host finds nothing to refuse, and both look exactly
     // like a clean result.
     assert.deepEqual([...mounted].sort(), ['audit-stream', 'rbac', 'record', 'scim', 'sso'], 'registerEnterprise mounted something else')
-    for (const route of ['/enterprise/changes', '/enterprise/audit-stream', '/sso/oidc/:handle/callback', '/scim/v2/Users', '/roles/policy']) {
+    for (const route of ['/enterprise/merge-rule', '/enterprise/changes/:id/approve', '/enterprise/changes', '/enterprise/audit-stream', '/sso/oidc/:handle/callback', '/scim/v2/Users', '/roles/policy']) {
       assert.ok(enterprise.has(route), `the enterprise server does not register ${route}`)
       assert.ok(!community.has(route), `the community server registers ${route}, so the two tables are not two editions`)
     }

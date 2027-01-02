@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api";
 import { ago, when } from "@/lib/format";
 import { PATIENCE_MS } from "@/lib/patience";
+import { ROW_CONTROLS, rowTakesClick } from "@/lib/row-click";
 import { LogoMark } from "@/components/icons";
 import { runKindWord, toneFor, wordFor, type Tone } from "@/lib/tone";
 
@@ -159,11 +160,13 @@ export function Lede({ children }: { children: ReactNode }) {
 export function LinkButton({
   href,
   children,
+  newTab = false,
   full = false,
   variant = "primary",
 }: {
   href: string;
   children: ReactNode;
+  newTab?: boolean;
   full?: boolean;
   variant?: "primary" | "secondary";
 }) {
@@ -174,6 +177,8 @@ export function LinkButton({
   return (
     <a
       href={href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener noreferrer" : undefined}
       className={`inline-flex h-11 items-center justify-center gap-2.5 rounded-md font-medium transition-colors ${tone} ${
         full ? "w-full px-4 text-[14px]" : "px-3.5 text-[13px] sm:h-9"
       }`}
@@ -316,7 +321,13 @@ export function Row({ children, onClick }: { children: ReactNode; onClick?: () =
   if (!onClick) return <tr>{children}</tr>;
   return (
     <tr
-      onClick={onClick}
+      onClick={(e) => {
+        const onControl = (e.target as Element).closest(ROW_CONTROLS) !== null;
+        if (rowTakesClick({
+          altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
+          defaultPrevented: e.defaultPrevented, onControl,
+        })) onClick();
+      }}
       className="cursor-pointer transition-colors hover:bg-[rgba(16,16,16,0.035)]"
     >
       {children}

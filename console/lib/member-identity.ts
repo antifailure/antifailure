@@ -17,7 +17,14 @@ export interface MemberIdentity {
 /** The name the row shows: the GitHub login when there is one, which is the
  *  handle the rest of the console uses, then the account's own name. */
 export function memberLabel(member: MemberIdentity): string {
-  return member.github_login || member.name || "Directory account";
+  return member.github_login?.trim() || member.name || "Directory account";
+}
+
+/** Audit identifies directory accounts by ID, not by display name. */
+export function memberDetail(member: MemberIdentity): string | null {
+  const login = member.github_login?.trim();
+  if (!login) return `Member ID: ${member.user_id}`;
+  return member.name !== login ? member.name : null;
 }
 
 /** A key unique to the row. The login is not one: every directory account

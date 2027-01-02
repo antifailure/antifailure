@@ -137,10 +137,10 @@ function Impersonating() {
   }
 
   return (
-    <Standalone title="This session is impersonating a customer" width={460} alert>
+    <Standalone title="You’re signed in as a customer" width={460} alert>
       <Lede>
-        This browser is signed in as a customer, so the operator portal is closed to it. End the
-        impersonation to come back.
+        End the support session to return to the operator portal.
+        You’ll stay signed in as an operator.
       </Lede>
       <div className="mt-7 flex flex-wrap gap-2">
         {/* THE PRIMARY WAY OUT ENDS THE IMPERSONATION AND NOTHING ELSE.
@@ -154,7 +154,7 @@ function Impersonating() {
           busy={busy}
           onClick={() => void run(() => endImpersonation())}
         >
-          End the impersonation
+          End support session
         </Button>
         {/* Kept beside it, because the two are not the same. This one ends the
             operator session as well, which is what somebody walking away from a

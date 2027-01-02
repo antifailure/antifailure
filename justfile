@@ -712,6 +712,7 @@ coverage:
 # deliberately broken install.sh was reported ok from cache: the only gate
 # protecting the installer went green without running.
 test-tools:
+    python3 -B -m unittest discover -s tools -p test_tasks.py
     cd tools && go test ./... -count=1 -timeout 5m
 
 # The vendor's own SDK, against the emulator, with no endpoint override.
@@ -1034,7 +1035,7 @@ benchmark:
       go test ./internal/fidelity -run TestBenchmarkTheShareOfProductionTheRunSends -count=1
     echo "wrote benchmarks/${stamp}-traffic-coverage.md"
     # The database providers, which is a different question and a different
-    # report: how long the first golden takes per gigabyte and how long a
+    # report: how long the first golden takes and how long a
     # branch takes, per provider. It is slow on purpose, because it creates
     # databases of the sizes in AF_BENCHMARK_ROWS and copies them.
     # AF_PGURL_ADMIN_URL, or AF_TEST_DATABASE_URL, says which Postgres to run

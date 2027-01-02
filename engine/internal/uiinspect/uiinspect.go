@@ -53,6 +53,9 @@ type Finding struct {
 	// Ask is this finding as a question to the target branch, in the runner's own
 	// words. It holds raw addresses, so it is in no report and in no log.
 	Ask json.RawMessage `json:"-"`
+	// Same is equal for the findings of two pages that are one error, and empty when nobody
+	// can say so. See once.
+	Same string `json:"-"`
 	// Before is what the target branch answered, and nil when it was not asked.
 	Before *Answer `json:"-"`
 }
@@ -343,11 +346,16 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		}
 	}
 	kept, _ := Ignored(r.Findings, ignoreRules(cfg))
+	found, _ := told(r, kept, policy)
+	return append(out, found...)
+}
+
+// told is what the report says of these findings, and for each of them its place in that,
+// or -1 for one that is not said. One error on several pages is said once.
+func told(r *Report, kept []Finding, policy report.Policy) (out []report.Finding, at []int) {
 	also, repeats := alike(r, kept)
+	each := make([]report.Finding, len(kept))
 	for i, f := range kept {
-		if repeats[i] {
-			continue // the first one names this page
-		}
 		level, detail, notChecked := judge(r, f, policy)
 		detail += also[i]
 		if level == report.LevelFail {
@@ -365,13 +373,27 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		if len(f.Reproduction) > 0 {
 			detail += " To see it: " + strings.Join(f.Reproduction, ", then ") + "."
 		}
-		out = append(out, keep(report.Finding{
+		each[i] = report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
 			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: notChecked,
 			Older: !notChecked && f.Before != nil && f.Before.Before == BeforeSeen,
-		})...)
+		}
 	}
-	return out
+	first := once(r, kept, each)
+	at = make([]int, len(kept))
+	for i := range kept {
+		at[i] = -1
+		if first[i] == i && !repeats[i] && each[i].Level != report.LevelIgnore {
+			at[i] = len(out)
+			out = append(out, each[i])
+		}
+	}
+	for i := range kept {
+		if first[i] != i {
+			at[i] = at[first[i]]
+		}
+	}
+	return out, at
 }
 
 // HomeUnknown says that "/" is missing. why is how this change could have taken a

@@ -376,12 +376,18 @@ $$ BEGIN IF i = 1 THEN PERFORM pg_sleep(0.9); END IF; RETURN i; END $$`)
 func TestWaits_TheSameStatementInManyTransactionsIsOneFinding(t *testing.T) {
 	db, done := requireDatabase(t, "waits_again")
 	defer done()
-	step := "BEGIN;\nLOCK TABLE orders IN ACCESS EXCLUSIVE MODE;\nSELECT pg_sleep(0.6);\nCOMMIT;\n"
+	// The steps do not take the same time. On a slow machine they never do.
+	_, err := db.conn.Exec(context.Background(), "CREATE SEQUENCE steps")
+	require.NoError(t, err)
+	step := "BEGIN;\nLOCK TABLE orders IN ACCESS EXCLUSIVE MODE;\nSELECT pg_sleep(0.6 + 0.3 * (nextval('steps') % 3));\nCOMMIT;\n"
 	r := rehearse(t, db, map[string]string{"001.sql": strings.Repeat(step, 4)})
 	require.False(t, r.Failed, r.Error)
 	found, _ := gates.MigrationFindings(insights.Full{Rehearsal: &r}, reports.Configure(nil))
 	locks := slices.DeleteFunc(found, func(f reports.Finding) bool { return f.Rule != gates.RuleMigrationLock })
 	require.Len(t, locks, 1, "%+v", found)
+	require.Len(t, r.Waits, 1, "%+v", r.Waits)
+	require.Greater(t, r.Waits[0].MS, 1000.0, "the longest step is the one that is told")
+	require.NotContains(t, locks[0].Detail, "The same goes for", "it is one table")
 }
 
 func TestWaits_AForeignKeyIsOneStatement(t *testing.T) {

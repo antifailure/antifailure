@@ -52,6 +52,7 @@
 // a month long and nobody is going to come back and press a button.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { asDate, nullableIso as iso } from '../dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import { appendAudit } from '@antifailure/db'
@@ -1347,15 +1348,6 @@ async function clearError(deps: DeletionDeps, orgId: string): Promise<void> {
       WHERE org_id = ${orgId}::uuid AND last_error_at IS NOT NULL
         AND purged_at IS NULL AND cancelled_at IS NULL`)
   })
-}
-
-function iso(v: Date | string | null): string | null {
-  if (v === null || v === undefined) return null
-  return (v instanceof Date ? v : new Date(v)).toISOString()
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }
 
 /** The later of two instants, either of which may be absent. */

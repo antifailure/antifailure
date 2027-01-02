@@ -377,8 +377,6 @@ test('a page that opens while the stop is still closing its context is refused, 
 });
 
 test('a stop that lands inside the context call closes that context and rejects', { timeout: 120_000 }, async () => {
-  const app = site();
-  const base = await app.url;
   const artifacts = mkdtempSync(join(tmpdir(), 'af-host-stop-ctx-'));
   const host = new BrowserHost({ headless: true });
   try {
@@ -406,7 +404,6 @@ test('a stop that lands inside the context call closes that context and rejects'
     assert.equal(shared.isConnected(), true, 'the stop closed the shared browser');
   } finally {
     await host.close();
-    app.server.close();
   }
 });
 

@@ -791,11 +791,13 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 // pulled from a store and silently half restored is the worst kind, because
 // everything downstream treats it as verified.
 func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
-	restorePath, _, err := toolFor("pg_restore", serverMajor(ctx, target))
+	// The dump may have been made on another machine by a newer pg_dump.
+	// The target version says nothing about which archive format we must read.
+	readers, err := toolsFound("pg_restore")
 	if err != nil {
 		return err
 	}
-	cmd := restoreCommand(ctx, restorePath, target)
+	cmd := restoreCommand(ctx, newest(readers).path, target)
 	cmd.Stdin = r
 	if text, err := restoreResult(cmd, cmd.Run()); err != nil {
 		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(text))

@@ -169,6 +169,8 @@ func (o *Orchestrator) fromHere(ctx context.Context, list string) ([]string, err
 	return out, nil
 }
 
+var pipelineDirectory = regexp.MustCompile(`(^|/)\.(github|circleci|buildkite|woodpecker|gitlab|forgejo|gitea)/`)
+
 // settingsFile is a file that sets values for the application or for this run: an
 // environment file, or a pipeline, which can set a variable a service takes from
 // it and can fill the database a copy is made of.
@@ -177,11 +179,11 @@ func settingsFile(p string) bool {
 	switch {
 	case strings.HasPrefix(name, ".env") || strings.HasSuffix(name, ".env") || strings.HasPrefix(name, ".gitlab-ci"):
 		return true
-	case slices.Contains([]string{".envrc", ".travis.yml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml",
+	case slices.Contains([]string{".travis.yml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml",
 		"buildkite.yml", ".drone.yml", ".gitattributes", ".lfsconfig", ".gitmodules", "mise.toml", ".mise.toml", ".tool-versions"}, name):
 		return true
 	}
-	return regexp.MustCompile(`(^|/)\.(github|circleci|buildkite|woodpecker|gitlab|forgejo|gitea)/`).MatchString(p)
+	return pipelineDirectory.MatchString(p)
 }
 
 // setupChanged says which of the four the change touches, and is empty when it

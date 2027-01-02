@@ -637,3 +637,17 @@ func TestWorkflows_WhatTheWatchReadIsWithheld(t *testing.T) {
 	require.Contains(t, string(body), env.RuleMustHappen)
 	require.NotContains(t, string(body), "marker-")
 }
+
+func TestRunWorkflows_DialogBlocksEvenBesideAPass(t *testing.T) {
+	t.Parallel()
+	blocked := workflowResult("delete", report.VerdictBlocked, "")
+	blocked.Outcome.Cause = "dialog-blocked"
+	rep := &env.TestReport{Passed: 1, Blocked: 1, Results: []env.WorkflowResult{
+		workflowResult("browse", report.VerdictPass, ""), blocked,
+	}}
+	h := newToolHarness(t)
+	native, _, fault := runWorkflows(context.Background(), h.project, h.engine,
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictFail, native)
+}

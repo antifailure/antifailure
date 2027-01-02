@@ -111,17 +111,17 @@ jobs:
     # that runs over its budget and writes a report saying which one and by how
     # much; a runner timeout kills the job and writes nothing, so a budget that
     # cannot fire before the timeout is a budget replaced by a blank. The whole
-    # check budgets 40 minutes and the golden refresh 12 before it, so this has
+    # check budgets 48 minutes and the golden refresh 12 before it, so this has
     # to leave room for both to be exceeded and reported rather than cut off.
     #
-    # 95 since the harness also sends the manifest's load scenarios and runs
+    # 103 since the harness also sends the manifest's load scenarios and runs
     # the oracle against the base of the pull request. The budgets now add up
-    # to 83 minutes: 12 for the golden refresh, 40 for af ci, 3 for the
+    # to 91 minutes: 12 for the golden refresh, 48 for af ci, 3 for the
     # scenarios, 25 for the oracle and 3 for the teardown. The twelve left over
     # cover the setup steps before the harness, which have no budget of their
     # own, so every budget can still fire and be reported before the runner
     # kills the job and writes nothing.
-    timeout-minutes: 95
+    timeout-minutes: 103
 
     # The database the golden is copied from. A real Postgres, because
     # everything under test is what Postgres enforces: row level security, the

@@ -61,6 +61,3 @@ export default new Proxy(LINKS, {
     throw new Error(`constants/links.js has no link named ${key}`);
   },
 });
-
-// Raw <a href> and window.location do not get Next's basePath; Link does.
-export const withBase = (path) => path;

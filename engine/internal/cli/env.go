@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -251,7 +252,7 @@ func groupEnvironments(items []provider.Resource) []environment {
 				env.Uncounted++
 			}
 		}
-		if name := item.Labels["service"]; name != "" && !contains(env.Services, name) {
+		if name := item.Labels["service"]; name != "" && !slices.Contains(env.Services, name) {
 			env.Services = append(env.Services, name)
 		}
 		if item.Labels["state"] == "running" {
@@ -646,15 +647,6 @@ func humanAge(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
-}
-
-func contains(items []string, want string) bool {
-	for _, s := range items {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
 
 // inventoryRuntime builds the runtime that would be holding this machine's

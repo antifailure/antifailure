@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -285,7 +286,7 @@ func (c *collector) Ignored(cfg Config) Ignored {
 	headers := append([]string(nil), DefaultIgnoredHeaders...)
 	for _, h := range cfg.IgnoreHeaders {
 		h = strings.ToLower(strings.TrimSpace(h))
-		if h != "" && !containsString(headers, h) {
+		if h != "" && !slices.Contains(headers, h) {
 			headers = append(headers, h)
 		}
 	}
@@ -296,15 +297,6 @@ func (c *collector) Ignored(cfg Config) Ignored {
 		Normalisers:    c.result(),
 		FloatTolerance: cfg.tolerance(),
 	}
-}
-
-func containsString(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
 
 // uuidPattern is the canonical 8-4-4-4-12 hexadecimal form, any version.

@@ -76,6 +76,7 @@
 // it is what tells an abandoned run that changed hands from one whose only
 // engine died. See migration 0027.
 
+import { object as obj } from '../payload.ts'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
@@ -369,12 +370,6 @@ async function terminal(db: Db, clock: Clock, t: Terminal): Promise<string | nul
     )
   }
   return null
-}
-
-function obj(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
 }
 
 function textOf(value: unknown): string | null {

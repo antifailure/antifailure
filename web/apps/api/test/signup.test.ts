@@ -374,6 +374,7 @@ describe('self serve signup', {
     inCompany(company, login, githubId, 'admin')
     // Paid before the installation. The plan has to end up where the repositories are.
     await h.admin`UPDATE organizations SET plan = 'team' WHERE id = ${me.orgId}`
+    await h.admin`INSERT INTO merge_rules (org_id, enabled, required_role) VALUES (${me.orgId}, true, 'admin')`
     // Invitations that nobody can use any more are no reason to stay.
     await invite(me.orgId!, 'late', { expires: -DAY })
     await invite(me.orgId!, 'withdrawn', { revoked: true })
@@ -384,6 +385,8 @@ describe('self serve signup', {
     assert.equal(after.orgSlug, slugFor(company))
     assert.equal(after.role, 'owner')
     assert.equal(after.plan, 'team')
+    const [rule] = await h.admin`SELECT required_role FROM merge_rules WHERE org_id = ${after.orgId} AND enabled`
+    assert.equal(rule!.required_role, 'admin')
     assert.deepEqual((await organizationsFor(company)).map((o) => o.id), [me.orgId])
     assert.equal((await organizationsFor(login)).length, 0)
     const [row] = await h.admin`SELECT name FROM organizations WHERE id = ${me.orgId}`

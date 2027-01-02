@@ -18,13 +18,12 @@
 // disagree with the one being acted on.
 
 import { spawn, execFile } from 'node:child_process';
-import { once } from 'node:events';
-import { access, stat } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fromAndroid } from './axsource.ts';
-import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { recorderExited, isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -57,8 +56,14 @@ export interface AndroidTarget {
   readonly appActivity?: string;
 }
 
+async function deviceOutput(serial: string, args: string[]): Promise<string> {
+  const { stdout } = await run(adbPath(), ['-s', serial, ...args], { timeout: 3_000 });
+  return stdout;
+}
+
 /** androidPlatform is everything the shared mobile loop needs for Android. */
-export function androidPlatform(target: AndroidTarget): MobilePlatform {
+export function androidPlatform(target: AndroidTarget, read = deviceOutput): MobilePlatform {
+  const launches = new WeakMap<WebDriverSession, string>();
   return {
     surface: 'android',
 
@@ -109,11 +114,28 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return await session.execute('mobile: queryAppState', [{ appId: target.appPackage }]) === NOT_RUNNING;
     },
 
+    async crashed(session: WebDriverSession): Promise<boolean> {
+      const since = launches.get(session);
+      if (!since) return false;
+      // Only read am_crash from the system UID (ActivityManager).
+      // The third field identifies the process. Never report the payload.
+      const events = await read(target.serial, [
+        'logcat', '-b', 'events', '--uid=1000', '-d', '-T', since, '-v', 'raw', '-v', 'printable', 'am_crash:I', '*:S',
+      ]);
+      return events.split('\n').some((line) => {
+        const process = /^\[\d+,\d+,([^,]+),/.exec(line)?.[1];
+        return process === target.appPackage || process?.startsWith(target.appPackage + ':');
+      });
+    },
+
     async restart(session: WebDriverSession): Promise<void> {
       // Same reason as the iOS driver: a session attaches to a running app,
       // so without this the second workflow starts on the first one's screen.
       // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
+      // Use the device clock, not the host's. A crash during activation counts too.
+      const since = (await read(target.serial, ['shell', 'date', '+%s.%N']).catch(() => '')).trim();
+      if (/^\d+\.\d{9}$/.test(since)) launches.set(session, since);
       await session.execute('mobile: activateApp', [{ appId: target.appPackage }]);
     },
   };
@@ -374,20 +396,7 @@ async function stopRecording(
     await run(adbPath(), ['-s', serial, 'shell', 'pkill', '-INT', '-f', 'screenrecord'])
       .catch(() => undefined);
 
-    if (child.exitCode === null) {
-      const exited = once(child, 'exit');
-      const graced = await Promise.race([
-        exited.then(() => true),
-        new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), 20_000);
-          timer.unref?.();
-        }),
-      ]);
-      if (!graced) {
-        child.kill('SIGKILL');
-        return undefined;
-      }
-    }
+    if (!await recorderExited(child)) return undefined;
     // screenrecord finishes writing the index just after it is interrupted,
     // and pulling into that window is how a truncated file is produced.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -395,8 +404,6 @@ async function stopRecording(
     await run(adbPath(), ['-s', serial, 'pull', remote, path], { timeout: 120_000 });
     await run(adbPath(), ['-s', serial, 'shell', 'rm', '-f', remote]).catch(() => undefined);
 
-    const info = await stat(path).catch(() => undefined);
-    if (!info || info.size === 0) return undefined;
     return (await isPlayable(path)) ? path : undefined;
   } catch {
     return undefined;

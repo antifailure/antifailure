@@ -1,12 +1,12 @@
 ---
 title: invalid input syntax for type boolean: "enabled"
-description: Postgres reads true, yes, on and 1, but no other words. The full list of what works, and how to turn your own words into true and false.
+description: Why Postgres accepts t and of but rejects o and enabled, and how to convert your own labels to true or false.
 message: invalid input syntax for type boolean: "%s"
 kind: data
 related: invalid-input-syntax-for-type-integer, invalid-input-value-for-enum
 ---
-**A boolean column only reads `true`, `yes`, `on`, `1` and their opposites.** Any other word is refused, and so is an
-empty string. Say in the query which of your words mean true, or send a real boolean from your app.
+**Postgres accepts `true`, `yes`, `on`, `1` and their opposites. It also accepts clear abbreviations, but not `enabled`.**
+Convert your own labels to booleans before saving them. Decide separately what an empty string means.
 
 ```sql setup
 CREATE TABLE settings (name text PRIMARY KEY, active boolean);

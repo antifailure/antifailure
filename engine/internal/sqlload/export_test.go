@@ -1,5 +1,7 @@
 package sqlload
 
+import "slices"
+
 // The internals a test in the external test package needs, and nothing more.
 //
 // The alternative was exporting them for real, which puts a function on the
@@ -18,6 +20,6 @@ func GeneratedTypesForTest() []string {
 	for k := range generators {
 		out = append(out, k)
 	}
-	sortStrings(out)
+	slices.Sort(out)
 	return out
 }

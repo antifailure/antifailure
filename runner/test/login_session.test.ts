@@ -1,83 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, FIELD, type Page, type Persona } from '../src/login.ts';
-import type { InboxSource, SessionBundle, Match, Message } from '../src/inbox.ts';
+import { FakePage } from './login_fake.ts';
+import { signIn, FIELD, type Persona } from '../src/login.ts';
+import type { InboxSource, SessionBundle, Message } from '../src/inbox.ts';
 import { CommandInbox, EngineOutputError, InboxTimeout } from '../src/inbox.ts';
 
-/** FakePage records what was typed and pressed, and answers with whatever the
- *  test says the application would show. */
-class FakePage implements Page {
-  filled: Record<string, string> = {};
-  clicked: string[] = [];
-  visited: string[] = [];
-  outcome: RegExp | null;
-  current = 'https://app.test/login';
+class SessionPage extends FakePage {
   installedSession: SessionBundle | null = null;
   installedBaseURL: string | null = null;
-
-  constructor(outcome: RegExp | null) { this.outcome = outcome; }
-
-  signInAt: readonly string[] | null = null;
-
-  async goto(url: string) { this.visited.push(url); this.current = url; }
-  async fill(field: RegExp, value: string) { this.filled[field.source] = value; }
-  checked: string[] = [];
-  async check(field: RegExp) { this.checked.push(field.source); }
-  async has(_field: RegExp) {
-    if (this.signInAt === null) return true;
-    return this.signInAt.some((p) => this.current.endsWith(p));
-  }
-  onClick: (() => void) | undefined;
-
-  async click(control: RegExp) {
-    this.clicked.push(control.source);
-    this.onClick?.();
-  }
-  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
-    if (this.outcome === null) return null;
-    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
-  }
-  async text() { return ''; }
-  url() { return this.current; }
 
   async installSession(bundle: SessionBundle, baseURL: string): Promise<void> {
     this.installedSession = bundle;
     this.installedBaseURL = baseURL;
   }
-}
-
-class FakePageNoInstallSession implements Page {
-  filled: Record<string, string> = {};
-  clicked: string[] = [];
-  visited: string[] = [];
-  outcome: RegExp | null;
-  current = 'https://app.test/login';
-
-  constructor(outcome: RegExp | null) { this.outcome = outcome; }
-
-  signInAt: readonly string[] | null = null;
-
-  async goto(url: string) { this.visited.push(url); this.current = url; }
-  async fill(field: RegExp, value: string) { this.filled[field.source] = value; }
-  checked: string[] = [];
-  async check(field: RegExp) { this.checked.push(field.source); }
-  async has(_field: RegExp) {
-    if (this.signInAt === null) return true;
-    return this.signInAt.some((p) => this.current.endsWith(p));
-  }
-  onClick: (() => void) | undefined;
-
-  async click(control: RegExp) {
-    this.clicked.push(control.source);
-    this.onClick?.();
-  }
-  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
-    if (this.outcome === null) return null;
-    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
-  }
-  async text() { return ''; }
-  url() { return this.current; }
-  // No installSession method
 }
 
 class FakeInboxWithSession implements InboxSource {
@@ -113,7 +48,7 @@ const validBundle: SessionBundle = {
 };
 
 test('login session with inbox.session and page.installSession calls installSession once', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const inbox = new FakeInboxWithSession(validBundle);
 
   const result = await signIn(page, owner, {
@@ -133,7 +68,7 @@ test('login session with inbox.session and page.installSession calls installSess
 });
 
 test('login session with no inbox is blocked', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
 
   const result = await signIn(page, owner, {
     baseURL: 'https://app.test', timeoutMs: 1_000,
@@ -145,7 +80,7 @@ test('login session with no inbox is blocked', async () => {
 });
 
 test('login session with page without installSession is blocked', async () => {
-  const page = new FakePageNoInstallSession(/dashboard/i);
+  const page = new FakePage(/dashboard/i);
   const inbox = new FakeInboxWithSession(validBundle);
 
   const result = await signIn(page, owner, {
@@ -158,7 +93,7 @@ test('login session with page without installSession is blocked', async () => {
 });
 
 test('login session with inbox.session rejecting plain error is blocked with fixed environment message', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const inbox = new FakeInboxWithSession(new Error('session unavailable'));
 
   const result = await signIn(page, owner, {
@@ -171,7 +106,7 @@ test('login session with inbox.session rejecting plain error is blocked with fix
 });
 
 test('login none still returns ok with no calls', async () => {
-  const page = new FakePage(null);
+  const page = new SessionPage(null);
   const nonePersona: Persona = { ...owner, login: 'none' };
 
   const result = await signIn(page, nonePersona, {
@@ -313,41 +248,13 @@ test('CommandInbox.session rejects non-object root', async () => {
   );
 });
 
-class FakePageFailingInstallSession implements Page {
-  filled: Record<string, string> = {};
-  clicked: string[] = [];
-  visited: string[] = [];
-  outcome: RegExp | null;
-  current = 'https://app.test/login';
-  installError: Error;
+class FakePageFailingInstallSession extends FakePage {
+  readonly installError: Error;
 
   constructor(installError: Error) {
-    this.outcome = /dashboard/i;
+    super(/dashboard/i);
     this.installError = installError;
   }
-
-  signInAt: readonly string[] | null = null;
-
-  async goto(url: string) { this.visited.push(url); this.current = url; }
-  async fill(field: RegExp, value: string) { this.filled[field.source] = value; }
-  checked: string[] = [];
-  async check(field: RegExp) { this.checked.push(field.source); }
-  async has(_field: RegExp) {
-    if (this.signInAt === null) return true;
-    return this.signInAt.some((p) => this.current.endsWith(p));
-  }
-  onClick: (() => void) | undefined;
-
-  async click(control: RegExp) {
-    this.clicked.push(control.source);
-    this.onClick?.();
-  }
-  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
-    if (this.outcome === null) return null;
-    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
-  }
-  async text() { return ''; }
-  url() { return this.current; }
 
   async installSession(_bundle: SessionBundle, _baseURL: string): Promise<void> {
     throw this.installError;
@@ -392,7 +299,7 @@ test('login session installSession rejecting passes installer error text but not
 });
 
 test('login session successful install detail mentions storage kind not values', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const inbox = new FakeInboxWithSession(validBundle);
 
   const result = await signIn(page, owner, {
@@ -424,7 +331,7 @@ class FakeInboxWithSessionEngineError implements InboxSource {
 }
 
 test('login session with EngineOutputError from inbox.session returns blocked with fixed message, no canary', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const engineError = new EngineOutputError('The engine returned a session in a shape the runner does not know.');
   const inbox = new FakeInboxWithSessionEngineError(engineError);
 
@@ -439,7 +346,7 @@ test('login session with EngineOutputError from inbox.session returns blocked wi
 });
 
 test('login session with InboxTimeout from inbox.session returns blocked with timeout message', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const timeoutError = new InboxTimeout({ hasCode: true }, []);
   const inbox = new FakeInboxWithSessionEngineError(timeoutError);
 
@@ -453,7 +360,7 @@ test('login session with InboxTimeout from inbox.session returns blocked with ti
 });
 
 test('login session with plain Error from inbox.session returns blocked with fixed environment message', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const plainError = new Error('CODE-CANARY-3');
   const inbox = new FakeInboxWithSessionEngineError(plainError);
 
@@ -468,7 +375,7 @@ test('login session with plain Error from inbox.session returns blocked with fix
 });
 
 test('login session with CommandInbox run throwing canary yields EngineOutputError fixed message', async () => {
-  const page = new FakePage(/dashboard/i);
+  const page = new SessionPage(/dashboard/i);
   const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
   const inbox = new CommandInbox(run);
 

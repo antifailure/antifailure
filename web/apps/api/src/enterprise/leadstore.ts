@@ -15,6 +15,7 @@
 // which is a credential the process serving public traffic does not have and
 // cannot acquire. Migration 0035 is where that boundary is drawn.
 
+import { reasonFor } from '../operator-input.ts'
 import { createPool, sql, type Pool } from '@antifailure/db'
 
 export class LeadsRefused extends Error {}
@@ -238,12 +239,6 @@ async function assertUnrestricted(pool: Pool): Promise<void> {
         'same connection string the bootstrap job uses, not the one in AF_DATABASE_URL.',
     )
   }
-}
-
-function reasonFor(error: unknown): string {
-  const cause = (error as { cause?: unknown }).cause
-  if (cause instanceof Error && cause.message) return cause.message
-  return error instanceof Error ? error.message : String(error)
 }
 
 function asDate(v: Date | string): Date {

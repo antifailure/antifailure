@@ -24,7 +24,6 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
-import { handleDelivery } from '../src/github/webhook.ts'
 import { setSignInPolicy, type SignInAttempt } from '../src/extensions.ts'
 import { RealGitHubClient } from '../src/auth/github.ts'
 import { hashToken } from '../src/auth/session.ts'

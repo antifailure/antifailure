@@ -95,7 +95,6 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -103,13 +102,14 @@ import (
 	"go/token"
 	"go/types"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/antifailure/antifailure/tools/internal/gitindex"
 )
 
 const (
@@ -221,7 +221,7 @@ func main() {
 		fail(err)
 	}
 
-	files, err := tracked(root)
+	files, err := gitindex.Files(root)
 	if err != nil {
 		fail(err)
 	}
@@ -989,27 +989,6 @@ func sortedRows(rows map[string]row) []row {
 func isEngineGo(f string) bool {
 	return strings.HasPrefix(f, "engine/") &&
 		strings.HasSuffix(f, ".go") && !strings.HasSuffix(f, "_test.go")
-}
-
-// tracked asks git for the index rather than walking the working tree.
-//
-// The same decision tools/gatecheck made after the version that walked the
-// tree read an untracked scratch file and refused a tree CI was happy with.
-func tracked(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files in %s: %w: %s", root, err, strings.TrimSpace(stderr.String()))
-	}
-	var files []string
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" {
-			files = append(files, p)
-		}
-	}
-	return files, nil
 }
 
 func fail(err error) {

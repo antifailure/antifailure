@@ -28,7 +28,7 @@
 // draw keeps their evidence the program's own output and nothing else.
 
 import { spawn } from 'node:child_process';
-import { closeSync, constants, openSync } from 'node:fs';
+import { accessSync, closeSync, constants, openSync, statSync } from 'node:fs';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
@@ -214,6 +214,12 @@ export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
   return results;
 }
 
+const probeDetails = {
+  badExit: 'The expectations were met but the program did not exit successfully.',
+  resizeExit: 'The program exited unsuccessfully after a terminal resize.',
+  resized: 'No unsuccessful exit observed after resizing the terminal.',
+};
+
 /** What driving a program produced, before it is classified. `output` is
  *  everything the program showed, which is the raw stream for a line oriented
  *  program and the rendered screens for one that draws. */
@@ -221,15 +227,18 @@ interface Outcome {
   readonly cause: Cause;
   readonly detail: string;
   readonly output: string;
+  readonly probe?: keyof typeof probeDetails;
 }
 
 async function runOneTerminal(
   workflow: TerminalWorkflow, job: TerminalJob, sink: LiveSink,
 ): Promise<WorkflowResult> {
   const started = Date.now();
+  const explore = process.env.AF_TRY_PROGRAMS === '1';
   const desc = { id: workflow.name, workflow: workflow.name, surface: 'terminal' as const };
   const steps: string[] = [];
   const record = (text: string, action?: string) => {
+    if (explore) return;
     steps.push(text);
     sink.step(desc.id, { text, ...(action ? { action } : {}) });
   };
@@ -240,12 +249,14 @@ async function runOneTerminal(
 
   const cwd = workflow.cwd ?? job.cwd;
   const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide)
-    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, explore, job.hide)
+    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, explore, job.hide);
 
   const attempt: Attempt = {
     cause: outcome.cause,
-    detail: outcome.detail,
+    // Ordinary details can quote the transcript, even on an unsuccessful run.
+    detail: !explore ? outcome.detail
+      : outcome.probe ? probeDetails[outcome.probe] : `Local terminal check: ${outcome.cause}.`,
     durationMs: Date.now() - started,
   };
   const classified = classify([attempt]);
@@ -260,7 +271,7 @@ async function runOneTerminal(
     // report's "how to see this yourself" block is skipped entirely when the
     // list is empty, so the reader of a failed check was shown the verdict
     // and no way to reach it.
-    outcome: { ...classified, reproduction: reproduction(workflow, invocation, classified) },
+    outcome: { ...classified, reproduction: explore ? [] : reproduction(workflow, invocation, classified) },
     steps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
@@ -333,6 +344,7 @@ function driveThroughAPipe(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  explore: boolean,
   hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   return new Promise<Outcome>((resolve) => {
@@ -452,7 +464,7 @@ function driveThroughAPipe(
       orphaned.unref?.();
       child.once('close', () => clearTimeout(orphaned));
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (!settled) outputLine(carry);
       // The same three way check the web driver uses, with the exit code
@@ -470,7 +482,9 @@ function driveThroughAPipe(
         return;
       }
       const verdict = judgeAll(workflow.expect, output);
-      if (verdict === 'met') {
+      if (explore && verdict === 'met' && (signal || code !== 0)) {
+        settle({ cause: 'application-error', detail: probeDetails.badExit, probe: 'badExit', output });
+      } else if (verdict === 'met') {
         settle({
           cause: 'succeeded',
           detail: workflow.never?.length
@@ -543,6 +557,7 @@ async function driveOnAScreen(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  explore: boolean,
   hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
@@ -550,6 +565,27 @@ async function driveOnAScreen(
   // Whether the workflow declared what must never show. See WHAT `never`
   // CHANGES below for everything this decides.
   const watching = (workflow.never?.length ?? 0) > 0;
+
+  const childEnv = childEnvironment(process.env, env);
+  // On Unix node-pty can return a child even when exec fails. Its exit
+  // code alone cannot tell a missing command from a real application error.
+  if (process.platform !== 'win32') {
+    const candidates = workflow.command.includes('/') ? [workflow.command]
+      : (childEnv.PATH ?? '/bin:/usr/bin').split(':').map(dir => dir ? `${dir}/${workflow.command}` : workflow.command);
+    const runnable = candidates.some(candidate => {
+      // Leave '..' for the OS to follow after any symbolic links.
+      const file = cwd && !candidate.startsWith('/') ? `${cwd}/${candidate}` : candidate;
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (!runnable) {
+      return notOurs(`Cannot start ${workflow.command}`, 'Check that the command is installed and executable in the test environment.');
+    }
+  }
 
   let screen: Screen;
   try {
@@ -570,7 +606,7 @@ async function driveOnAScreen(
       // all. Without it a curses program either refuses to start or falls back
       // to a dumb mode and draws nothing, and the screen would be empty for a
       // reason that has nothing to do with the application.
-      env: { ...childEnvironment(process.env, env), TERM: 'xterm-256color' },
+      env: { ...childEnv, TERM: 'xterm-256color' },
     });
   } catch (err) {
     screen.dispose();
@@ -578,7 +614,7 @@ async function driveOnAScreen(
     // itself. A platform with no prebuilt binding says so here, by name, and
     // the workflow is blocked rather than failed: nothing was learned about
     // the program.
-    return notOurs('a pseudo terminal could not be opened', err);
+    return notOurs(`a pseudo terminal could not be opened for ${workflow.command}`, err);
   }
   const tail = holdTheTail(child);
 
@@ -933,12 +969,28 @@ async function driveOnAScreen(
   // small. That is what has to land before the emulator is disposed under it.
   queue.close();
   await queue.settled;
+  const probeVerdict = explore && !watching ? judgeAll(workflow.expect, transcript) : undefined;
+  // Only change the existing terminal. Replaying a command or sending an
+  // extra key could repeat a write or confirm a destructive prompt.
+  let resized = false;
+  if (probeVerdict === 'met' && !exited && !ranOutOfTime &&
+      !stillWriting && behind === 0 && deadline - Date.now() >= EXIT_GRACE_MS) {
+    try {
+      // No more bytes are needed; holding the slave delays the exit event.
+      tail.close();
+      child.resize(size.cols > 40 ? 40 : 80, size.rows);
+      resized = true;
+      await sleep(EXIT_GRACE_MS);
+    } catch {
+      // A process can exit between the check and the resize.
+    }
+  }
   // What the program did is settled here, before letting go of it. Releasing
   // kills a program still running, and on Windows it waits a moment after, so
   // the exit that kill causes would otherwise arrive in time to be read as the
   // program's own, and a program the driver stopped would be reported as one
   // that failed.
-  const ended = exited;
+  const ended = exited ?? (explore ? pendingExit(child) : undefined);
   await release(child, ended !== undefined);
   tail.close();
   screen.dispose();
@@ -950,7 +1002,11 @@ async function driveOnAScreen(
   if (forbidden !== undefined) {
     return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
   }
-  const verdict = judgeAll(workflow.expect, transcript);
+  const verdict = probeVerdict ?? judgeAll(workflow.expect, transcript);
+  if (explore && verdict === 'met' && ended && (ended.code !== 0 || ended.signal)) {
+    const probe = resized ? 'resizeExit' : 'badExit';
+    return { cause: 'application-error', detail: probeDetails[probe], probe, output: transcript };
+  }
   if (verdict === 'met' && watching && ranOutOfTime) {
     // Met wins on its own because more output can only add to a transcript.
     // That argument does not cover what must NEVER appear, which the keys
@@ -975,6 +1031,7 @@ async function driveOnAScreen(
   if (verdict === 'met') {
     return {
       cause: 'succeeded',
+      ...(resized ? { probe: 'resized' as const } : {}),
       detail: watching
         ? `Every expectation appeared on the ${drew} screen the program drew, and nothing it must never show did${ended ? '' : ` in the ${budgetMs} ms it was watched`}.`
         : `Every expectation appeared on the ${drew} screen the program drew.`,
@@ -1324,7 +1381,12 @@ function holdTheTail(child: unknown): { close(): void } {
     turn();
     return socket;
   };
-  return { close };
+  return {
+    close() {
+      socket.destroy = destroy;
+      close();
+    },
+  };
 }
 
 /** The part of node-pty's Windows terminal that `release` reaches into. It is
@@ -1336,6 +1398,13 @@ interface WindowsAgent {
   readonly _exitCode?: number;
   readonly _inSocket?: { destroy(): void };
   readonly _outSocket?: { destroy(): void };
+}
+
+/** ConPTY can still be flushing the screen when the program has already
+ *  exited. Read the same status release uses, before cleanup can change it. */
+export function pendingExit(child: unknown): { code: number; signal: undefined } | undefined {
+  const code = (child as { _agent?: WindowsAgent })._agent?._exitCode;
+  return code === undefined ? undefined : { code, signal: undefined };
 }
 
 /** release lets go of a program's pseudo terminal once the workflow is over.
