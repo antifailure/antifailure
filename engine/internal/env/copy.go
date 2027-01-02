@@ -426,7 +426,7 @@ func (o *Orchestrator) OlderThanCode(ctx context.Context) ([]string, error) {
 // after what goes into it, so this builds nothing.
 func (o *Orchestrator) imagesOnDisk(ctx context.Context) (map[string]string, error) {
 	opts := o.opts
-	opts.Progress = nil
+	opts.Progress, opts.envID = nil, o.envID
 	quiet, err := New(opts)
 	if err != nil {
 		return nil, err

@@ -93,6 +93,7 @@
   line-height: 1.65;
   letter-spacing: -0.02em;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .hm .shell span {
   color: var(--pg-ink-2);

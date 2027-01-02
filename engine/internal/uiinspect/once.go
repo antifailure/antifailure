@@ -50,8 +50,8 @@ func once(r *Report, kept []Finding, each []report.Finding) (first []int) {
 		default:
 			continue
 		}
-		// In front, because a comment leaves out the end of a long text.
-		each[lead].Detail = pagesOf(kept, each, group) + " " + each[lead].Detail
+		// Keep the page list separate from the comment's limit on error text.
+		each[lead].Detail = pagesOf(kept, each, group) + "\n" + each[lead].Detail
 	}
 	return first
 }

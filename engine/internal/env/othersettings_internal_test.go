@@ -69,6 +69,7 @@ func TestOtherSettings(t *testing.T) {
 		"a file in a folder it names":          {by("load --from=data"), by("load --from=data"), map[string]string{"data/big/hooks.json": "b"}, "data/big/hooks.json is different"},
 		"a script at the top names no folder":  {by("node fill.js"), by("node fill.js"), map[string]string{"app/a.js": "b"}, ""},
 		"a file about people":                  {settingsYAML, settingsYAML, map[string]string{"../.github/CODEOWNERS": "b"}, ""},
+		"a text that an action can read":       {settingsYAML, settingsYAML, map[string]string{"../.github/actions/up/ask.md": "b"}, "ask.md is different"},
 		"an action":                            {settingsYAML, settingsYAML, map[string]string{"../.github/actions/up/action.yml": "b"}, "action.yml is different"},
 		"a job that is called a test":          {settingsYAML, settingsYAML, map[string]string{"../.github/workflows/test_api.yml": "b"}, "test_api.yml is different"},
 	} {

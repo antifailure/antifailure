@@ -62,7 +62,7 @@ func TestOrchestrator_ABranchNamedOnTheCommandLineIsTheEnvironmentItNames(t *tes
 		o, err := orchestrator(e, baseline, false)
 		require.NoError(t, err, baseline)
 		require.Equal(t, baseline, o.Branch())
-		require.Equal(t, env.EnvID("standing", baseline), o.EnvID(),
+		require.Equal(t, env.LocalEnvID(dir, "standing", baseline), o.EnvID(),
 			"%s: the environment the engine brought up under this name", baseline)
 		require.NotEqual(t, checkedOut.EnvID(), o.EnvID(),
 			"%s: and not the candidate, whose inbox its sign in link is not in", baseline)

@@ -125,6 +125,7 @@ export function finish(raw: WorkflowResult, known: Known): Finished {
   // does not compile until somebody has said here what happens to it.
   const done: Every<WorkflowResult> = {
     workflow: raw.workflow,
+    scheduling: raw.scheduling ? { start: raw.scheduling.start, rank: raw.scheduling.rank } : undefined,
     personality: raw.personality,
     outcome: {
       verdict: raw.outcome.verdict,
@@ -150,6 +151,12 @@ export function finish(raw: WorkflowResult, known: Known): Finished {
     // The engine looks these hosts up in what the network refused, so they go as they
     // are. It hides what is secret in them before anything is shown or stored.
     refused: raw.refused?.map((r) => ({ host: r.host, port: r.port, kind: r.kind, needed: r.needed })),
+    controlVerdicts: raw.controlVerdicts,
+    controlLeaves: raw.controlLeaves?.map(leaf => ({
+      labels: leaf.labels.map(say),
+      status: leaf.status,
+    })),
+    alternatives: raw.alternatives?.map(say),
     serverErrors: raw.serverErrors?.map((e) => ({ page: say(e.page), status: e.status })),
   };
   return present(done) as Finished;

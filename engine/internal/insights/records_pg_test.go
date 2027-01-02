@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	afgate "github.com/antifailure/antifailure/engine/internal/gate"
@@ -170,6 +171,39 @@ func TestRecordCountOfALargerTable(t *testing.T) {
 	defer done()
 	counted, _ := insights.CountsRecords(context.Background(), db.conn, time.Millisecond)
 	require.True(t, counted)
+}
+
+// cutOnce is a transaction whose first statement runs into the time limit.
+type cutOnce struct {
+	pgx.Tx
+	cut bool
+}
+
+func (c *cutOnce) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if !c.cut {
+		c.cut = true
+		return c.Tx.Exec(ctx, "SELECT pg_sleep(5)")
+	}
+	return c.Tx.Exec(ctx, sql, args...)
+}
+
+// The limit of a count still holds for the undo after it. When a busy server needed longer
+// for that, the comparison of every table was dropped.
+func TestRecordCountWhoseUndoIsCut(t *testing.T) {
+	db, done := requireDatabase(t, "record_undo")
+	defer done()
+	ctx := context.Background()
+	tx, err := db.conn.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SET LOCAL statement_timeout='30s'; "+insights.CountSavepoint+"; SET LOCAL statement_timeout=1")
+	require.NoError(t, err)
+	slow := &cutOnce{Tx: tx}
+	require.NoError(t, insights.UndoCount(ctx, slow))
+	require.True(t, slow.cut)
+	var limit string
+	require.NoError(t, tx.QueryRow(ctx, "SHOW statement_timeout").Scan(&limit))
+	require.Equal(t, "30s", limit, "the next count starts without the limit of this one")
 }
 
 // Somebody else's transaction that ends soon costs a moment, and not the comparison.

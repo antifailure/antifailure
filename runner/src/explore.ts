@@ -36,7 +36,8 @@ type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 
 import { signIn, credentialsOf, type Persona } from './login.ts';
 import { applicationFault, backAgain, type Seen, type Who } from './execute.ts';
 import type { InboxSource } from './inbox.ts';
-import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
+import { forbidden, unasked } from './consent.ts';
+import { ENDS, leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
@@ -289,14 +290,7 @@ export interface Observation {
  */
 export const DESTRUCTIVE: readonly RegExp[] = [
   SIGN_OUT,
-  /\b(delete|destroy|erase|wipe)\b/i,
-  // What is ended may stand a few words further on: "Cancel your current plan". A
-  // menu or a panel that is closed ends nothing.
-  /\b(?:deactivate|disable|terminate|close|cancel)\s+(?:(?!(?:and|or|to)\b)\S+\s+){0,3}(?:account|subscription|plan|membership|trial|workspace|organi[sz]ation)s?\b(?!\s+(?:menu|switcher|picker|panel|sidebar|drawer|dialog|form|details|settings|preview|comparison|summary|banner|notice|message|changes)\b)/i,
-  // "Leave plans" is a page where people work, so these two end fewer things.
-  /^(?:end|leave)\s+(?:(?!(?:and|or|to)\b)\S+\s+){0,3}(?:subscription|membership|trial|workspace|organi[sz]ation)s?\b/i,
-  /\bremove\b/i,
-  /\brevoke\b/i,
+  ...ENDS,
 ];
 
 /** Controls that promise to move somebody forward. A submit control does too,
@@ -377,6 +371,9 @@ export class Explorer {
   readonly #refused = new Set<string>();
   /** alone is every control that something else than its name says to leave alone, by page. */
   readonly #alone = new Set<string>();
+  /** Labels that more than one control of a page has, by page. Which one is pressed would
+   *  be a guess, so none is, and each counts as left untried. */
+  readonly #shared = new Set<string>();
 
   #reached = false;
 
@@ -416,7 +413,11 @@ export class Explorer {
   }
 
   get findings(): readonly Finding[] { return this.#findings; }
-  get missing(): readonly string[] { return this.#missing; }
+  get missing(): readonly string[] {
+    const left = [...this.#controlsAt.keys()].reduce((total, url) => total + this.#untried(url).length, 0);
+    if (!left) return this.#missing;
+    return [...this.#missing, `Visible choices left untried across visited pages: ${left}.`];
+  }
   get visited(): readonly string[] { return Array.from(this.#controlsAt.keys(), (u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
 
@@ -468,10 +469,19 @@ export class Explorer {
   observe(snapshot: Snapshot, step: number): boolean {
     const url = snapshot.url;
 
-    const seen = this.#controlsAt.get(url) ?? new Set<string>();
+    // Both local choices and backtracking use the latest visit.
+    const seen = new Set<string>();
     for (const control of snapshot.controls) {
       seen.add(control);
-      if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
+      if (endsBy(snapshot, control) !== undefined || notAllowed(this.#goal, snapshot, control)) this.#alone.add(`${url}|${control}`);
+      const key = `${url}|${control}`;
+      if (!sharesLabel(snapshot, control)) this.#shared.delete(key);
+      else if (!this.#shared.has(key)) {
+        this.#shared.add(key);
+        if (!destructive(control) && !this.#alone.has(key) && !this.#pressed.has(key)) {
+          this.#missing.push(`Did not press "${control}" on ${this.redact(url)}: more than one control there has this label.`);
+        }
+      }
     }
     this.#controlsAt.set(url, seen);
 
@@ -785,12 +795,12 @@ export class Explorer {
   }
 
   /** refuse records a control the exploration would not press. */
-  refuse(control: string, url: string, by = control): void {
+  refuse(control: string, url: string, by: string | undefined, why?: string): void {
     if (this.#refused.has(control)) return;
     this.#refused.add(control);
     this.#missing.push(
-      `Did not press "${control}" on ${url}${otherwise(control, by)}: it looks like it destroys state, and an exploration ` +
-      `must not remove the thing the rest of the run would have looked at.`,
+      `Did not press "${control}" on ${url}${otherwise(control, by ?? control)}: ${why ?? 'it looks like it destroys state, and an exploration ' +
+        'must not remove the thing the rest of the run would have looked at.'}`,
     );
   }
 
@@ -831,7 +841,8 @@ export class Explorer {
     // One absent word can be a synonym, a page behind a password was never
     // seen, and a way out of the application was not followed. None of those
     // is a run that saw everything there was.
-    const sawEverything = exhausted && !this.#walled && !this.#partial && this.#departed.size === 0;
+    const skipped = [...this.#controlsAt.keys()].some((url) => this.#untried(url).length > 0);
+    const sawEverything = exhausted && !skipped && !this.#walled && !this.#partial && this.#departed.size === 0;
     if (sawEverything && this.#subject.length > 1 && never.length === this.#subject.length) {
       this.#findings.push({
         kind: 'goal_unreached',
@@ -862,8 +873,12 @@ export class Explorer {
     return [...(this.#controlsAt.get(url) ?? [])].filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
   }
 
-  #candidates(url: string): string[] {
+  #untried(url: string): string[] {
     return this.#offered(url).filter((c) => !this.#pressed.has(`${url}|${c}`));
+  }
+
+  #candidates(url: string): string[] {
+    return this.#untried(url).filter((c) => !this.#shared.has(`${url}|${c}`));
   }
 
   /** choose picks among the candidates, preferring the ones the goal names.
@@ -903,11 +918,29 @@ export function destructive(control: string): boolean {
   return DESTRUCTIVE.some((p) => p.test(control));
 }
 
+/** notAllowed is why the goal's own words keep a control from being pressed, by the rules
+ *  that a written task follows. Cancel alone is judged by what it stands beside. */
+function notAllowed(goal: Pick<Goal, 'goal'>, snapshot: Pick<Snapshot, 'also' | 'submits'>, control: string): string | undefined {
+  const task = { description: goal.goal, expect: [] };
+  if (forbidden(task, snapshot, control)) return 'the goal says not to do that.';
+  return unasked(task, { ...snapshot, submits: [] }, control) ? 'it takes back something, and the goal does not say so.' : undefined;
+}
+
 /** endsBy is what says that a control is to be left alone: its name, anything else it
  *  is called, or the address it leads to. Undefined when nothing does. */
 export function endsBy(snapshot: Pick<Snapshot, 'also'>, control: string): string | undefined {
   return saysOf(snapshot, control).find((said) => destructive(said) || leadsOut(said));
 }
+
+/** sharesLabel says whether a press by this name could reach one of several controls that
+ *  do different things. Two links to one page are one control. Only a browser can tell. */
+function sharesLabel(snapshot: Snapshot, control: string): boolean {
+  const named = anchor(control);
+  if (snapshot.controls.some((other) => other !== control && named.test(other))) return true;
+  const several = snapshot.submitForms ? snapshot.apart : snapshot.ambiguous;
+  return several?.some((other) => named.test(other)) ?? false;
+}
+
 /** otherwise tells a reader what the name of a control that was left alone does not. */
 export const otherwise = (control: string, by: string): string =>
   (by === control ? '' : by.startsWith('/') ? `, which leads to ${by.split('?')[0]}` : `, which is also called "${by}"`);
@@ -1051,6 +1084,7 @@ export interface Surface {
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
 export interface Pursuit {
+  readonly blocked?: string;
   readonly explorer: Explorer;
   readonly steps: readonly string[];
   readonly journey: readonly Move[];
@@ -1074,6 +1108,7 @@ export async function pursue(
   goal: Goal, surface: Surface, clock: Clock = systemClock,
   onStep: (text: string, url: string) => void = () => {},
   secrets: readonly string[] = [],
+  path?: ExploreJob['path'],
 ): Promise<Pursuit> {
   const explorer = new Explorer(goal, secrets);
   const journey: Move[] = [];
@@ -1114,6 +1149,7 @@ export async function pursue(
     return fresh.length > 0 ? 'stayed' : 'no';
   };
   const open = async (url: string): Promise<boolean> => {
+    if (path && !path.discover('goto', url)) throw new Error('Exploration decisions differ.');
     try {
       await surface.goto(url);
       return true;
@@ -1163,6 +1199,9 @@ export async function pursue(
     if (await left(await address(), lastURL)) continue;
     const before = step === 0 ? await settled(await surface.snapshot()) : await surface.snapshot();
     if (await left(before.url, lastURL)) continue;
+    if (step === 0 && path && !path.screen(before)) {
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Opening screen differs from the saved exploration.' };
+    }
     lastURL = before.url;
     if (step === 0) explorer.answered(before, step);
     explorer.lacks(elsewhere().lacking);
@@ -1171,7 +1210,8 @@ export async function pursue(
     // walked past rather than only the ones it happened to reach for.
     for (const control of before.controls) {
       const by = endsBy(before, control);
-      if (by !== undefined) explorer.refuse(control, before.url, by);
+      const why = by === undefined ? notAllowed(goal, before, control) : undefined;
+      if (by !== undefined || why) explorer.refuse(control, before.url, by, why);
     }
     if (explorer.observe(before, step)) {
       record(`The page now says the goal is met: ${before.url}`, before.url);
@@ -1196,6 +1236,10 @@ export async function pursue(
       continue;
     }
 
+    if (path && move.kind !== 'goto' && !path.discover(move.kind, move.kind === 'click' ? move.control : move.field)) {
+      explorer.forget(move, before.url);
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Selected action differs from the saved exploration.' };
+    }
     const windows = elsewhere().windows;
     const at = clock.monotonicMs();
     const control = move.kind === 'click' ? move.control : undefined;
@@ -1238,6 +1282,9 @@ export async function pursue(
     const after = await settled(read);
     if (await left(after.url, before.url, control)) continue;
     explorer.lacks(elsewhere().lacking);
+    if (path && !path.screen(after)) {
+      return { explorer, steps, journey, taken: step + 1, lastURL: after.url, blocked: 'Result screen differs from the saved exploration.' };
+    }
     explorer.answered(after, step, control);
     explorer.settle(move, before, after, took, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;
@@ -1249,6 +1296,7 @@ export async function pursue(
 
 /** Everything an exploration run needs. */
 export interface ExploreJob {
+  readonly path?: import('./decisions.ts').DecisionPath;
   readonly baseURL: string;
   readonly artifacts: string;
   readonly goals: readonly Goal[];
@@ -1284,6 +1332,7 @@ export async function explore(job: ExploreJob): Promise<Exploration[]> {
   }
   const out: Exploration[] = [];
   for (const goal of job.goals) {
+    if (job.path && !job.path.goal(goal.name, goal.seed, goal.goal)) break;
     out.push(await exploreOne(job, goal));
   }
   return out;
@@ -1339,6 +1388,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       artifacts: job.artifacts,
       ...(job.headless === undefined ? {} : { headless: job.headless }),
       application: job.baseURL,
+      ...(job.path ? { unrecorded: true, reply: job.path.reply } : {}),
       live: { sink, agent: desc.id },
       answered: () => { backAgain(seen, who); },
       ...(goal.viewport
@@ -1407,7 +1457,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         text: scrubReported(text, secrets),
         url: reduceURL(url, secrets),
       }),
-      secrets,
+      secrets, job.path,
     );
     attempt = {
       cause: 'explored',
@@ -1416,7 +1466,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     };
     // Not a pass, because what is behind such a page was not explored. Not a failure
     // either, because no exploration fails a build.
-    const { failed } = pursuit.explorer;
+    const failed = pursuit.blocked ?? pursuit.explorer.failed;
     if (failed) attempt = { ...attempt, cause: 'environment-incomplete', detail: failed };
   } catch (err) {
     // The same split the declared runner makes. A browser that would not open
@@ -1570,13 +1620,14 @@ function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
   const pages = explorer.visited.length;
   const result = explorer.reached
-    ? 'Page text matched the goal.'
+    ? 'The page matched the goal words on screen.'
     : explorer.findings.some((f) => f.kind === 'goal_unreached')
       ? 'The browser did not reach the goal.'
       : 'The browser did not confirm the goal.';
+  const untried = explorer.missing.find(note => note.startsWith('Visible choices left untried'));
   const findings = n ? ` Found ${n} ${n === 1 ? 'issue' : 'issues'} to review.` : '';
   return `${result} Explored ${pages} ${pages === 1 ? 'page' : 'pages'} in ` +
-    `${steps} ${steps === 1 ? 'step' : 'steps'}.${findings} ` +
+    `${steps} ${steps === 1 ? 'step' : 'steps'}.${findings}${untried ? ' ' + untried : ''} ` +
     'A pass means exploration finished. Use a workflow expectation to verify the result.';
 }
 

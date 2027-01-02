@@ -173,7 +173,8 @@ var pipelineDirectory = regexp.MustCompile(`(^|/)\.(github|circleci|buildkite|wo
 
 // settingsFile is a file that sets values for the application or for this run: an
 // environment file, or a pipeline, which can set a variable a service takes from
-// it and can fill the database a copy is made of.
+// it and can fill the database a copy is made of. p is named from the directory of the
+// manifest, so the .github of the repository can be above it.
 func settingsFile(p string) bool {
 	name := slashpath.Base(p)
 	switch {
@@ -182,6 +183,9 @@ func settingsFile(p string) bool {
 	case slices.Contains([]string{".travis.yml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml",
 		"buildkite.yml", ".drone.yml", ".gitattributes", ".lfsconfig", ".gitmodules", "mise.toml", ".mise.toml", ".tool-versions"}, name):
 		return true
+	}
+	if _, name, ok := strings.Cut("/"+p, "/.github/"); ok && forPeople(name) {
+		return false
 	}
 	return pipelineDirectory.MatchString(p)
 }

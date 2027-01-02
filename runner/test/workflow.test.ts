@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
+  DeterministicPlanner, newPlatformError, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
   keywords, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
@@ -555,4 +555,265 @@ test('no part of a secret is left where a quote from the page was cut', () => {
     }
   }
   assert.match(observed(`${words(200)}end`, 'start'), /word\.\.\."$/, 'cut between two words');
+});
+
+test('an explicit pickup instruction wins over Place order on a full menu', async () => {
+  const controls = ['Add another', 'Apply coupon', 'Choose pickup', 'Place order', 'Cancel order'];
+  const action = await next({
+    ...review,
+    description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+    expect: ['"Delivery: pickup"'],
+  }, page({ controls, submits: controls }));
+  assert.equal(action.kind, 'click');
+  if (action.kind === 'click') {
+    assert.match('Choose pickup', action.control);
+    assert.doesNotMatch('Place order', action.control);
+  }
+});
+
+test('missing or ambiguous opening choices cannot fall through to checkout', async () => {
+  for (const labels of [[], ['Choose pickup', 'Choose pickup']]) {
+    const controls = ['Add another', 'Apply coupon', ...labels, 'Place order', 'Cancel order'];
+    const action = await next({
+      ...review,
+      description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+      expect: ['"Delivery: pickup"'],
+    }, page({ controls, submits: controls }));
+    assert.equal(action.kind, 'stuck');
+    if (action.kind === 'stuck') assert.equal(action.missingControl, true);
+  }
+});
+
+test('opening labels allow a purpose and keep the named submit after filling', async () => {
+  const create = await next({ ...review, description: 'Press New Document to start writing.' },
+    page({ controls: ['New Document'] }));
+  assert.equal(create.kind, 'click');
+  const task = { ...review, description: 'Press Save.' };
+  const form = { controls: ['Continue', 'Save'], submits: ['Continue', 'Save'] };
+  const fill = await next(task, page({ ...form, fields: [
+    { name: 'Title', type: 'text', required: true, filled: false },
+  ] }));
+  assert.equal(fill.kind, 'fill');
+  const save = await next(task, page(form), [fill]);
+  assert.equal(save.kind, 'click');
+  if (save.kind === 'click') assert.match('Save', save.control);
+});
+
+test('a missing Send to review action never selects Send', async () => {
+  for (const description of ['Press Send to review.', 'Press "Send to review".', 'Press "Send to start writing".']) {
+    const action = await next({ ...review, description }, page({ controls: ['Send'] }));
+    assert.equal(action.kind, 'stuck');
+  }
+});
+
+test('a purpose with an explicit object follows the opening label', async () => {
+  const task = { ...review, description: 'Press Continue to confirm your order.' };
+  const action = await next(task, page({ controls: ['Continue'] }));
+  assert.equal(action.kind, 'click');
+  if (action.kind === 'click') assert.match('Continue', action.control);
+});
+
+test('a missing Continue to review your order never selects Continue', async () => {
+  const task = { ...review, description: 'Press Continue to review your order.' };
+  assert.equal((await next(task, page({ controls: ['Continue'] }))).kind, 'stuck');
+});
+
+test('a draft uses only the supplied answers for its own form', async () => {
+  const task = { ...review, description: 'Press Save draft.', answers: { Email: 'a@example.test' } };
+  const screen = page({
+    controls: ['Save draft'], submits: ['Save draft'],
+    submitForms: { 'Save draft': { index: 1, skipsValidation: true } },
+    fields: [
+      { name: 'Phone', type: 'text', formIndex: 1, required: true, filled: false },
+      { name: 'Resume', type: 'file', formIndex: 1, required: true, filled: false },
+      { name: 'Email', type: 'email', formIndex: 1, required: true, filled: false },
+    ],
+  });
+  const fill = await next(task, screen);
+  assert.equal(fill.kind, 'fill');
+  if (fill.kind === 'fill') {
+    assert.equal(fill.value, 'a@example.test');
+    assert.equal(fill.formIndex, 1);
+  }
+  assert.equal((await next(task, screen, [fill])).kind, 'click');
+});
+
+test('custom validation keeps required answers and lets the application decide on uploads', async () => {
+  const task = { ...review, description: 'Press Send application.' };
+  const screen = page({
+    controls: ['Send application'], submits: ['Send application'],
+    submitForms: { 'Send application': { index: 0, skipsValidation: true } },
+    fields: [
+      { name: 'Resume', type: 'file', formIndex: 0, required: true, filled: false },
+      { name: 'Email', type: 'email', formIndex: 0, required: true, filled: false },
+    ],
+  });
+  const fill = await next(task, screen);
+  assert.equal(fill.kind, 'fill');
+  assert.equal((await next(task, screen, [fill])).kind, 'click');
+});
+
+test('implicit required fields retain their form owner', async () => {
+  const planner = new DeterministicPlanner(freshIdentity('implicit'));
+  for (const type of ['email', 'checkbox']) {
+    const action = await planner.next({ name: 'profile', description: 'Update profile.', expect: ['Saved'] }, {
+      url: '/', title: '', text: '', controls: [], submits: [], unnamed: 0,
+      fields: [{ type, name: 'Email', required: true, filled: false, formIndex: 2 }],
+    }, []);
+    assert.ok(action.kind === 'fill' || action.kind === 'check');
+    assert.equal(action.formIndex, 2);
+  }
+});
+
+test('a follow-up clause starts after the requested opening label', async () => {
+  for (const description of ['Press Pay and see the order.', 'Press Pay then Confirm.']) {
+    const action = await next({ ...review, description }, page({ controls: ['Pay', 'Confirm'] }));
+    assert.ok(action.kind === 'click' && action.control.test('Pay'));
+  }
+});
+
+test('a complete label containing then wins before the purpose clause', async () => {
+  const action = await next({ ...review, description: 'Press Save then close to confirm your changes.' },
+    page({ controls: ['Save', 'Save then close'] }));
+  assert.ok(action.kind === 'click' && action.control.test('Save then close'));
+});
+
+test('a follow-up purpose identifies Close and a field instruction allows filling', async () => {
+  const save = await next({ ...review, description: 'Click Save.' }, page({ controls: ['Save'] }));
+  assert.equal(save.kind, 'click');
+  const close = await next({ ...review, description: 'Click Save then click Close to confirm your changes.' },
+    page({ controls: ['Close', 'Close to confirm your changes'], submitForms: {} }), [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  const email = await next({ ...review, description: 'Click Save then enter your email.' },
+    page({ submitForms: {}, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }), [save]);
+  assert.equal(email.kind, 'fill');
+});
+
+test('a later field instruction cannot skip an intervening click or accept a stale receipt', async () => {
+  const task = { ...review, description: 'Click Save then Close then enter your email.', expect: ['"Saved"'] };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const receipt = page({ text: 'Saved', controls: ['Close'], submitForms: {} });
+  const close = await next(task, receipt, [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  assert.equal((await next(task, receipt, [save, close])).kind, 'stuck');
+  const fill = await next(task, { ...receipt, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }, [save, close]);
+  assert.equal(fill.kind, 'fill');
+  assert.equal((await next(task, receipt, [save, close, fill])).kind, 'done');
+});
+
+test('an expected error and a separate button can satisfy the same expectation', () => {
+  const task = { ...review, expect: ['"Payment declined" and "Retry"'] };
+  const text = 'Payment declined.\nRetry';
+  assert.equal(newPlatformError(task, page({ text }), page()), false);
+  assert.equal(newPlatformError(task, page({ text: text + '\nNetwork error.' }), page()), true);
+});
+
+test('an expected failure does not excuse another failure with the same prefix', () => {
+  const task = { ...review, expect: ['"Failed to load recommendations" and "Retry"'] };
+  const text = 'Failed to load recommendations.\nRetry';
+  assert.equal(newPlatformError(task, page({ text }), page()), false);
+  assert.equal(newPlatformError(task, page({ text: text + '\nFailed to load checkout.' }), page()), true);
+});
+
+test('a named dropdown requires an explicit option', async () => {
+  const task = { ...review, description: 'Click Save then enter your country.' };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const form = page({ submitForms: {}, fields: [
+    { name: 'Country', type: 'select-one', required: true, filled: false, formIndex: 1 },
+  ] });
+  assert.equal((await next(task, form, [save])).kind, 'stuck');
+  const choice = await next({ ...task, answers: { Country: 'France' } }, form, [save]);
+  assert.equal(choice.kind, 'fill');
+  assert.equal(choice.value, 'France');
+  assert.equal(choice.formIndex, 1);
+});
+
+test('an unquoted expected failure can appear beside a separate quoted action', () => {
+  const task = { ...review, expect: ['Network error "Retry"'] };
+  assert.equal(newPlatformError(task, page({ text: 'Network error.\nRetry' }), page()), false);
+});
+
+test('a matching transaction can follow a past decline in payment history', () => {
+  const task = { ...review, expect: ['"Today: Payment completed"'] };
+  const text = 'Payment history\nYesterday: Payment declined\nToday: Payment completed';
+  const changed = (text: string) => newPlatformError(task, page({ text }), page());
+  assert.equal(changed(text), false);
+  assert.equal(changed(text.replace('Yesterday', 'Today')), true);
+  assert.equal(changed(text + '\nNetwork error.'), true);
+  assert.equal(changed(text.replace('Payment history', 'Checkout')), true);
+});
+
+test('retrying an older payment can produce a new decline', () => {
+  const task = { ...review, description: 'Click Retry.', expect: ['"Retry submitted"'] };
+  const opening = page({ text: 'Payment history\nYesterday: Payment pending', controls: ['Retry'] });
+  const result = page({ text: 'Payment history\nYesterday: Payment declined\nRetry submitted' });
+  assert.equal(newPlatformError(task, result, opening), true);
+});
+
+test('a sentence around the label still finds the control it opens with', async () => {
+  for (const [description, label] of [
+    ['Click the Sign up button and create an account.', 'Sign up'],
+    ['Click Sign up and create an account.', 'Sign up'],
+    ['Press the "Checkout" button.', 'Checkout'],
+    ['Click on Checkout.', 'Checkout'],
+    ['Press Checkout, then pay.', 'Checkout'],
+    ['Press Checkout and pay with the saved card.', 'Checkout'],
+    ['Click Archive, then read the list.', 'Archive'],
+    ['Press the "Archive" button.', 'Archive'],
+    ['Press Confirm to place the order.', 'Confirm'],
+  ] as const) {
+    const action = await next({ ...review, description }, page({ controls: ['Continue', label], submits: [] }));
+    assert.ok(action.kind === 'click' && action.control.test(label), `${description}: ${action.kind} ${action.why}`);
+  }
+});
+
+test('a label with "to" in it is never the shorter control', async () => {
+  for (const [description, label] of [['Press Send to review.', 'Send'], ['Press Add to cart.', 'Add'], ['Press Send to the team.', 'Send'], ['Press Continue to complete your order.', 'Continue'], ['Press Checkout.', 'Checkout and pay']] as const) {
+    const action = await next({ ...review, description }, page({ controls: [label], submits: [] }));
+    assert.equal(action.kind, 'stuck', description);
+  }
+});
+
+test('a description of a control without its label is read as any other task', async () => {
+  const action = await next({ ...review, description: 'Press the green button at the bottom to buy.' },
+    page({ controls: ['Pay now'] }));
+  assert.ok(action.kind === 'click' && action.control.test('Pay now'));
+});
+
+test('a page before the named control is passed through, and a longer label is the control', async () => {
+  const task = { ...review, description: 'Press Archive.' };
+  const before = await next(task, page({ controls: ['Next'] }));
+  assert.ok(before.kind === 'click' && before.control.test('Next'));
+  const plan = await next({ ...review, description: 'Click Upgrade.' }, page({ controls: ['Upgrade to Pro'] }));
+  assert.ok(plan.kind === 'click' && plan.control.test('Upgrade to Pro'));
+  const pay = await next(task, page({ controls: ['Pay now'] }));
+  assert.ok(pay.kind === 'stuck' && pay.missingControl);
+});
+
+test('a later step that names no control or field of the page does not stop the task', async () => {
+  const task = { ...review, description: 'Press Sign up then fill in the form and submit.' };
+  const opened = await next(task, page({ controls: ['Sign up'], submitForms: {} }));
+  assert.equal(opened.kind, 'click');
+  const form = page({ controls: ['Create'], submits: ['Create'], submitForms: { Create: { index: 0, skipsValidation: false } },
+    fields: [{ name: 'Email', type: 'email', required: true, filled: false, formIndex: 0 }] });
+  const filled = await next(task, form, [opened]);
+  assert.equal(filled.kind, 'fill');
+  const sent = await next(task, { ...form, fields: form.fields.map(field => ({ ...field, filled: true })) }, [opened, filled]);
+  assert.ok(sent.kind === 'click' && sent.control.test('Create'));
+});
+
+test('a new line that only speaks about failures is not an error of the app', () => {
+  const task = { ...review, expect: ['"Parcel 12"'] };
+  const shows = (line: string, controls: string[] = []) => newPlatformError(task, page({ text: 'Parcel 12\n' + line, controls }), page());
+  for (const line of [
+    'What to do if something went wrong with a parcel', 'How to fix a network error', 'No unexpected error today.',
+    'Network error rate: 2%', 'Payment failed emails', 'Call us when you are unable to reach the driver.',
+  ]) assert.equal(shows(line), false, line);
+  assert.equal(shows('Payment failed', ['Payment failed']), false, 'a link to the failed payments');
+  for (const line of [
+    'Something went wrong.', 'Network error', 'Sorry, something went wrong. Try again.', 'Payment failed',
+    'We could not process the order.', 'Something went wrong, write to us if it happens again.', 'Unable to load recommendations',
+  ]) assert.equal(shows(line), true, line);
 });

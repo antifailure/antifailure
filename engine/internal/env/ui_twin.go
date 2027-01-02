@@ -93,7 +93,7 @@ func (o *Orchestrator) finishTeardown(suffix string) string {
 // interfaceOrchestrator is this orchestrator with a second environment.
 func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, error) {
 	opts := o.opts
-	opts.Branch = o.opts.Branch + interfaceSuffix
+	opts.Branch, opts.envID = o.opts.Branch+interfaceSuffix, ""
 	opts.PinGolden = golden
 	opts.Progress = func(line string) { o.progress("interface: " + line) }
 	opts.Getenv = cacheReadOnly(opts.Getenv)

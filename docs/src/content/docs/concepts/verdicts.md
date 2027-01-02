@@ -13,8 +13,8 @@ check.
 | `pass` | Everything asked, nothing found. | 0 |
 | `warn` | Something is worth a look and does not stop the merge. | 0 |
 | `flaky` | A workflow passed only sometimes. | 0 |
-| `blocked` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
-| `unverified` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
+| `blocked` | The runner or the environment could not evaluate something. | 9 for missing required setup under the default policy |
+| `unverified` | A workflow ran and proved nothing either way. | 9 for missing required setup under the default policy |
 | `fail` | A workflow failed, an invariant did not hold, or a finding your policy puts at `fail`. | non zero |
 
 When more than one applies, the run reports the worst: `fail`, then `flaky`,
@@ -32,14 +32,19 @@ priority.
 
 ## Blocked is not a failure
 
-`blocked` is the one worth reading twice. It means a browser did not start, an
-environment did not come up, or an invariant could not be asked. That is a fact
-about our tooling and not about your change, so it exits zero and the comment
-says so in as many words.
+When a workflow declares `expect`, a missing tool or an incomplete environment
+can prevent the runner from checking that expectation. With the default
+`policy.workflows_unverified: fail`, both `af test` and `af ci` exit 9 in
+that case. For example, a terminal task can pass while two iOS tasks are
+blocked because the machine lacks Xcode. The report keeps the terminal result
+and marks the run incomplete. A proven application failure still exits 8.
 
-This is deliberate. A check that failed a build because our runner could not
-start is a check people route around, and a check people route around is a
-check that stops finding anything.
+If a required task uses a response invented by a model, the task stays
+`unverified` and the run also exits 9. Supply a mock fixture and run it again.
+
+For a mixed run, `warn` or `ignore` makes these gaps advisory. An optional
+view or a task without expectations can still be skipped beside a passing task
+without changing the exit code.
 
 ## A whole run that verified nothing is a failure
 
@@ -64,8 +69,7 @@ not be drafted for. The one exception is `fork_policy: never`, which exits `0`
 because the owner chose not to check forks. Such a pull request is
 [not protected](/docs/guides/github#where-it-is-enforced).
 
-Individual verdicts are untouched by this. One blocked workflow beside one that
-passed is still a passing run, because the run did test the application.
+Individual verdicts remain visible, including passes beside blocked tasks.
 
 If your project has no workflows yet, say so rather than being told:
 

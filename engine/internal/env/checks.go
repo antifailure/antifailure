@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -65,7 +66,7 @@ func CheckResultsOf(results []check.Result) []CheckResult {
 
 // MarkNoCache asks every check this orchestrator runs to execute again, even
 // when an earlier run's inputs were identical. Called by af test and af ci when
-// --no-cache is given, before RunChecks. Until the cache lands it only reaches
+// --no-cache is given, before RunPlannedChecks. Until the cache lands it only reaches
 // the runner, which is what the test for this asserts.
 func (o *Orchestrator) MarkNoCache() { o.noCache = true }
 
@@ -73,7 +74,7 @@ func (o *Orchestrator) MarkNoCache() { o.noCache = true }
 // branch rather than reusing it. Called by af ci, af test --ci, and af up --fresh.
 func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase, o.opts.goOn = true, &notNew{} }
 
-// RunChecks runs the manifest's checks, in declared order, and returns what each
+// RunPlannedChecks registers the selection before running it in plan order. It returns what each
 // reported.
 //
 // only is the --only selection, which names workflows and checks in one list.
@@ -83,7 +84,7 @@ func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase, o.opts.goOn =
 // Nothing here brings an environment up. A check that names a service runs in
 // that service's container. A check with an image gets its own container.
 // A project with only host checks never touches Docker.
-func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
+func (o *Orchestrator) RunPlannedChecks(ctx context.Context, only []string, plan check.Plan) ([]check.Result, error) {
 	if _, err := os.Stat(o.opts.Root); err != nil {
 		return nil, fmt.Errorf("checks: the repository root cannot be read: %w", err)
 	}
@@ -101,10 +102,14 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	baseNames := slices.Sorted(maps.Keys(base))
 	o.registerCheckSecrets(specs, baseNames)
 	r := o.checkRunner()
+	if db := o.opts.Manifest.Database; db != nil && db.Provider == schema.DBDocker {
+		r.ReadOutbox = o.readOutbox
+		r.ReadNotification = o.readNotification
+	}
 	r.Refused = append(r.Refused, baseNames...)
 	r.RefusedBy = base
 	r.EnvBlocked = baseReason
-	return r.Run(ctx, specs), nil
+	return r.RunPlanned(ctx, specs, plan), nil
 }
 
 // registerCheckSecrets gives the redactor every credential value the process
@@ -272,6 +277,9 @@ func (s serviceExecer) Exec(
 
 	var out check.Output
 	oc, err := lr.ExecInContainer(ctx, containerID, argv, cwd, timeout, &out)
+	if errors.Is(err, local.ErrProgramNotStarted) {
+		return check.ExecResult{}, check.ErrWorkerNotStarted
+	}
 	if err != nil {
 		return check.ExecResult{}, err
 	}

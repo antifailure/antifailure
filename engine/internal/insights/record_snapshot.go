@@ -141,17 +141,31 @@ func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32, shar
 				t.gap, t.slow = "the time limit ran out", true
 				continue
 			}
-			sub, err := tx.Begin(ctx)
-			if err != nil {
+			if _, err := tx.Exec(ctx, countSavepoint); err != nil {
 				return nil
 			}
-			t.try(ctx, sub, limit)
-			if sub.Rollback(ctx) != nil {
+			t.try(ctx, tx, limit)
+			if undoCount(ctx, tx) != nil {
 				return nil
 			}
 		}
 	}
 	return s
+}
+
+// countSavepoint is where a count starts, and undoCount goes back to it.
+const countSavepoint = "SAVEPOINT one_table"
+
+// undoCount goes back to before a count. The time limit of the count still holds for the
+// undo, and a busy server can take longer than that. The failure lifts the limit, so the
+// second try has the time it needs.
+func undoCount(ctx context.Context, tx pgx.Tx) error {
+	const undo = "ROLLBACK TO " + countSavepoint
+	_, err := tx.Exec(ctx, undo)
+	if err != nil {
+		_, err = tx.Exec(ctx, undo)
+	}
+	return err
 }
 
 // try counts the table, or says why it could not.

@@ -225,6 +225,9 @@ type Options struct {
 	// be a way to change what an environment reaches without changing the
 	// repository, and that is the thing this system exists to prevent.
 	Extensions *extension.Registry
+	// envID keeps the name of a copy for an orchestrator that works on the same one. In
+	// the middle of a start nothing may stand under it, and it must not change then.
+	envID string
 }
 
 // Orchestrator runs the lifecycle for one environment.
@@ -243,6 +246,7 @@ type Orchestrator struct {
 
 	opts     Options
 	envID    string
+	naming   naming
 	progress func(string)
 	// change is what ReadChange read, nil until it is called.
 	change *extent
@@ -388,10 +392,11 @@ func New(opts Options) (*Orchestrator, error) {
 		defer lineMu.Unlock()
 		unlocked(line)
 	}
-	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
+	id, unsure := opts.nameCopy(context.Background())
+	return &Orchestrator{opts: opts, envID: id, naming: naming{given: id, unsure: unsure}, progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
 }
 
-// EnvID returns the identifier for a project and branch.
+// EnvID returns the identifier for a project and branch shared across checkouts.
 //
 // Deterministic, so running af up twice on one branch addresses the same
 // environment rather than making a second one. Short and lowercase, because it
@@ -400,10 +405,23 @@ func New(opts Options) (*Orchestrator, error) {
 // names collide once they are cut to fit: feature/add-billing-to-the-checkout
 // and feature/add-billing-to-the-cart share their first twenty characters.
 func EnvID(project, branch string) string {
+	return LocalEnvID("", project, branch)
+}
+
+// LocalEnvID includes the canonical workspace in the hash, never the visible name.
+func LocalEnvID(root, project, branch string) string {
+	return scopedEnvID(dockerutil.ProjectScope(root), project, branch)
+}
+
+func scopedEnvID(scope, project, branch string) string {
 	if branch == "" {
 		branch = "default"
 	}
-	sum := sha256.Sum256([]byte(project + "\x00" + branch))
+	key := project + "\x00" + branch
+	if scope != "" {
+		key += "\x00" + scope
+	}
+	sum := sha256.Sum256([]byte(key))
 	return trimForName(project, 12) + "-" + trimForName(branch, 16) + "-" + hex.EncodeToString(sum[:])[:6]
 }
 
@@ -1279,6 +1297,13 @@ func (o *Orchestrator) placement(ctx context.Context) (schema.RuntimeTarget, err
 			"feature", edition.FeatureMultiRuntime)
 	}
 
+	return o.plannedTarget()
+}
+
+// Naming needs the same target before the runtime is opened. Only placement
+// authorizes its use.
+func (o *Orchestrator) plannedTarget() (schema.RuntimeTarget, error) {
+	cfg := o.opts.Manifest.Runtime
 	runtimes := make([]scheduler.Runtime, 0, len(cfg.Targets))
 	for _, t := range cfg.Targets {
 		runtimes = append(runtimes, scheduler.Runtime{
@@ -2173,6 +2198,7 @@ func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ct
 // first runs under the lock before anything else, and its error ends the call.
 func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
+	o.settleName(ctx)
 	s, err := o.openLocking(ctx, "af up", o.envID)
 	if err != nil {
 		return nil, err
@@ -2187,6 +2213,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 	var before []provider.RunningService
 	if onlyIfUp {
 		s.keep = true
+		if err := o.unnamed(); err != nil {
+			return nil, err
+		}
 		now, err := s.runtime.Status(ctx, o.envID)
 		if err != nil {
 			return nil, err
@@ -2211,6 +2240,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 	// run further down, after the refusals that need no runtime.
 	var refusal error
 	refusal, s.unsure = o.whose(ctx, s, o.envID)
+	if s.unsure == nil {
+		s.unsure = o.unnamed()
+	}
 	if refusal == nil && s.unsure == nil {
 		refusal = o.foreignBranch(ctx)
 	}
@@ -2288,6 +2320,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 		}
 		// Also before anything is created, for the same reason.
 		if err := o.checkMigrateTools(); err != nil {
+			return err
+		}
+		if err := o.recordScope(); err != nil {
 			return err
 		}
 		return o.recordEnvOwner(ctx)
@@ -4223,6 +4258,8 @@ type Teardown struct {
 	Pending []provider.PendingResource
 	// held is this environment's own database, when it can still hold real sessions.
 	held *HeldDatabaseError
+	// unsure says that nobody could tell whose environment it is.
+	unsure bool
 }
 
 // removalCommand is the one command that goes on without a store it refused.
@@ -4263,7 +4300,19 @@ func (o *Orchestrator) sayWhatTheStoreWasNotAskedFor(s *session, td *Teardown) {
 // strand the other resources, so each is attempted and what could not be
 // removed is returned, which is what makes the difference between exit 0 and
 // exit 10 meaningful.
+//
+// It goes on with what this checkout has of the branch under another name. See
+// downEarlier.
 func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
+	o.settleName(ctx)
+	td, err := o.down(ctx)
+	if err == nil {
+		o.downEarlier(ctx, td)
+	}
+	return td, err
+}
+
+func (o *Orchestrator) down(ctx context.Context) (*Teardown, error) {
 	s, err := o.openLocking(ctx, removalCommand, o.envID)
 	if err != nil {
 		return nil, err
@@ -4282,6 +4331,9 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		o.sayWhatTheStoreWasNotAskedFor(s, td)
 		return td, nil
 	}
+	if s.unsure == nil {
+		s.unsure = o.unnamed()
+	}
 
 	o.event(s, events.EnvDestroying, "removing "+o.envID)
 
@@ -4299,13 +4351,8 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		o.ReportDecisions(ctx, s)
 	}
 
-	// Build the finish command: "af down" plus --branch if the branch is not empty.
-	branch := o.Branch()
-	finish := "af down"
-	if branch != "" {
-		finish += " --branch " + shellQuote(branch)
-	}
-	td := o.teardown(ctx, s, o.envID, finish)
+	td := o.teardown(ctx, s, o.envID, o.finishCommand())
+	td.unsure = s.unsure != nil
 	o.sayWhatTheStoreWasNotAskedFor(s, td)
 
 	// Ordering, and it is load bearing rather than stylistic: the replay inside
@@ -4357,6 +4404,14 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		Detail:     detail,
 	})
 	return td, nil
+}
+
+// finishCommand is what to run again when a removal was not finished.
+func (o *Orchestrator) finishCommand() string {
+	if branch := o.Branch(); branch != "" {
+		return removalCommand + " --branch " + shellQuote(branch)
+	}
+	return removalCommand
 }
 
 // runtimePendingReason builds the pending reason sentence for a dead runtime.
@@ -4516,6 +4571,10 @@ func (o *Orchestrator) restoreSkipped(ctx context.Context, env *provider.Env) er
 
 // Status reports what is currently running.
 func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
+	o.settleName(ctx)
+	if err := o.unnamed(); err != nil {
+		return nil, err
+	}
 	rt, err := o.newRuntime(ctx)
 	if err != nil {
 		return nil, err

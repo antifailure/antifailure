@@ -1,3 +1,4 @@
+import { DecisionPath } from '../src/decisions.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
@@ -282,6 +283,21 @@ test('a control that says it goes back, and a step onward to a page seen before,
   }
 });
 
+test('an exploration keeps to what its goal says and names what it left', async () => {
+  const controls = ['Pay now', 'Refund 12 euro', 'Cancel this order'];
+  const walk = async (words: string) => {
+    const clock = new FakeClock();
+    const site = new Site({ '/': { title: 'Order', text: 'Order 12.', controls,
+      links: { 'Pay now': '/paid', 'Refund 12 euro': '/refunded', 'Cancel this order': '/gone' } },
+      '/paid': { title: 'Paid', text: 'Paid.' }, '/refunded': { title: 'Back', text: 'Back.' }, '/gone': { title: 'Gone', text: 'Gone.' } }, clock);
+    const { explorer } = await pursue({ ...goal(), goal: words }, site, clock);
+    return controls.filter((c) => explorer.missing.some((m) => m.startsWith(`Did not press "${c}"`)));
+  };
+  assert.deepEqual(await walk('look for the delivery date, do not pay'), controls);
+  assert.deepEqual(await walk('look for the delivery date'), ['Refund 12 euro', 'Cancel this order']);
+  assert.deepEqual(await walk('cancel the order and refund it'), []);
+});
+
 test('a goal that is never visible is reported, and one that is is not', async () => {
   const clock = new FakeClock();
   const nowhere = new Site({
@@ -290,7 +306,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
   const arrives = new Site({
     '/': { title: 'Home', text: 'Home.', controls: ['Plans'], links: { Plans: '/plans' } },
     '/plans': {
-      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.',
+      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.', controls: ['Delivery'],
     },
   }, clock);
 
@@ -300,6 +316,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
 
   const reached = await pursue(goal(), arrives, clock);
   assert.equal(reached.explorer.reached, true);
+  assert.ok(reached.explorer.missing.includes('Visible choices left untried across visited pages: 1.'));
   assert.ok(!kinds(reached.explorer.findings).includes('goal_unreached'));
 });
 
@@ -1135,7 +1152,7 @@ test('revisits keep the first visit order and offer each control once', async ()
   explorer.observe(home, 1);
   await site.goto('/other');
   explorer.observe(await site.snapshot(), 2);
-  const again = { ...home, controls: ['Second'] };
+  const again = { ...home, controls: ['First', 'Second', 'First'] };
   explorer.observe(again, 3);
   await site.goto('/empty');
   const empty = await site.snapshot();
@@ -1145,4 +1162,95 @@ test('revisits keep the first visit order and offer each control once', async ()
   const moves = [explorer.decide(again, 5), explorer.decide(again, 6)];
   assert.deepEqual(moves.map((m) => m?.kind === 'click' && m.control).sort(), ['First', 'Second']);
   assert.deepEqual(explorer.decide(again, 7), { kind: 'goto', url: '/other' });
+});
+
+test('five discovered actions compare private receipts without declaring an expectation', async () => {
+  const actions = ['Discount', 'Delivery', 'Quantity', 'Checkout', 'Cancel'];
+  const visit = async (changed?: string, expected?: string[]) => {
+    const clock = new FakeClock();
+    const path = new DecisionPath(expected);
+    const screens: Record<string, Screen> = {
+      '/': { title: 'Shop', text: 'Choose', controls: actions,
+        links: Object.fromEntries(actions.map(action => [action, '/' + action])) },
+    };
+    for (const action of actions) {
+      screens['/' + action] = { title: 'Receipt', text: 'Private ' + (action === changed ? 'other' : action) };
+    }
+    await pursue(goal(), new Site(screens, clock), clock, undefined, [], path);
+    return path.events;
+  };
+  const saved = await visit();
+  assert.equal(saved.filter(event => event.startsWith('discover click')).length, 5);
+  assert.doesNotMatch(JSON.stringify(saved), /Private|Checkout|Discount/);
+  assert.deepEqual(await visit(undefined, saved), saved);
+  for (const action of actions) {
+    const actual = await visit(action, saved);
+    assert.match(actual.at(-1)!, /^screen /);
+    assert.notEqual(actual.at(-1), saved[actual.length - 1]);
+  }
+});
+
+test('discovery leaves a duplicate Pay label alone and goes on', async () => {
+  async function visit(duplicate: boolean, expected?: readonly string[]) {
+    const path = new DecisionPath(expected);
+    const clock = new FakeClock();
+    const site = new Site({
+      '/': { title: 'Shop', text: 'Choose', controls: ['Pay', 'Delivery', 'Help'], links: { Delivery: '/delivery', Help: '/help' } },
+      '/delivery': { title: 'Delivery', text: 'Two days', controls: ['Pay'] },
+      '/help': { title: 'Help', text: 'Ask' },
+    }, clock);
+    const read = site.snapshot.bind(site);
+    site.snapshot = async () => ({ ...await read(), ambiguous: duplicate ? ['Pay'] : [] });
+    const clicks: string[] = [];
+    const click = site.click.bind(site);
+    site.click = async (control) => { clicks.push(control); await click(control); };
+    const result = await pursue(goal(), site, clock, undefined, [], path);
+    return { path, clicks: clicks.sort(), result };
+  }
+  const single = await visit(false);
+  assert.ok(single.clicks.includes('Pay'));
+  const duplicate = await visit(true);
+  assert.equal(duplicate.result.blocked, undefined);
+  assert.deepEqual(duplicate.clicks, ['Delivery', 'Help'], 'everything else is tried once');
+  const { missing, findings, visited } = duplicate.result.explorer;
+  assert.equal(visited.length, 3);
+  assert.ok(missing.some(note => /^Did not press "Pay" on .*more than one control/.test(note)), missing.join(' | '));
+  assert.ok(missing.some(note => /left untried across visited pages: 2\.$/.test(note)), missing.join(' | '));
+  assert.deepEqual(findings.filter(f => f.kind === 'dead_end' && !f.url.endsWith('/help')), [], 'a page with a control is no dead end');
+  assert.ok(!findings.some(f => f.kind === 'goal_unreached'), 'what was left out may lead to the goal');
+  assert.ok((await visit(true, single.path.events)).path.different);
+  assert.deepEqual((await visit(true, duplicate.path.events)).path.events, duplicate.path.events);
+});
+
+test('matching the goal words still reports untried choices', async () => {
+  const pages = {
+    start: { url: BASE + '/', controls: ['Delivery'], text: 'Upgrade the workspace to the paid plan.' },
+  };
+  const [result] = await explore({
+    baseURL: BASE, artifacts: '/nowhere', personas: [], goals: [goal()],
+    open: async () => new SiteSession({ pages }).asSession(),
+  });
+  assert.match(result!.outcome.detail, /matched the goal words on screen/);
+  assert.match(result!.outcome.detail, /left untried across visited pages: 1/);
+});
+
+test('a hidden same-page option cannot displace a remaining visible choice', async () => {
+  const { Explorer } = await import('../src/explore.ts');
+  const explorer = new Explorer(goal());
+  const screen = { url: BASE, title: '', text: '', controls: ['Upgrade', 'Help'], fields: [], submits: [], unnamed: 0 };
+  explorer.observe(screen, 0);
+  const changed = { ...screen, controls: ['Help'] };
+  explorer.observe(changed, 1);
+  assert.deepEqual(explorer.decide(changed, 1), { kind: 'click', control: 'Help' });
+});
+
+test('backtracking skips a page whose only remaining choice disappeared', async () => {
+  const { Explorer } = await import('../src/explore.ts');
+  const explorer = new Explorer(goal());
+  const screen = { url: BASE, title: '', text: '', controls: ['Upgrade'], fields: [], submits: [], unnamed: 0 };
+  explorer.observe(screen, 0);
+  explorer.observe({ ...screen, controls: [] }, 1);
+  const next = { ...screen, url: BASE + '/help', controls: [] };
+  explorer.observe(next, 2);
+  assert.equal(explorer.decide(next, 2), undefined);
 });

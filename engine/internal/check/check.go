@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,9 +40,13 @@ const (
 // the manifest's schema.Check by FromSchema so the two cannot drift apart in
 // the fields they share.
 type Spec struct {
-	Name    string
-	Command string
-	Args    []string
+	journeyPrefix bool
+	deliverySink  string
+	overlapTag    string
+	overlapProbe  string
+	Name          string
+	Command       string
+	Args          []string
 	// Cwd is relative to the repository root, or relative to the service's
 	// working directory when Service is set. Empty is the root or the service's
 	// own working directory.
@@ -79,8 +84,12 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
-	Name    string
-	Verdict string
+	Journey          *JourneyCounts `json:",omitempty"`
+	DirectOutbox     bool           `json:",omitempty"`
+	DeliveryRequired bool           `json:",omitempty"`
+	Timeline         []Step
+	Name             string
+	Verdict          string
 	// Detail says why the check did not pass: the status it exited with for a
 	// failure, or the reason it could not start or was stopped. Empty for a pass.
 	// It is written by the engine and never contains what the command printed.
@@ -148,6 +157,8 @@ type ServiceExecer interface {
 
 // Runner runs checks against a repository.
 type Runner struct {
+	ReadOutbox       func(context.Context) (Outbox, error)
+	ReadNotification func(context.Context) (Outbox, error)
 	// Root is the repository root. Every check's working directory must resolve
 	// inside it.
 	Root string
@@ -222,7 +233,8 @@ type Runner struct {
 	python map[string]pythonPackages
 	// prepared holds the volume made for each image and project. Run removes
 	// them when it ends.
-	prepared map[string]prepared
+	prepared       map[string]prepared
+	recordingLimit int64
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
@@ -235,15 +247,130 @@ type Runner struct {
 // was running is blocked as not run, and so is every check after it, so the
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
+	return r.RunPlanned(ctx, specs, Plan{})
+}
+
+// Plan preserves one batch for credential registration, service access and
+// cleanup. Observe runs before dispatching the next command and can require
+// fresh evidence for the rest of this batch.
+type Plan struct {
+	verifyNotifications bool
+	Path                *PathSelection
+	OfferParts          bool
+	Part                *JourneyPart
+	// DecisionRun separates unfinished recordings and comparisons from ordinary checks.
+	DecisionRun string
+	// RebuildFrom fingerprints verified browser evidence and preceding service results.
+	RebuildFrom string
+	retain      func(*checkpoint)
+	// Writes maps a service check to whether the selected tasks made
+	// all its feature's expected writes. Absence means unknown.
+	Writes   map[string]bool
+	Priority []string
+	// Fresh bypasses saved command results without discarding unfinished journeys.
+	Fresh   map[string]bool
+	Observe func(Result) bool
+}
+
+// Order keeps declaration order within both groups.
+func (p Plan) Order(specs []Spec) []Spec {
+	if len(p.Priority) == 0 {
+		return specs
+	}
+	ordered := make([]Spec, 0, len(specs))
+	for _, first := range []bool{true, false} {
+		for _, s := range specs {
+			if slices.Contains(p.Priority, s.Name) == first {
+				ordered = append(ordered, s)
+			}
+		}
+	}
+	return ordered
+}
+
+func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result {
+	// Serialize the read, all updates and the final checkpoint cleanup.
+	if p.DecisionRun != "" && r.cacheOn() && r.ReadCache && !r.NoCache && slices.ContainsFunc(specs, func(s Spec) bool {
+		return s.Service == "" && IsJourney(s.Args) && len(s.Inputs) > 0
+	}) {
+		guard, err := r.lockRecording(p.DecisionRun)
+		if err != nil {
+			const reason = "Cannot lock this recording. Check the cache or retry after the other command finishes."
+			blocked := make([]Result, 0, len(specs))
+			for _, s := range p.Order(specs) {
+				result := r.finish(s, outcome{blocked: reason}, r.now())
+				if IsJourney(s.Args) {
+					result.Journey = &JourneyCounts{Pending: 1, Generated: 1, Next: reason}
+				}
+				blocked = append(blocked, result)
+			}
+			return blocked
+		}
+		defer func() { _ = guard.Release() }()
+	}
+	var clearCheckpoints []func()
+	waiting := false
+	if p.DecisionRun != "" && p.Part == nil {
+		p.retain = func(c *checkpoint) {
+			if p.Path != nil && p.Path.Collect {
+				p.Path.progress = c
+				return
+			}
+			dir, name := c.dir, c.entry.Name
+			clearCheckpoints = append(clearCheckpoints, func() { forgetEntry(dir, name) })
+		}
+	}
+	previous := r.NoCache
+	// A failure invalidates saved passes. Independent journeys still need
+	// their unfinished frontier. An explicit no-cache applies to both.
+	fresh := previous
+	defer func() { r.NoCache = previous }()
 	defer r.removePython()
 	defer r.closeContained()
 	results := make([]Result, 0, len(specs))
-	for _, s := range specs {
-		if err := ctx.Err(); err != nil {
-			results = append(results, r.finish(s, outcome{blocked: "was not run: " + err.Error()}, r.now()))
-			continue
+	ordered := p.Order(specs)
+	for i, s := range ordered {
+		var result Result
+		switch {
+		case waiting:
+			result = r.finish(s, outcome{blocked: "an earlier service journey is unfinished"}, r.now())
+		case ctx.Err() != nil:
+			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
+			if IsJourney(s.Args) && !FollowsOutbox(s.Args) {
+				result.Journey = &JourneyCounts{Generated: 1, Pending: 1}
+			}
+		case FollowsOutbox(s.Args):
+			result = r.followOutbox(ctx, s)
+		case IsJourney(s.Args):
+			r.NoCache = previous
+			p.verifyNotifications = s.Service != "" && slices.ContainsFunc(ordered[i+1:], func(next Spec) bool {
+				return next.Service == s.Service && FollowsOutbox(next.Args) && next.Args[len(next.Args)-2] == notificationFlag
+			})
+			result = r.journey(ctx, s, p)
+			if p.Path != nil && p.Path.Expected != nil && (!p.Path.Matched || p.Path.Difference != "") {
+				waiting = true
+			}
+		default:
+			r.NoCache = fresh || p.Fresh[s.Name]
+			result = r.runSpec(ctx, s)
 		}
-		results = append(results, r.runSpec(ctx, s))
+		if p.RebuildFrom != "" && !waiting {
+			waiting = result.Journey != nil && result.Journey.Pending > 0
+			p.RebuildFrom = afterService(p.RebuildFrom, result)
+		}
+		results = append(results, result)
+		if p.Observe != nil && p.Observe(result) {
+			fresh = true
+		}
+	}
+	// Keep the shorter journeys until the longest one finishes. Each
+	// still reruns at least its last path to verify the copy.
+	if len(clearCheckpoints) > 0 && ctx.Err() == nil && !slices.ContainsFunc(results, func(r Result) bool {
+		return r.Journey != nil && r.Journey.Pending > 0
+	}) {
+		for _, remove := range clearCheckpoints {
+			remove()
+		}
 	}
 	return results
 }
@@ -384,6 +511,10 @@ func (r *Runner) now() time.Time {
 	return r.Clock.Now()
 }
 
+func (s Spec) needsServiceEvidence() bool {
+	return s.Service != "" && s.ExpectExit == 0 && len(s.Args) > 0 && s.Args[len(s.Args)-1] == "--af-evidence-v1"
+}
+
 // runInService sends the check to the service's container. A nil executor is a
 // blocked check, not a failed one: a service check was declared but there is no
 // environment to run it in, which says nothing about the change.
@@ -398,6 +529,9 @@ func (r *Runner) runInService(ctx context.Context, s Spec) outcome {
 	}
 	if err != nil {
 		return outcome{blocked: err.Error()}
+	}
+	if !res.TimedOut && res.ExitCode == 2 && s.needsServiceEvidence() {
+		return outcome{blocked: "the service check could not read the required evidence", exitCode: res.ExitCode, output: res.Output, digest: res.ImageDigest}
 	}
 	return outcome{exitCode: res.ExitCode, timedOut: res.TimedOut, output: res.Output, digest: res.ImageDigest}
 }

@@ -30,6 +30,7 @@ import (
 
 // ExploreOptions configure an exploratory run.
 type ExploreOptions struct {
+	Decisions *DecisionPath
 	// Only runs just the named goals. Empty runs all of them.
 	Only []string
 	// Seed overrides every goal's seed, which is how a run is replayed from
@@ -115,7 +116,8 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 		}
 	}
 	job := jobDocument{
-		BaseURL: status.URL,
+		Decisions: opts.Decisions,
+		BaseURL:   status.URL,
 		// Explorations write into the same directory workflows do, so one run
 		// leaves one place to look.
 		Artifacts: filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID),
@@ -132,6 +134,17 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	out, err := o.invokeRunner(ctx, opts.RunnerPath, job)
 	if err != nil {
 		return nil, err
+	}
+	if opts.Decisions != nil {
+		var path struct {
+			Events   []string `json:"pathEvents"`
+			Observed []string `json:"observedBrowser"`
+		}
+		if err := json.Unmarshal(out, &path); err != nil {
+			return nil, err
+		}
+		opts.Decisions.Discovered = path.Events
+		opts.Decisions.Observed = path.Observed
 	}
 	report, err := o.explored(ctx, out)
 	if err == nil && provisioned.VisitorOnly() {

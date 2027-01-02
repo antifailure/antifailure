@@ -7,7 +7,7 @@ import { walkAgain } from '../src/ui/walks.ts';
 import { placeOf } from '../src/ui/watch.ts';
 import type { FlowState } from '../src/ui/map.ts';
 import type { UIKind, UIObservation } from '../src/ui/types.ts';
-import { check, met, o } from './ui_asked_app.ts';
+import { check, met, o, state } from './ui_asked_app.ts';
 
 const asked = (...all: Met[]): Ask => question(all, 'http://127.0.0.1:1', 's')!;
 const there = (a: Ask, ...all: Met[]) => a.sights.every((s) => shows(a, s, all, 's'));
@@ -135,6 +135,34 @@ test('addresses go to the server that is asked, and no other address does', () =
 // What each look at the target branch shows, what the two more at this change show,
 // and what is then said of the finding.
 type Shown = 'it' | 'nothing' | 'part' | 'throws';
+test('reordering query names during a visit does not hide an existing error', () => {
+  const origin: Origin = { by: 'user', user: 1, starts: [state.url], steps: 3 };
+  const error = (query: string) => met(o('uncaught_error', 'boom', 'boom', { url: state.url + '?' + query, spot: 'app.js:2:3' }), { origin });
+  const ask = asked(error('sort=date&page=2'));
+  assert.ok(there(ask, error('page=2&sort=date')));
+  assert.ok(!there(ask, error('page=3&sort=date')));
+  assert.ok(!there(ask, error('page=2')));
+});
+
+test('a simulated visit cannot rule out a shared error on an order it missed', async () => {
+  const user: Origin = { by: 'user', user: 1, starts: [state.url], steps: 3 };
+  const error = (id: number) => met(o('uncaught_error', 'boom', 'boom', { url: state.url + '/' + id, spot: 'app.js:2:3' }));
+  const missed = error(12); const reached = error(34);
+  const asks = [
+    { key: 'missed', ask: asked(missed, { ...missed, origin: user }) },
+    { key: 'reached', ask: asked({ ...reached, origin: user }) },
+  ];
+  const run = { asks, seed: 's', atOnce: 1, until: Date.now() + 25_000,
+    standing: async () => 'there' as const,
+    look: async (origin: Origin) => origin.by === 'user' ? { met: [], whole: true, visited: new Set(['/board/34']) } : { met: [missed], whole: true },
+  };
+  const answers = await askAll({ ...run, again: twice(true, true) });
+  assert.deepEqual(answers.map((a) => a.answer), ['no answer', 'not seen']);
+  const looks = await lookTwice(run);
+  assert.deepEqual(looks[1]!.looks, [null, null]);
+  assert.deepEqual(looks[2]!.looks, [[], []]);
+});
+
 const twice = (...looks: (boolean | null)[]) => async (wants: readonly { readonly parts: readonly string[] }[]): Promise<Twice[]> => wants.map(() => ({ looks: looks.map((l) => (l === null ? null : l ? [''] : [])), names: {} }));
 const run = (tries: readonly Shown[], back: AskRun['again'] = twice(true, true), standing: 'there' | 'absent' | 'unknown' = 'there', ms = 25_000, kind: UIKind = 'dead_control', looks = false) => {
   const old = met(o(kind, 'boom', 'boom')); let n = 0; let asks = 0;

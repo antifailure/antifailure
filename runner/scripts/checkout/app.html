@@ -1,0 +1,44 @@
+<!doctype html>
+<title>Local checkout</title>
+<h1>Cart</h1>
+<main></main>
+<script>
+(() => {
+  let quantity;
+  let tries = 0;
+  const main = document.querySelector('main');
+  function show(title, buttons) {
+    document.querySelector('h1').textContent = title;
+    main.replaceChildren();
+    for (const label of buttons) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => {
+        window.clicked = button.textContent;
+        window.pending = submit(button.textContent);
+      };
+      main.append(button);
+    }
+  }
+
+  async function submit(action) {
+    if (action.startsWith('Buy ')) {
+      quantity = Number(action.slice(4));
+      await window.saveCart(quantity);
+      return show('Pay for ' + quantity, ['Place order']);
+    }
+    if (action === 'Cancel') return show('Cancelled', []);
+    if (action !== 'Check status') {
+      tries++;
+      const answer = await window.bank();
+      if (answer === 'Late reply') return show('Waiting for ' + quantity, ['Check status']);
+      if (answer !== 'Approved') {
+        return show(answer + ' for ' + quantity, tries < 7 ? ['Retry', 'Cancel'] : ['Cancel']);
+      }
+    }
+    await window.saveOrder(quantity);
+    show('Order confirmed', []);
+  }
+  show('Cart', ['Buy 1', 'Buy 2', 'Buy 3']);
+})();
+</script>

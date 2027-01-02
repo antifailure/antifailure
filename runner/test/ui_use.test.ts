@@ -439,10 +439,15 @@ test('a line that only a screen reader gets was never on the screen, and one tha
   const hidden = (style: string) => `<span style="position:absolute;${style}">${line}</span>`;
   const shown = (html: string) => on(`<h1>Start</h1><button onclick="o.innerHTML=t.innerHTML;setTimeout(()=>{o.textContent='Nothing is connected yet'},500)">Continue</button><template id="t">${html}</template><p id="o" role="status"></p>`);
   const clipped = hidden('width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap');
-  const heard = [clipped, hidden('clip-path:inset(50%)'), hidden('clip-path:inset(0 100% 0 0)'), hidden('clip:rect(1px,1px,1px,1px)'), hidden('width:1px;height:1px;overflow:hidden')];
-  // The last three are cut, and what is left of the box has the text in it.
+  const heard = [clipped, hidden('clip-path:inset(50%)'), hidden('clip-path:inset(0 100% 0 0)'), hidden('clip:rect(1px,1px,1px,1px)'), hidden('width:1px;height:1px;overflow:hidden'),
+    // The offsets count from the named box, and the padding is not a part of this one.
+    hidden('clip-path:inset(50%) content-box'), hidden('line-height:18px;padding-top:40px;clip-path:inset(0 0 18px) content-box'),
+    // Two blocks or two lines that have the same words are not that line.
+    `<span style="display:block">Checking which </span><span style="display:block">repositories are connected</span>${clipped}`, `Checking which <br>repositories are connected${clipped}`, `<span style="display:block">Checking which </span>repositories are connected${clipped}`];
+  // The last four are cut, and what is left of the box has the text in it.
   const seen = [`<span>${line}</span>`, `${clipped}<b>${line}</b>`, `${line}${clipped}`, `Checking <i>which</i> repositories are connected${clipped}`,
-    hidden('padding-top:40px;clip-path:inset(50% 0 0)'), hidden('clip-path:inset(0 0 0 2px)'), hidden('clip:rect(0px,400px,60px,0px)')];
+    `Checking <span style="display:inline-block">which</span> repositories are connected${clipped}`,
+    hidden('padding-top:40px;clip-path:inset(50% 0 0)'), hidden('clip-path:inset(0 0 0 2px)'), hidden('clip:rect(0px,400px,60px,0px)'), hidden('padding-top:40px;clip-path:inset(0 0 2px) content-box')];
   const said = async (pages: string[]) => (await Promise.all(pages.map(shown))).map((r) => r.kinds.includes('message_too_brief'));
   assert.deepEqual([await said(heard), await said(seen)], [heard.map(() => false), seen.map(() => true)]);
 });

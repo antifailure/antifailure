@@ -64,13 +64,13 @@ function electronThat(t: TestContext, pressed: (child: ReturnType<typeof spawn>,
         keyboard: nothing(), mouse: nothing(), touchscreen: nothing(), mainFrame: nothing, locator: nothing,
         evaluate: async () => alive([]),
         context: () => context,
-        getByRole: () => ({ first: () => ({
+        getByRole: () => ({
           click: async () => {
             pressed(child, page);
             // The connection is seen to break before the exit is, or after it.
             await new Promise((r) => setTimeout(r, 20));
           },
-        }) }),
+        }),
       }),
     } as never;
   });

@@ -26,6 +26,29 @@ af workload promote   <report.json> --only --persona --seed --against
 af workload compare   <baseline.json> <candidate.json>
 ```
 
+## Starting Tasks from the console
+
+Choose **Tasks** to run the same checks as `af test`. By default, the changed
+files decide what to test. If the engine cannot read or classify the change,
+or finds no changed files, it tests the whole app and explains why.
+You can choose **Whole app** directly or pick a feature such as `profile` to include both `profile` and `profile-save`.
+You can also name individual tasks or checks. **Overall checks** shows the
+scope and why the engine chose the work. A browser pass does not cancel a
+failed database check.
+
+Open a saved run and expand **Check results** to see which checks ran and
+which reused a saved result. **Source unknown** means the run did not say.
+Repeating the scope does not replay saved decisions. Changed files and saved
+results can change which checks run. Tasks does not replace the full merge
+checks used for comparison.
+
+The console sends `agents` without a run ID. An empty selection means
+`--scope change`. The other selections are `scope:app`, `scope:feature:NAME`,
+or a list of names separated by commas. The result file includes the command
+to repeat the run, its limits and a bounded list of decisions. Saved and
+scheduled runs with a run ID keep their workload settings. Pull requests
+still run the full `af ci` check.
+
 ## Five kinds, and they stay separate
 
 | Kind | Runs through | Measures |
@@ -86,7 +109,7 @@ when, the command this kind runs has no flag for it.
 | `--duration` | yes | refused | refused | refused | yes |
 | `--scale` | yes | refused | refused | refused | refused |
 | `--seed` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| `--concurrency` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
+| `--concurrency` | refused | yes | limits parallel tasks for console Tasks | refused | yes, as a client count |
 
 An empty selection is refused for `http_scenario` and `exploration`, because
 those commands would then run everything the manifest declares, and a manifest

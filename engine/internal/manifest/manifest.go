@@ -514,7 +514,10 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 		}
 		if field, ok := parseUnknownField(msg); ok {
 			p.Message = fmt.Sprintf("Unknown key %q.", field)
-			if near := suggest(field, keysAt(doc, p.Line)); near != "" {
+			if field == "platform_goals" {
+				p.Message = "Replace platform_goals with control in workflows for desktop or mobile, or in terminal_workflows for menus."
+				p.Hint = "Keep existing checks. For an advisory menu, add expect and save fresh decisions."
+			} else if near := suggest(field, keysAt(doc, p.Line)); near != "" {
 				p.Hint = fmt.Sprintf("Did you mean %q?", near)
 			} else {
 				p.Hint = "The antifailure.yaml reference lists every key. Unknown keys are refused so that a typo cannot silently change an app copy."
@@ -667,7 +670,7 @@ var knownKeys = []string{
 	// program, what it must never show, where it runs, and the screen it is
 	// given when it draws one. command and args are already above, under the
 	// service build block.
-	"terminal_workflows", "input", "never", "cwd", "screen", "rows", "cols",
+	"control", "nested_controls", "alternative_controls", "follow_controls", "terminal_workflows", "input", "never", "cwd", "screen", "rows", "cols",
 	"goals", "goal", "slow_ms",
 	// The diversity block: how many personality varied agents drive each
 	// workflow, which personalities may be drawn, and a workflow's personality

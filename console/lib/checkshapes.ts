@@ -77,6 +77,14 @@ export interface Problem {
   title: string;
 }
 
+type CheckSource = "ran" | "reused" | null;
+
+export function sourceLabel(source?: CheckSource): string {
+  if (source === "ran") return "Ran this time";
+  if (source === "reused") return "Reused a saved result";
+  return "Source unknown";
+}
+
 export interface Changes {
   run: HistoryRun;
   branch: string;
@@ -87,6 +95,7 @@ export interface Changes {
     pull_request: number | null;
     finished_at: string | null;
   };
+  results?: { key: string; kind: CheckKind; name: string; result: Mark; source?: CheckSource }[];
   problems: (Problem & { result: Mark; relation: Relation })[];
   fixed: Problem[];
   /** Did not fail this time, and comes and goes on the base branch. */

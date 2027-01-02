@@ -12,6 +12,8 @@ import { readFileSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { DecisionPath } from './decisions.ts';
+import { verifiedCopies, withChoiceService } from './choice-service.ts';
 import { run, type Job, type WorkflowResult } from './execute.ts';
 import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration } from './explore.ts';
@@ -20,7 +22,7 @@ import { inspectUI } from './ui/inspect.ts';
 import { readPages, type PagesRead } from './pages/read.ts';
 import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
-import { exitCodeFor } from './verdict.ts';
+import { EXIT, exitCodeFor } from './verdict.ts';
 import { callModel, fromEnvironment, type Complete, type ModelConfig } from './model.ts';
 import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
@@ -29,29 +31,27 @@ import { finish, hideSecrets, quiet, type Finished, type Known } from './finish.
 import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
+import { runTestMenu } from './drivers/test-menu.ts';
 import { runDesktop } from './drivers/desktop.ts';
-import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
+import { blockedMobile, runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
-  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
+  avds, devices, disposableAndroidPlatform, emulatorSerial, prepareAndroid, toolsPresent,
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
 import { openAsOthers, type OthersReport } from './others.ts';
-import { parseJobDocument, type MobileDoc } from './jobdoc.ts';
+import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
+
+// Register a surface only when its driver enforces every opening choice.
+// Terminal workflows are dispatched separately, even in mixed jobs.
+const supportedControlAlternatives = new Set<Surface>(['desktop', 'web', 'android']);
 
 
 /** Where an Appium server listens unless a job says otherwise. The port is
  *  Appium's own default, so a server started with no arguments is found. */
 const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
-
-/** sdkHint names where the Android SDK was looked for, so a refusal points at
- *  a path somebody can check rather than at a generic phrase. */
-function sdkHint(): string {
-  return process.env['ANDROID_HOME'] ?? process.env['ANDROID_SDK_ROOT']
-    ?? '~/Library/Android/sdk';
-}
 
 /** mobilePlatformFor prepares the device and returns the platform the shared
  *  mobile loop drives.
@@ -60,14 +60,12 @@ function sdkHint(): string {
  *  rather than per workflow: booting a simulator and installing an app is slow
  *  and shared, and doing it once keeps it out of every workflow's time budget.
  *
- *  Everything it cannot do is thrown with a reason. A throw out of main is
- *  reported as the runner's own failure and the run is BLOCKED, which is
- *  exactly right: a device that would not boot is not evidence about the
- *  application.
+ *  A missing tool returns instructions for the blocked workflows. Invalid
+ *  jobs and errors during boot or installation still throw.
  */
 async function mobilePlatformFor(
-  surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string,
-): Promise<MobilePlatform> {
+  surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string, alternatives = false,
+): Promise<MobilePlatform | string> {
   if (!doc?.id) {
     throw new Error(
       `a ${surface} run needs a mobile.id naming the ` +
@@ -76,6 +74,11 @@ async function mobilePlatformFor(
   }
 
   if (surface === 'ios') {
+    try {
+      await exec('xcrun', ['--find', 'simctl']);
+    } catch {
+      return 'Install Xcode on a Mac and select it so xcrun can find simctl.';
+    }
     const udid = doc.device ?? (await listSimulators())[0]?.udid;
     if (!udid) {
       throw new Error(
@@ -94,41 +97,54 @@ async function mobilePlatformFor(
   // missing toolchain is reported as a missing toolchain rather than as a
   // device that would not answer.
   if (!await toolsPresent()) {
-    throw new Error(
-      `no Android SDK platform-tools found under ${sdkHint()}. Install the SDK, or set ` +
-      'ANDROID_HOME to where it lives.',
-    );
+    return 'Install Android SDK platform-tools and set ANDROID_HOME to the SDK folder.';
   }
 
-  let serial = doc.device ?? (await devices()).find((d) => d.state === 'device')?.serial;
+  const prepare = async (device: { serial: string } | { avd: string }): Promise<MobilePlatform | string> => {
+    if (!alternatives) return prepareAndroid(doc, device, baseURL);
+    try {
+      return await disposableAndroidPlatform({
+        ...device, appPackage: doc.id,
+        ...(doc.activity ? { appActivity: doc.activity } : {}),
+        ...(doc.app ? { app: doc.app } : {}),
+      }, baseURL);
+    } catch {
+      return 'Android choices need a matching test APK and a clean emulator without the app installed.';
+    }
+  };
+
+  const serial = emulatorSerial(await devices(), doc.device);
   if (!serial) {
     // Nothing attached, so boot one. Named by the job, or the only one
     // installed: a machine with a single emulator image does not need to be
     // told which to use, and a machine with several cannot be guessed at.
-    const available = await avds();
+    let available: readonly string[];
+    try {
+      available = await avds();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return 'Install the Android Emulator in the SDK or start a test emulator.';
+    }
     const avd = doc.avd ?? (available.length === 1 ? available[0] : undefined);
     if (!avd) {
       throw new Error(
-        'no Android device or emulator is attached' +
+        'no Android emulator is running' +
         (available.length === 0
           ? ', and this machine has no emulator images to boot. Create one with avdmanager.'
           : `, and this machine has several images to choose from (${available.join(', ')}). ` +
-            'Name one with mobile.avd, or attach a device.'),
+            'Start the emulator you want to use.'),
       );
     }
-    serial = await bootEmulator(avd);
+    return prepare({ avd });
   }
-  if (doc.app) await installApk(serial, doc.app);
-  return androidPlatform({
-    serial,
-    appPackage: doc.id,
-    ...(doc.activity ? { appActivity: doc.activity } : {}),
-    ...(doc.app ? { app: doc.app } : {}),
-  });
+  return prepare({ serial });
 }
 
 /** The document the engine reads back. */
 interface ResultDocument {
+  readonly verifiedCopies?: number;
+  readonly observedBrowser?: readonly string[];
+  readonly pathEvents?: readonly string[];
   /** Finished, so that a driver whose results were not cleaned does not compile. */
   readonly results: readonly Finished[];
   readonly explorations: readonly Exploration[];
@@ -159,7 +175,27 @@ async function main(): Promise<number> {
     process.stderr.write('af-runner: expected a job document on standard input\n');
     return 2;
   }
-  const doc = parseJobDocument(raw);
+  const menuMode = process.argv[2] === '--terminal-menu';
+  const doc: JobDocument = menuMode
+    ? { surface: 'terminal', base_url: '', artifacts: '.' }
+    : parseJobDocument(raw);
+  if ('results' in doc || 'explorations' in doc) {
+    process.stderr.write('af-runner: received a saved report, not a job. Send the original job to run the checks again.\n');
+    return 2;
+  }
+  if (doc.decisions && !doc.gate && (!doc.surface || doc.surface === 'web')) {
+    process.stderr.write('Decision runs need the local network gate.\n');
+    return 2;
+  }
+  if (doc.workflows?.some(w => w.alternativeControls !== undefined) &&
+      !supportedControlAlternatives.has(doc.surface ?? 'web')) {
+    process.stderr.write('This driver does not support alternative_controls. No tasks started.\n');
+    return 2;
+  }
+  return withChoiceService(doc, () => runJob(doc, menuMode ? raw : undefined));
+}
+
+async function runJob(doc: JobDocument, menuInput?: string): Promise<number> {
   useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
@@ -181,8 +217,9 @@ async function main(): Promise<number> {
   // scheduled run reads answers off disk, reaches no network, and costs
   // nothing, and it must not silently become a deterministic run just because
   // nobody set ANTHROPIC_API_KEY on the schedule.
-  const cassette = cassetteFromEnvironment(process.env);
-  let model = fromEnvironment(process.env);
+  const path = doc.decisions ? new DecisionPath(doc.decisions.expected) : undefined;
+  const cassette = path ? undefined : cassetteFromEnvironment(process.env);
+  let model = path ? undefined : fromEnvironment(process.env);
   if (!model && cassette?.mode === 'replay') {
     model = replayOnlyConfig(process.env);
   }
@@ -226,6 +263,14 @@ async function main(): Promise<number> {
   const personas = doc.personas ?? [];
 
   const job: Job = {
+    ...(path ? { path } : {}),
+    ...(path && process.env.AF_DECISION_LINKS !== undefined ? {
+      advice: {
+        approvals: process.env.AF_DECISION_LINKS,
+        model: doc.decisions?.expected === undefined && !process.env.AF_MODEL_CASSETTE
+          ? fromEnvironment(process.env) : undefined,
+      },
+    } : {}),
     baseURL: doc.base_url,
     artifacts: doc.artifacts,
     workflows,
@@ -261,7 +306,9 @@ async function main(): Promise<number> {
   // built, and a run that asks for it is refused here rather than returning an
   // empty, misleadingly green result.
   const surface: Surface = doc.surface ?? 'web';
-  let results: WorkflowResult[] = [];
+  const menu = menuInput === undefined ? undefined : await runTestMenu(menuInput);
+  let results: WorkflowResult[] = menu?.results ?? [];
+  let missingTools = false;
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;
   let pages: PagesRead | undefined;
@@ -292,6 +339,7 @@ async function main(): Promise<number> {
   const terminalWorkflows = doc.terminal ?? [];
   if (terminalWorkflows.length > 0) {
     results = await runTerminal({
+      ...(path ? { path } : {}),
       workflows: terminalWorkflows,
       live,
       hide: (text) => hideSecrets(text, known),
@@ -318,6 +366,7 @@ async function main(): Promise<number> {
     // command keeps both sets of results instead of the later one erasing the
     // earlier.
     results = [...results, ...await runDesktop({
+      ...(path ? { path } : {}),
       app: doc.desktop,
       // Where the environment is, for an application that talks to one. The
       // terminal branch above sends the same address for the same reason.
@@ -351,22 +400,45 @@ async function main(): Promise<number> {
     // Accumulated rather than assigned, the same way the desktop branch does
     // it, so a run that also declared a deploy command keeps both sets of
     // results instead of the later one erasing the earlier.
-    results = [...results, ...await runMobile({
-      platform: await mobilePlatformFor(surface, doc.mobile, doc.base_url),
-      workflows,
-      serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
-      artifacts: doc.artifacts,
-      live,
-    })];
+    const alternatives = workflows.some(w => w.alternativeControls !== undefined);
+    const platform = alternatives && doc.choiceService !== 'none' && doc.choiceService !== 'local-v1'
+      ? 'Mobile choices require a verified service selection.'
+      : await mobilePlatformFor(surface, doc.mobile, doc.base_url, alternatives);
+    if (typeof platform === 'string') {
+      missingTools = true;
+      process.stderr.write(`af-runner: ${platform}\n`);
+      for (const workflow of workflows) {
+        live.agent({ id: workflow.name, workflow: workflow.name, surface }, 'pending');
+        path?.platform(surface, 'goal', workflow.name, 'unavailable');
+        results.push(blockedMobile(surface, workflow, live, {
+          cause: 'environment-incomplete', detail: platform, durationMs: 0,
+        }));
+      }
+    } else {
+      results.push(...await runMobile({
+        ...(path ? { path } : {}),
+        platform, workflows,
+        serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
+        artifacts: doc.artifacts,
+        live,
+      }));
+    }
     driven = true;
   }
   if (surface === 'web') {
-    results = [...results, ...(workflows.length > 0 ? await run(job) : [])];
+    const offset = results.length;
+    for (const result of workflows.length > 0 ? await run(job) : []) {
+      const slot = result.scheduling;
+      results.push(slot && offset
+        ? { ...result, scheduling: { start: slot.start + offset, rank: slot.rank } }
+        : result);
+    }
     explorations = doc.goals?.length
       ? await explore({
           baseURL: doc.base_url,
           artifacts: doc.artifacts,
           goals: doc.goals,
+          ...(path ? { path } : {}),
           personas,
           live,
           ...(job.inbox ? { inbox: job.inbox } : {}),
@@ -455,11 +527,13 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
+  const copies = verifiedCopies();
+  const out: ResultDocument = { ...(copies ? { verifiedCopies: copies } : {}), ...(path ? { pathEvents: path.events, observedBrowser: path.observed } : {}), results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.
-  await emit(out);
+  await emit(menu ? { ...out, replay: menu.replay } : out);
+  if (missingTools) return EXIT.failure;
   return exitCodeFor([
     ...results.map((r) => r.outcome),
     ...explorations.map((e) => e.outcome),

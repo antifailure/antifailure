@@ -93,7 +93,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed normally exits zero.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 A browser dialog that stops the last step counts under policy.unevaluated,
 which defaults to fail.
 `),
@@ -451,9 +452,8 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 
 // ciExit turns the verdict into an exit status.
 //
-// Only fail is non zero. A blocked workflow exits zero and that is deliberate:
-// it means the runner or the environment could not carry a workflow through,
-// and a gap in the workflow tooling does not by itself fail somebody's build.
+// Missing setup for required expectations has its own incomplete exit.
+// Optional skips and budget gaps beside a pass can still exit zero.
 // A last-step dialog, an unevaluated invariant and a check that could not run are
 // different. Nobody looked at the data or ran the command, so they are a
 // finding at policy.unevaluated, which defaults to fail; only a project that
@@ -464,6 +464,9 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // this a pipeline keeps and "1" tells it nothing.
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
+		if run.RequiredBlocked > 0 {
+			return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "a required task lacks setup or a verified response"))
+		}
 		// An unconfirmed resource code cannot turn a failure into exit zero.
 		for _, f := range run.Findings {
 			if f.NotChecked && insights.InterruptionFor(f.Title) == insights.UnconfirmedResource {
@@ -593,6 +596,44 @@ func verificationOf(rep verify.Report) (*report.Verification, string) {
 		len(rep.Skipped), strings.Join(rep.Skipped, ", "))
 }
 
+// Platform drivers can quote an entire private screen in both the diagnostic
+// and the reproduction. Keep the original result available to local af test.
+func sharedPlatformResults(m *schema.Manifest, results []env.WorkflowResult) []env.WorkflowResult {
+	platforms := make(map[string]schema.Surface)
+	for _, w := range m.TerminalWorkflows {
+		platforms[w.Name] = schema.SurfaceTerminal
+	}
+	for _, w := range m.Workflows {
+		switch w.Surface {
+		case schema.SurfaceDesktop, schema.SurfaceIOS, schema.SurfaceAndroid:
+			platforms[w.Name] = w.Surface
+		}
+	}
+	if len(platforms) == 0 {
+		return results
+	}
+	shared := slices.Clone(results)
+	for i, r := range shared {
+		surface, ok := platforms[r.Workflow]
+		if !ok {
+			continue
+		}
+		safe := env.WorkflowResult{Workflow: r.Workflow, DurationMs: r.DurationMs, Personality: r.Personality, Usage: r.Usage}
+		safe.Outcome.Verdict = r.Outcome.Verdict
+		safe.Outcome.Cause = r.Outcome.Cause
+		switch {
+		case r.Outcome.Cause == "expectation-not-met":
+			safe.Outcome.Detail = "The " + string(surface) + " screen did not meet the declared expectation. Run this task locally to inspect the result."
+		case r.Outcome.Verdict == report.VerdictBlocked:
+			safe.Outcome.Detail = "Check the " + string(surface) + " driver, application and required controls locally."
+		case r.Outcome.Verdict != report.VerdictPass:
+			safe.Outcome.Detail = "Run the " + string(surface) + " task locally to inspect the result."
+		}
+		shared[i] = safe
+	}
+	return shared
+}
+
 // reportWorkflows carries the runner's results into the comment.
 //
 // Its own function for the same reason as verificationOf: the runner is a
@@ -666,6 +707,9 @@ func readDatabase(
 	}
 	e.Out.Section("Reading the database")
 	opts := env.InsightsOptions{Limit: 20}
+	if feature, ok := strings.CutPrefix(run.Scope, "feature:"); ok {
+		opts.RollingFeature = feature
+	}
 	if baselinePath != "" {
 		body, rErr := os.ReadFile(baselinePath)
 		var prior insights.Baseline

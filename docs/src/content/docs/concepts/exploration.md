@@ -141,8 +141,10 @@ page after it into the logged out one.
 
 Controls whose accessible name reads as destructive are refused: sign out, log
 out, delete, remove, revoke, and cancelling an account, subscription, plan or
-workspace. "Cancel" on its own is left alone, because it usually closes a
-dialog.
+workspace. "Cancel" on its own can be pressed, because it usually closes a
+dialog. A control that cancels something else, or refunds, transfers or
+withdraws it, is refused unless the goal says so. What the goal says not to do,
+as in "do not pay", is refused too.
 
 Each refusal is listed, so an unexplored corner reads as unexplored rather
 than as clean.

@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 // The desktop surface: the adapter that turns an accessibility tree into the
 // snapshot the planner already consumes, the loop that drives it, and both of
 // the real applications it was built against.
@@ -21,13 +22,20 @@
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
-  locate, normalizeRole, snapshotFrom, walk, filledOf, chosen, type AxNode,
+  locate, normalizeRole, onlyDistinctButtons, snapshotFrom, walk, filledOf, chosen, type AxNode,
 } from '../src/drivers/ax.ts';
 import { collector } from './live_collector.ts';
+import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
+import { shopRoundCheck } from './shop-rounds.ts';
+import { startShop } from './shop.ts';
+import { discoverElectron, receiptExpectation, replayElectron, type ElectronFixture } from '../src/drivers/electron-discovery.ts';
 import { treeFrom } from '../src/drivers/electron.ts';
 import { runDesktop, desktop, withEnvironmentAddress, type DesktopApp } from '../src/drivers/desktop.ts';
 import {
@@ -36,7 +44,7 @@ import {
 import { driverFor } from '../src/drivers/driver.ts';
 import { socketSink } from '../src/live.ts';
 import type { AxSurface } from '../src/drivers/surface.ts';
-import type { Snapshot } from '../src/workflow.ts';
+import { judge, type Snapshot } from '../src/workflow.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -726,6 +734,33 @@ test('runDesktop refuses a plan that asks to open a url rather than doing nothin
   assert.match(results[0]!.outcome.detail, /no address bar/);
 });
 
+test('on a desktop a planner never presses what the task forbids or never asked for', async () => {
+  for (const [description, control] of [['Look at the total. Do not pay.', 'Pay now'], ['Press the big button.', 'Delete account']] as const) {
+    const surface = scripted([screen({ controls: [control], text: 'Total 12' }), screen({ text: 'Receipt' })]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+      planner: { async next() { return { kind: 'click', control: new RegExp(`^${control}$`, 'i'), why: 'a model said so' }; } },
+      workflows: [{ name: 'total', description, expect: ['"Receipt"'] }],
+    });
+    assert.equal(result!.outcome.verdict, 'blocked', result!.outcome.detail);
+    assert.ok(result!.outcome.detail.includes(`"${control}" was not pressed`), result!.outcome.detail);
+    assert.deepEqual(surface.acted, []);
+  }
+});
+
+test('on a desktop a first press allows no second one that deletes', async () => {
+  const surface = scripted([screen({ controls: ['Continue'], text: 'Ledger' }), screen({ controls: ['Delete account'], text: 'Settings' }), screen({ text: 'Receipt' })]);
+  const controls = ['Continue', 'Delete account'];
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    planner: { async next() { return { kind: 'click', control: new RegExp(`^${controls.shift()}$`, 'i'), why: 'a model said so' }; } },
+    workflows: [{ name: 'total', description: 'Press Continue.', expect: ['"Receipt"'] }],
+  });
+  assert.equal(result!.outcome.verdict, 'blocked', result!.outcome.detail);
+  assert.match(result!.outcome.detail, /"Delete account" was not pressed/);
+  assert.equal(surface.acted.length, 1);
+});
+
 test('runDesktop streams the agent lifecycle and its steps to a watcher', async () => {
   const c = await collector('af-desk');
   try {
@@ -841,6 +876,134 @@ function electronBinary(): { readonly path: string } | { readonly absent: string
 function fixtureApp(): string {
   return join(here, 'fixtures', 'ledger');
 }
+
+test('Electron discovery checks the entire receipt including double quotes', () => {
+  const expected = receiptExpectation('Items: "2"');
+  assert.equal(judge(expected, 'Items: "2"'), 'met');
+  assert.equal(judge(expected, 'Items: 2'), 'unmet');
+  assert.equal(judge(expected, 'Items: "3"'), 'unmet');
+  assert.throws(() => receiptExpectation('Items: "2" and “3”'), /one literal/);
+});
+
+test('Electron discovery rejects ambiguous menus before combining repeated labels', () => {
+  const button = { role: 'button', name: 'Save' };
+  const menu = (...children: AxNode[]) => onlyDistinctButtons({ role: 'window', name: '', children });
+  assert.ok(menu(button, { ...button, name: 'Review' }));
+  assert.ok(!menu());
+  for (const extra of [button, { ...button, role: 'link' }, { ...button, name: '' },
+    { ...button, name: 'Exit', enabled: false }, { role: 'textbox', name: 'Email' }]) {
+    assert.ok(!menu(button, extra));
+  }
+});
+
+const shopFixture = {
+  entry: join(here, 'fixtures', 'shop.cjs'),
+  checks: new Map(cases.map(c => [c.action, c.expected])),
+  settle: { budgetMs: 1000, quietMs: 50 },
+};
+
+test('Electron discovery blocks a missing executable and refuses a remote server', async () => {
+  const fixture = { ...shopFixture, executablePath: join(here, 'missing-electron'), baseURL: 'http://127.0.0.1' };
+  // In a process of its own. On Windows the failed launch also rejects promises that nobody
+  // waits for. The runner has to outlive them, and the test runner counts each as a failure.
+  const { checks, ...plain } = fixture;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { discoverElectron } from ${JSON.stringify(new URL('../src/drivers/electron-discovery.ts', import.meta.url).href)};
+    const { result, menu } = await discoverElectron({ ...${JSON.stringify(plain)}, checks: new Map(${JSON.stringify([...checks])}) });
+    console.log(JSON.stringify({ outcome: result.outcome, menu: menu ?? null }));`]);
+  const { outcome, menu } = JSON.parse(stdout.trim().split('\n').at(-1)!);
+  checkSetup(outcome, /missing-electron/);
+  assert.equal(menu, null);
+  await assert.rejects(discoverElectron({ ...fixture, baseURL: 'https://example.test' }), /local test server/);
+});
+
+test('Electron discovery reads alternatives and replays the shop three times', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const { submitted, baseURL } = await startShop(t);
+  await t.test('wait for a partial menu during discovery and replay', async () => {
+    const loading = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-loading' };
+    const { result, menu } = await discoverElectron(loading);
+    assert.ok(menu, result.outcome.detail);
+    const replay = await replayElectron(loading, menu, menu.buttons.at(-1)!);
+    checkOutcome('pass', replay.outcome);
+    assert.deepEqual([...submitted], ['quantity-working']);
+  });
+  for (const variant of ['working', 'broken']) {
+    const fixture: ElectronFixture = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-' + variant };
+    submitted.clear();
+    const { result, menu } = await discoverElectron(fixture);
+    assert.ok(menu, result.outcome.detail);
+    assert.deepEqual(menu.buttons, [...fixture.checks.keys()].reverse());
+    assert.equal(submitted.size, 0);
+    const saved = JSON.stringify(menu);
+    assert.ok(!saved.includes(baseURL));
+    const first = menu.buttons[0]!;
+    for (const invalid of [undefined, { ...menu, screen: 'changed' }, { ...menu, executablePath: 'other' }]) {
+      const refused = await replayElectron(fixture, invalid, first);
+      checkSetup(refused.outcome, /menu changed/);
+    }
+    const changed = await replayElectron({ ...fixture, baseURL: baseURL + '/menu-changed' }, menu, first);
+    checkSetup(changed.outcome, /menu changed/);
+    await assert.rejects(replayElectron(fixture, menu, 'Unknown'), /no approved check/);
+    assert.equal(submitted.size, 0);
+
+    for (const round of rounds) {
+      for (const button of menu.buttons) {
+        const item = cases.find(c => c.action === button && c.injectBug === (variant === 'broken'))!;
+        await t.test(`round ${round}: discover ${item.name} should ${item.verdict}`, async () => {
+          submitted.clear();
+          const replay = await replayElectron(fixture, JSON.parse(saved), button);
+          checkOutcome(item.verdict, replay.outcome);
+          assert.deepEqual([...submitted], [item.name]);
+          assert.equal(replay.steps.filter(s => s.startsWith('Press ')).length, 1);
+          if (item.injectBug) {
+            const instructions = replay.outcome.reproduction.join(' ');
+            assert.ok(instructions.includes(button) && instructions.includes(item.expected), instructions);
+          }
+        });
+      }
+    }
+  }
+});
+
+test('Electron shop: five working and five broken flows, three times', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const { submitted, baseURL } = await startShop(t);
+  assert.equal(cases.length, 10);
+  const checkRound = shopRoundCheck('Electron');
+  for (const round of rounds) {
+    submitted.clear();
+    for (const item of cases) {
+      await t.test(`round ${round}: ${item.name} should ${item.verdict}`, async () => {
+        const [result] = await runDesktop({
+          app: { kind: 'electron', executablePath: binary.path, args: [join(here, 'fixtures', 'shop.cjs')] },
+          baseURL: baseURL + '/' + item.name,
+          workflows: [{ name: item.name, description: item.action, expect: [`"${item.expected}"`] }],
+          attempts: 1, settle: { budgetMs: 1000, quietMs: 50 },
+        });
+        assert.ok(result);
+        const { outcome, steps } = result;
+        checkRound(round, item, outcome);
+        assert.ok(submitted.has(item.name), 'The shop never received the action');
+        assert.ok(steps.some(step => step.includes(item.action)), steps.join('\n'));
+        if (item.injectBug) {
+          const replay = outcome.reproduction.join('\n');
+          assert.match(replay, /AF_BASE_URL/);
+          assert.ok(!replay.includes(baseURL));
+          assert.ok(replay.includes(item.action) && replay.includes(item.expected), replay);
+        }
+      });
+    }
+  }
+});
 
 test('the Electron surface drives a real Electron application, and says no when it should',
   async (t: TestContext) => {
@@ -1019,6 +1182,28 @@ test('the native surface drives a real macOS application through AXUIElement',
     assert.equal(failed[0]!.outcome.cause, 'expectation-not-met');
   });
 
+test('a blocked Electron retry keeps the actions from the failed attempt', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' },
+    attempts: 2,
+    settle: FAST,
+    open: async () => {
+      if (opened) throw new Error('Could not reopen the app');
+      opened = true;
+      return scripted([
+        screen({ controls: ['Sign in'], submits: ['Sign in'] }),
+        screen({ text: 'Still signed out' }),
+      ]);
+    },
+    workflows: [{ name: 'login', description: 'Sign in.', expect: ['"Welcome back"'] }],
+  });
+  assert.ok(result);
+  assert.equal(result.outcome.verdict, 'fail');
+  assert.equal(result.outcome.attempts.length, 2);
+  assert.match(result.outcome.reproduction.join('\n'), /Press Sign in/);
+});
+
 test('a flaky desktop workflow reports the steps of the attempt that failed', async () => {
   let opened = 0;
   const results = await runDesktop({
@@ -1041,6 +1226,374 @@ test('a flaky desktop workflow reports the steps of the attempt that failed', as
   const r = results[0]!;
   assert.equal(r.outcome.verdict, 'flaky', r.outcome.detail);
   assert.match(r.outcome.detail, /Attempt 1 failed: "Your order has shipped." was not found/);
+  assert.deepEqual(r.outcome.reproduction, ['Open the Electron app.', ...r.steps, r.outcome.detail]);
   assert.ok(r.steps.some((s) => /Sign in/.test(s)),
     `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
 });
+
+const serviceFree = (...args: Parameters<typeof runDesktop>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => runDesktop(...args));
+
+const fulfillment = {
+  name: 'Fulfill order', description: 'Place an order.', expect: ['"Order confirmed"'],
+  control: 'Pickup', alternativeControls: ['Delivery'],
+};
+
+test('direct Electron calls without a service selection stop before launch', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
+    open: async () => { opened = true; return scripted([]); },
+  });
+  assert.equal(opened, false);
+  assert.equal(result!.outcome.verdict, 'blocked');
+});
+
+test('a desktop control from the settings is not pressed when the task forbids it', async () => {
+  const description = 'Place an order. Do not press Pickup.';
+  for (const alternativeControls of [['Delivery'], undefined]) {
+    const surface = scripted([screen({ controls: ['Pickup', 'Delivery'] })]);
+    const { alternativeControls: _, ...one } = fulfillment;
+    const [result] = await serviceFree({
+      app: { kind: 'electron', executablePath: 'unused' }, settle: FAST, open: async () => surface,
+      workflows: [{ ...one, description, ...(alternativeControls ? { alternativeControls } : {}) }],
+    });
+    assert.deepEqual(surface.acted, []);
+    assert.equal(result!.outcome.verdict, 'blocked', result!.outcome.detail);
+    assert.match(result!.outcome.detail, /"Pickup" was not pressed/);
+  }
+});
+
+test('Electron refuses missing or ambiguous alternatives before pressing anything', async () => {
+  for (const menu of [
+    screen({ controls: ['Pickup'] }),
+    screen({ controls: ['Pickup', 'Delivery'], ambiguous: ['Delivery'] }),
+  ]) {
+    const surface = scripted([menu]);
+    const [result] = await serviceFree({
+      app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
+      open: async () => surface, settle: FAST,
+    });
+    assert.deepEqual(surface.acted, []);
+    assert.equal(result!.outcome.verdict, 'blocked');
+  }
+});
+
+test('a new error beside a receipt fails both approved choices', async () => {
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment], settle: FAST,
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }),
+      screen({ text: 'Order confirmed. Could not connect to the ledger service.' }),
+    ]),
+  });
+  assert.deepEqual(result!.controlVerdicts, ['fail', 'fail']);
+  // Each choice had its own app, so the steps to repeat it press only that one.
+  assert.deepEqual(result!.outcome.reproduction, [
+    'Open the Electron app.', 'Press Delivery (2 of 2)', result!.outcome.detail,
+  ]);
+});
+
+test('approved choices can read paraphrased receipts without planning extra input', async () => {
+  let reads = 0;
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, settle: FAST,
+    workflows: [{ ...fulfillment, expect: ['The customer placed an order'] }],
+    planner: {
+      async next() { assert.fail('no extra action'); },
+      async read() { reads++; return { judgement: 'met', answers: [] }; },
+    },
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }), screen({ text: 'Your purchase is complete.' }),
+    ]),
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(result!.controlVerdicts, ['pass', 'pass']);
+});
+
+test('an explicit Electron profile cannot override choice isolation', async () => {
+  let opened = false;
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused', args: ['--user-data-dir=shared'] },
+    workflows: [fulfillment], open: async () => { opened = true; return scripted([]); },
+  });
+  assert.equal(opened, false);
+  assert.equal(result!.outcome.verdict, 'blocked');
+});
+
+test('a different second menu stops Electron replay before a second click', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (expected?: string[]) => {
+    const path = new DecisionPath(expected);
+    const surfaces = [false, !!expected].map(changed => scripted([
+      screen({ controls: ['Pickup', 'Delivery'], text: changed ? 'Changed menu' : 'Menu' }),
+      screen({ text: 'Order confirmed' }),
+    ]));
+    let opened = 0;
+    const [result] = await serviceFree({
+      app: { kind: 'electron', executablePath: 'unused' }, path, workflows: [fulfillment],
+      open: async () => surfaces[opened++]!, settle: FAST,
+    });
+    assert.equal(result!.outcome.verdict, expected ? 'blocked' : 'pass');
+    assert.deepEqual(surfaces[1]!.acted, expected ? [] : ['click ^Delivery$']);
+    return path.events;
+  };
+  await run(await run());
+});
+
+test('Electron alternatives use separate profiles, replay the failure and notice a repair', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const dir = mkdtempSync(join(tmpdir(), 'af-fulfillment-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'orders.jsonl');
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (repaired: boolean, expected?: string[]) => {
+    const path = new DecisionPath(expected);
+    const results = await serviceFree({
+      path, workflows: [fulfillment], attempts: 3,
+      app: {
+        kind: 'electron', executablePath: binary.path,
+        args: [join(here, 'fixtures', 'fulfillment', 'main.cjs')],
+        env: { ORDER_LOG: log, REPAIRED: repaired ? 'yes' : 'no', XDG_CONFIG_HOME: dir },
+      },
+    });
+    assert.equal(results.length, 1);
+    const result = results[0]!;
+    assert.equal(result.outcome.verdict, repaired ? 'pass' : 'fail', result.outcome.detail);
+    assert.deepEqual(result.controlVerdicts, ['pass', repaired ? 'pass' : 'fail']);
+    if (!repaired) assert.match(result.outcome.detail, /^Delivery:/);
+    assert.doesNotMatch(JSON.stringify(path.events), /Pickup|Delivery|Order declined/);
+    return path;
+  };
+  const recorded = await run(false);
+  const replay = await run(false, recorded.events);
+  assert.deepEqual(replay.events, recorded.events);
+  assert.equal(replay.different, false);
+  const repaired = await run(true, recorded.events);
+  assert.equal(repaired.different, true);
+  assert.deepEqual(repaired.events.slice(0, -1), recorded.events.slice(0, -1));
+  const orders = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(orders.map(row => row.choice), Array(3).fill(['Pickup', 'Delivery']).flat());
+  assert.deepEqual(orders.map(row => row.receipt), [
+    'Order confirmed', 'Order declined', 'Order confirmed', 'Order declined', 'Order confirmed', 'Order confirmed',
+  ]);
+  assert.equal(new Set(orders.map(row => row.profile)).size, 6);
+  for (const row of orders) {
+    assert.equal(row.previous, null);
+    assert.equal(row.stored, null);
+    assert.equal(existsSync(row.profile), false);
+  }
+});
+
+test('approved desktop goals reopen the menu and compare the chosen result', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (receipt: string, expected?: readonly string[]) => {
+    const path = new DecisionPath(expected);
+    const surfaces = ['Saved', receipt].map(text => scripted([
+      screen({ controls: ['Save', 'Cancel'] }), screen({ text }),
+    ]));
+    let opened = 0;
+    const results = await runDesktop({
+      path, app: { kind: 'electron', executablePath: 'unused' },
+      open: async () => surfaces[opened++]!,
+      workflows: ['Save', 'Cancel'].map((control, i) => ({
+        name: control, description: 'Choose an approved option', control,
+        expect: [i ? '"Cancelled"' : '"Saved"'],
+      })),
+    });
+    assert.deepEqual(surfaces.map(s => s.acted), [['click ^Save$'], ['click ^Cancel$']]);
+    assert.doesNotMatch(JSON.stringify(path.events), /Save|Cancel|private/);
+    return { events: path.events, verdicts: results.map(r => r.outcome.verdict) };
+  };
+  const good = await run('Cancelled');
+  assert.deepEqual(good.verdicts, ['pass', 'pass']);
+  assert.deepEqual(await run('Cancelled', good.events), good);
+  const broken = await run('private error', good.events);
+  assert.deepEqual(broken.verdicts, ['pass', 'fail']);
+  assert.notDeepEqual(broken.events, good.events);
+});
+
+test('a missing named opening button blocks a written desktop task', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const path = new DecisionPath();
+  const surface = scripted([screen({ controls: ['Cancel'] })]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface,
+    path, workflows: [{ name: 'save', description: 'Press Save.', expect: ['"Saved"'] }],
+  });
+  assert.equal(result!.outcome.verdict, 'blocked');
+  assert.match(path.events.at(-1)!, /^platform missing-control [a-f0-9]{64}$/);
+  assert.deepEqual(surface.acted, []);
+});
+
+test('two enabled Pay controls block before input even with identical receipts', async () => {
+  const { snapshotFrom } = await import('../src/drivers/ax.ts');
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const button = { role: 'button', name: 'Pay' };
+  async function visit(count: number, expected?: readonly string[]) {
+    const path = new DecisionPath(expected);
+    const first = snapshotFrom({ role: 'window', name: '', children: Array.from({ length: count }, () => ({ ...button })) },
+      { title: 'Shop', url: 'app://shop' });
+    const surface = scripted([first, screen({ text: 'Receipt ready' })]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, path,
+      workflows: [{ name: 'pay', description: 'Press Pay.', control: 'Pay', expect: ['"Receipt ready"'] }],
+    });
+    assert.equal(surface.acted.length, count === 1 ? 1 : 0);
+    assert.equal(result!.outcome.verdict, count === 1 ? 'pass' : 'blocked');
+    return path;
+  }
+  const single = await visit(1);
+  const duplicate = await visit(2);
+  assert.ok((await visit(2, single.events)).different);
+  assert.deepEqual((await visit(2, duplicate.events)).events, duplicate.events);
+});
+
+test('an early receipt cannot skip a second named desktop choice', async () => {
+  for (const present of [true, false]) {
+    const surface = scripted([
+      screen({ controls: ['Review basket'] }),
+      screen({ text: 'Order completed', controls: present ? ['Finalize purchase'] : [] }),
+      screen({ text: 'Order completed' }),
+    ]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface,
+      workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+    });
+    assert.deepEqual(surface.acted, present ? ['click ^Review basket$', 'click ^Finalize purchase$'] : ['click ^Review basket$']);
+    assert.equal(result!.outcome.verdict, present ? 'pass' : 'blocked');
+  }
+});
+
+test('named desktop choices fill required fields before both clicks', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], fields: [{ name: 'City', type: 'textbox', required: true, filled: false }] }),
+    screen({ controls: ['Finalize purchase'], fields: [{ name: 'Street', type: 'textbox', required: true, filled: false }],
+      text: 'Order completed' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'],
+      answers: { City: 'Bath', Street: 'Park' } }],
+  });
+  assert.equal(result!.outcome.verdict, 'pass');
+  assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park', 'click ^Finalize purchase$']);
+});
+
+test('a missing second choice leaves an application error visible to the judge', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'] }),
+    screen({ text: 'Order completed. Could not connect to the ledger service.' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(surface.acted, ['click ^Review basket$']);
+});
+
+test('a last-step fill cannot complete a named sequence on a stale receipt', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], fields: [{ name: 'City', type: 'textbox', required: true, filled: false }] }),
+    screen({ controls: ['Finalize purchase'], fields: [{ name: 'Street', type: 'textbox', required: true, filled: false }],
+      text: 'Order completed' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', maxSteps: 3, description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'],
+      answers: { City: 'Bath', Street: 'Park' } }],
+  });
+  assert.equal(result!.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park']);
+});
+
+test('a new error after both named clicks overrides a stale receipt', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'] }),
+    screen({ controls: ['Finalize purchase'], text: 'Order completed' }),
+    screen({ text: 'Order completed. Could not connect to the ledger service.' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(surface.acted, ['click ^Review basket$', 'click ^Finalize purchase$']);
+});
+
+test('an old error cannot turn the step limit into an app failure', async () => {
+  const text = 'Could not connect to the ledger service.';
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text }),
+    screen({ controls: ['Finalize purchase'], text }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', maxSteps: 1, description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(surface.acted, ['click ^Review basket$']);
+});
+
+test('payment history can contain a past decline', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment history\nYesterday: Payment declined' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket', expect: ['"Payment history"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'succeeded');
+});
+
+test('an existing banner cannot mask a new connection failure', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Unexpected error.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
+
+test('an expected decline cannot excuse a separate outage', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment declined.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Payment declined"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
+
+for (const next of ['Finalize purchase', 'Retry']) {
+  test(`only an explicitly named retry can clear an intermediate error: ${next}`, async () => {
+    const surface = scripted([
+      screen({ controls: ['Review basket'] }),
+      screen({ controls: [next], text: 'Could not reach the server.' }),
+      screen({ text: 'Order completed' }),
+    ]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+      workflows: [{ name: 'order', description: `Review basket then ${next}.`, expect: ['"Order completed"'] }],
+    });
+    assert.equal(result!.outcome.cause, next === 'Retry' ? 'succeeded' : 'expectation-not-met');
+    assert.equal(surface.acted.length, next === 'Retry' ? 2 : 1);
+    assert.equal(result!.steps.includes('A named recovery action followed a new application error.'), next === 'Retry');
+  });
+}

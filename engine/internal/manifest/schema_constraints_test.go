@@ -49,7 +49,9 @@ type cnode struct {
 	MaxLength            *int              `json:"maxLength"`
 	MinItems             *int              `json:"minItems"`
 	MaxItems             *int              `json:"maxItems"`
+	MinProperties        *int              `json:"minProperties"`
 	MaxProperties        *int              `json:"maxProperties"`
+	PropertyNames        *cnode            `json:"propertyNames"`
 	UniqueItems          *bool             `json:"uniqueItems"`
 	Minimum              *float64          `json:"minimum"`
 	Maximum              *float64          `json:"maximum"`
@@ -139,6 +141,17 @@ func enumerate(root *cnode) []constraint {
 		}
 		if n.MaxItems != nil {
 			out = append(out, constraint{Path: path, Keyword: "maxItems"})
+		}
+		if n.MinProperties != nil {
+			out = append(out, constraint{Path: path, Keyword: "minProperties"})
+		}
+		if names := n.PropertyNames; names != nil {
+			if names.MinLength != nil {
+				out = append(out, constraint{Path: path, Keyword: "propertyNames", Detail: "minLength"})
+			}
+			if names.MaxLength != nil {
+				out = append(out, constraint{Path: path, Keyword: "propertyNames", Detail: "maxLength"})
+			}
 		}
 		if n.MaxProperties != nil {
 			out = append(out, constraint{Path: path, Keyword: "maxProperties"})
@@ -488,6 +501,26 @@ func violate(root *cnode, base any, c constraint) (any, bool) {
 		}
 		m["af_not_a_declared_property"] = "x"
 		return doc, true
+	case "minProperties":
+		return doc, setAt(doc, c.Path, map[string]any{})
+	case "propertyNames":
+		v, ok := valueAt(doc, c.Path)
+		if !ok {
+			return nil, false
+		}
+		m, ok := v.(map[string]any)
+		if !ok || len(m) == 0 {
+			return nil, false
+		}
+		old := soleKey(m, "*")
+		length := *node.PropertyNames.MaxLength + 1
+		if c.Detail == "minLength" {
+			length = atLeastZero(*node.PropertyNames.MinLength - 1)
+		}
+		renamed := strings.Repeat("a", length)
+		m[renamed] = m[old]
+		delete(m, old)
+		return doc, true
 	case "maxProperties":
 		v, ok := valueAt(doc, c.Path)
 		if !ok {
@@ -711,7 +744,9 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "terminal_workflows[].follow_controls[]": "Continue",
         "desktop.kind": "macos",
+        "workflows[].alternative_controls[]": "Delivery",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
         "terminal_workflows[].input[]": "y",
@@ -730,6 +765,9 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
+        "terminal_workflows[].input",
         "services[].command",
         "checks[].env",
         "checks[].service",
@@ -799,7 +837,10 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "terminal_workflows[].alternative_controls[]": "Delivery",
+        "terminal_workflows[].nested_controls": {"Delivery": ["Standard", "Express"]},
         "desktop.kind": "macos",
+        "workflows[].alternative_controls[]": "Delivery",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
         "terminal_workflows[].input[]": "y",
@@ -817,6 +858,8 @@ const defaultTuning = `{
         "datastores[].from": "primary"
       },
       "prune": [
+        "terminal_workflows[].input",
+        "terminal_workflows[].follow_controls",
         "services[].args",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
@@ -880,6 +923,7 @@ const defaultTuning = `{
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
         "desktop.kind": "macos",
+        "workflows[].alternative_controls[]": "Delivery",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
         "terminal_workflows[].input[]": "y",
@@ -898,6 +942,10 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "terminal_workflows[].control",
+        "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
+        "terminal_workflows[].follow_controls",
         "services[].args",
         "checks[].env",
         "checks[].image",
@@ -967,6 +1015,7 @@ const defaultTuning = `{
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
         "desktop.kind": "macos",
+        "workflows[].alternative_controls[]": "Delivery",
         "workflows[].surface": "ios",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
         "terminal_workflows[].input[]": "y",
@@ -985,6 +1034,10 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "terminal_workflows[].control",
+        "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
+        "terminal_workflows[].follow_controls",
         "services[].args",
         "checks[].env",
         "checks[].image",
@@ -1745,7 +1798,11 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // 1025 is that plus auth.keep_sessions: an array, its length, and its strings with
 // theirs. All four come back ENFORCED.
-const wantConstraints = 1025
+//
+// 1060 is the map form of terminal_workflows[].nested_controls. It counts eleven: the
+// type of the map, its smallest and largest size, both lengths of its key, and the type
+// and both bounds of the list and of each label in it.
+const wantConstraints = 1060
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

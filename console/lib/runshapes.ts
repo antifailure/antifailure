@@ -133,29 +133,17 @@ export function noVerdictsReason(state: unknown): string {
   }
   if (runStateOf(state) === null) {
     return (
-      "This run has produced no results, and its state is not one this page " +
+      "This run has no recorded verdicts, and its state is not one this page " +
       "recognizes. Do not read this as a pass."
     );
   }
   return (
-    "This run finished with no results, so nothing about your app was " +
-    "checked. It usually failed before the first task started, most often " +
-    "because the app copy or a test user could not be created."
+    "This run finished without a recorded verdict. This is not a pass. " +
+    "The app copy or a test user may not have been created."
   );
 }
 
-/**
- * The banner a run that proved nothing has to wear, or null when it proved
- * something.
- *
- * The words are the load view's words, deliberately. `components/load/results.tsx`
- * already says "never reached the application" for blocked and "ran and proved
- * nothing" for unverified, and two screens describing the same outcome in two
- * vocabularies is how a reader learns to distrust both. This is a string rather
- * than markup so the sentence itself is testable: the defect this guards
- * against is silence, and a test that only asserted an element existed could
- * not tell a banner from an empty one.
- */
+/** An incomplete overall verdict can still have individual check results. */
 export function nothingWasVerifiedNotice(values: readonly unknown[]): string | null {
   const t = tallyVerdicts(values);
   if (t.total === 0 || t.proved > 0) return null;
@@ -176,8 +164,8 @@ export function nothingWasVerifiedNotice(values: readonly unknown[]): string | n
   if (t.unverified > 0) {
     parts.push(
       t.unverified === 1
-        ? "One ran, but nothing was checked."
-        : `${t.unverified} ran, but nothing was checked.`,
+        ? "One result was unverified."
+        : `${t.unverified} results were unverified.`,
     );
   }
   if (t.unknown > 0) {
@@ -190,7 +178,7 @@ export function nothingWasVerifiedNotice(values: readonly unknown[]): string | n
 
   return [
     lead,
-    "Nothing about your app was checked, so this is not a pass.",
+    "The overall result is incomplete, so this is not a pass.",
     ...parts,
   ].join(" ");
 }
@@ -280,7 +268,7 @@ export interface RecentTally {
 export function recentRunSummary(t: RecentTally): { tone: Tone; text: string } | null {
   if (t.total === 0) return null;
   if (t.failing > 0) return { tone: "fail", text: `${t.failing} of ${t.total} failing` };
-  if (t.proved === 0) return { tone: "warn", text: "nothing verified" };
+  if (t.proved === 0) return { tone: "warn", text: "no conclusive verdict" };
   if (t.passing < t.total) return { tone: "warn", text: `${t.passing} of ${t.total} passed` };
   return { tone: "pass", text: `${t.total} passing` };
 }
@@ -304,7 +292,6 @@ export function recentRunSummary(t: RecentTally): { tone: Tone; text: string } |
 export interface AgentsRunArgs {
   envId: string;
   workflows?: string[];
-  seed?: number;
 }
 
 /** The load.run argument for a set of raw form fields. */
@@ -338,17 +325,19 @@ function optionalPositiveNumber(raw: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-export function agentsRunArgs(envId: string, workflowsRaw: string, seedRaw: string): AgentsRunArgs {
-  const workflows = workflowsRaw
-    .split(",")
-    .map((w) => w.trim())
-    .filter(Boolean);
-  const seed = optionalNonNegativeInt(seedRaw);
-  return {
-    envId,
-    ...(workflows.length ? { workflows } : {}),
-    ...(seed !== undefined ? { seed } : {}),
-  };
+export function agentsRunArgs(envId: string, raw: string, scope: string): AgentsRunArgs {
+  if (scope === "change") return { envId };
+  if (scope === "app") return { envId, workflows: ["scope:app"] };
+  const name = raw.trim();
+  if (scope === "feature") {
+    if (!name || name.includes(",")) throw new Error("Enter one feature name.");
+    return { envId, workflows: ["scope:feature:" + name] };
+  }
+  const workflows = raw.split(",").map((w) => w.trim()).filter(Boolean);
+  if (scope !== "names" || !workflows.length || workflows.some((w) => w.startsWith("scope:"))) {
+    throw new Error("Enter task or check names, separated by commas.");
+  }
+  return { envId, workflows };
 }
 
 export function loadRunArgs(

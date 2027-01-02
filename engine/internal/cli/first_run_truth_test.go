@@ -64,7 +64,7 @@ func TestStart_AProxyIsNotAService(t *testing.T) {
 			e, _ := startEnv(t, dir)
 			branch, err := currentBranch(dir)
 			require.NoError(t, err)
-			id := env.EnvID("fixture", branch)
+			id := env.LocalEnvID(dir, "fixture", branch)
 			p := startProbeFor(t, t.TempDir())
 			p.environments = func(context.Context, *Env) ([]environment, error) {
 				return []environment{{ID: id, Resources: 3, Running: 1}}, nil

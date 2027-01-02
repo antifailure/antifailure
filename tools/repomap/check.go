@@ -13,6 +13,7 @@ import (
 
 const (
 	mapFile     = "AGENTS.md"
+	tasksFile   = "TASKS.md"
 	mapMaxLines = 150
 )
 
@@ -57,27 +58,28 @@ func newChecker(root string) (*checker, error) {
 	return c, nil
 }
 
-// checkMap reads AGENTS.md and returns everything in it that is not true, and
+// checkMap reads a repository guide and returns everything in it that is not true, and
 // how many claims it looked at. Code in backticks that it cannot classify is a
 // problem too, so nothing in the file goes unchecked without a word.
-func (c *checker) checkMap(body string) (problems []string, checked int) {
+func (c *checker) checkMap(file, body string) (problems []string, checked int) {
 	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 	report := func(line int, format string, args ...any) {
-		problems = append(problems, fmt.Sprintf("%s:%d: %s", mapFile, line, fmt.Sprintf(format, args...)))
+		problems = append(problems, fmt.Sprintf("%s:%d: %s", file, line, fmt.Sprintf(format, args...)))
 	}
 
 	if len(lines) > mapMaxLines {
 		report(len(lines), "the file has %d lines and the limit is %d", len(lines), mapMaxLines)
 	}
-	for _, note := range localNotes {
-		if !strings.Contains(lines[0], "`"+note+"`") {
-			report(1, "the first line has to send the reader to %s when it is there", note)
-		}
-		if c.tracked[note] {
-			report(1, "%s is tracked, and a checkout would overwrite the copy somebody keeps untracked", note)
+	if file == mapFile {
+		for _, note := range localNotes {
+			if !strings.Contains(lines[0], "`"+note+"`") {
+				report(1, "the first line has to send the reader to %s when it is there", note)
+			}
+			if c.tracked[note] {
+				report(1, "%s is tracked, and a checkout would overwrite the copy somebody keeps untracked", note)
+			}
 		}
 	}
-
 	fenced := false
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "```") {

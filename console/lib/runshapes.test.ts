@@ -97,9 +97,7 @@ test("the banner counts what happened rather than only that nothing did", () => 
   assert.notEqual(notice, null);
   assert.match(notice!, /3 results/);
   assert.match(notice!, /One could not be finished\./);
-  assert.match(notice!, /2 ran, but nothing was checked\./);
-  // The load view's sentence, on purpose, so two screens describing one outcome
-  // do not teach a reader two vocabularies.
+  assert.match(notice!, /2 results were unverified\./);
   assert.match(notice!, /so this is not a pass/);
 });
 
@@ -209,8 +207,9 @@ test("the empty state stops telling a finished run it is probably still going", 
 
   const done = noVerdictsReason("complete");
   assert.doesNotMatch(done, /still going/);
-  assert.match(done, /nothing about your app was checked/i);
-  assert.match(done, /test user could not be created/);
+  for (const state of ["complete", "failed", "cancelled"]) {
+    assert.match(noVerdictsReason(state), /without a recorded verdict. This is not a pass/);
+  }
 
   const unknown = noVerdictsReason("something_new");
   assert.doesNotMatch(unknown, /still going/);
@@ -320,11 +319,11 @@ test("the list names a failure first, in the fail tone", () => {
   });
 });
 
-test("the list calls a run of five unverified verdicts nothing verified, never passing", () => {
+test("the list calls a run of five unverified verdicts inconclusive, never passing", () => {
   // THE DEMO LIE. This tally used to render green "5 passing" on the most
   // scanned surface while the detail banner said nothing was verified.
   const out = recentRunSummary({ total: 5, passing: 0, failing: 0, proved: 0 });
-  assert.deepEqual(out, { tone: "warn", text: "nothing verified" });
+  assert.deepEqual(out, { tone: "warn", text: "no conclusive verdict" });
   assert.notEqual(out?.tone, "pass");
 });
 
@@ -346,12 +345,15 @@ test("the list calls three passes and two unverified three of five passed", () =
   });
 });
 
-test("the list calls five blocked nothing verified", () => {
-  // Blocked is not conclusive, exactly like unverified: the work never reached
-  // the application, so a run made only of blocked verdicts proved nothing.
+test("a blocked overall verdict does not erase passing checks within it", () => {
+  for (const values of [["blocked"], ["unverified"], ["unknown"], ["unverified", "blocked"]]) {
+    const notice = nothingWasVerifiedNotice(values);
+    assert.match(notice!, /incomplete/);
+    assert.doesNotMatch(notice!, /nothing .*checked/i);
+  }
   assert.deepEqual(recentRunSummary({ total: 5, passing: 0, failing: 0, proved: 0 }), {
     tone: "warn",
-    text: "nothing verified",
+    text: "no conclusive verdict",
   });
 });
 
@@ -363,28 +365,16 @@ test("the list says nothing about a run with no verdicts, so the cell is a dash"
  * The launcher inputs: a blank knob is left out, never sent as a zero.
  * ---------------------------------------------------------------------- */
 
-test("an agents run with everything blank sends only the environment", () => {
-  // The backward compatibility that matters: nothing but envId, so the dispatch
-  // carries the four inputs it always has and a repository whose workflow file
-  // predates seed keeps working.
-  assert.deepEqual(agentsRunArgs("web-42", "", ""), { envId: "web-42" });
-});
-
-test("agents workflows are split, trimmed and emptied out", () => {
-  assert.deepEqual(agentsRunArgs("web-42", " sign-up , checkout ,, ", ""), {
-    envId: "web-42",
-    workflows: ["sign-up", "checkout"],
+test("hosted Tasks start with the change unless the person chooses a scope", () => {
+  assert.deepEqual(agentsRunArgs("web", "", "change"), { envId: "web" });
+  assert.deepEqual(agentsRunArgs("web", "", "app"), { envId: "web", workflows: ["scope:app"] });
+  assert.deepEqual(agentsRunArgs("web", " profile ", "feature"), { envId: "web", workflows: ["scope:feature:profile"] });
+  assert.deepEqual(agentsRunArgs("web", " sign-up , checkout ,, ", "names"), {
+    envId: "web", workflows: ["sign-up", "checkout"],
   });
-});
-
-test("an agents seed is carried only when it is a non-negative integer", () => {
-  assert.deepEqual(agentsRunArgs("web-42", "", "7"), { envId: "web-42", seed: 7 });
-  assert.deepEqual(agentsRunArgs("web-42", "", "0"), { envId: "web-42", seed: 0 });
-  // Blank, fractional and negative are all "no seed", so the engine picks one.
-  assert.deepEqual(agentsRunArgs("web-42", "", "  "), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "1.5"), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "-3"), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "abc"), { envId: "web-42" });
+  assert.throws(() => agentsRunArgs("web", "x,y", "feature"));
+  assert.throws(() => agentsRunArgs("web", ", ", "names"));
+  assert.throws(() => agentsRunArgs("web", "scope:app", "names"));
 });
 
 test("a load run with everything blank sends only the environment", () => {

@@ -86,6 +86,14 @@ export interface FlowMap {
   readonly more?: (maxMs: number, forChanged?: number) => Promise<FlowMap>;
 }
 
+/** Private replay key only: keep filter values, independent of query name order. */
+export function errorPage(url: string): string {
+  const page = URL.parse(url, 'http://page.invalid');
+  if (!page) return url;
+  page.searchParams.sort();
+  return page.pathname + page.search;
+}
+
 /** template turns the parts of a path that name one record into a stand-in. */
 export function template(url: string): string {
   let path = url;

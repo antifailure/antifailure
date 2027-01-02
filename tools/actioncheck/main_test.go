@@ -154,6 +154,7 @@ func TestOurOwnWorkflowDeclaresWhatTheControlPlaneSends(t *testing.T) {
 
 func TestOurOwnWorkflowReadsEachInput(t *testing.T) {
 	root := tree(t)
+	edit(t, root, ownFile, "!inputs.run_id && ", "")
 	edit(t, root, ownFile, "${{ inputs.run_id }}", "''")
 	expect(t, root, `declares input "run_id" and never reads it`)
 }

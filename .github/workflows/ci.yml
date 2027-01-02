@@ -1387,6 +1387,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: tools/go.mod
+          # On our own machine this would unpack over the Go cache that the other jobs build from.
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: tools/go.sum
 
       - run: npm ci --no-audit --no-fund

@@ -201,6 +201,7 @@ gate-full: _reports
     run "the SDK reaches the emulator"   just test-emulator
     run "coverage"                       just coverage
     run "engine, short tests"            just test-engine-fast
+    run "Android shop"                   just test-android-shop
     run "engine"                         just test-engine
     run "this platform's keyring"        just keyring
     run "the Windows installer"          just installps1
@@ -687,6 +688,10 @@ test-engine:
 # Go test packages in the engine, short mode, cached.
 test-engine-fast:
     cd engine && go test ./... -short
+
+# Exercise checkout evidence on hosts without an Android emulator.
+test-android-shop:
+    cd examples/android-orders && GOWORK=off go test -json ./...
 
 # G4. The coverage thresholds in the build plan's C.5, per package.
 #

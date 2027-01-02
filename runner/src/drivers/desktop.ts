@@ -32,11 +32,15 @@
 // shipping none. The steps ARE the live cast here, exactly as they are for the
 // terminal surface, and a watcher sees every one of them as it happens.
 
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { exploreControls, type ApprovedChoice } from '../decisions.ts';
 import {
-  DeterministicPlanner, freshIdentity,
-  type Action, type Planner, type Snapshot, type Workflow,
+  DeterministicPlanner, freshIdentity, anchored, newPlatformError,
+  goalChoice, nextPlatformChoice, uniqueControl, withheld, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
-import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
+import { finalJudgement, interruptedSequence, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
 import { forTask, ModelPlanner, guarded } from '../model.ts';
 import { ExpectationReader } from '../expect.ts';
@@ -47,7 +51,7 @@ import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { openElectron, ElectronError, type ElectronTarget } from './electron.ts';
 import { openMac, AxError, type MacTarget } from './macax.ts';
 import type { AxSurface } from './surface.ts';
-import { Patience, withSettling, type SettleOptions } from './settle.ts';
+import { fingerprint, Patience, SETTLE_BUDGET_MS, withSettling, type SettleOptions } from './settle.ts';
 
 export { NotImplementedError };
 export type { AxSurface };
@@ -74,6 +78,7 @@ export type DesktopApp =
  * workflows were given AF_BASE_URL for, and the answer here is the same one.
  */
 export interface DesktopJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly app: DesktopApp;
   readonly workflows: readonly Workflow[];
   /** baseURL is the address of the environment this run is rehearsing. An
@@ -175,9 +180,79 @@ export async function runDesktop(job: DesktopJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    if (job.path?.different) break;
     results.push(await runOneDesktop(job, workflow, sink));
   }
   return results;
+}
+
+async function driveChoice(
+  job: DesktopJob, workflow: Workflow, choice: ApprovedChoice, deadline: number,
+  labels: readonly string[], steps: string[], sink: LiveSink, reader: ExpectationReader | undefined,
+) {
+  const blocked = (detail: string, cause: Cause = 'environment-incomplete') => ({ cause, detail, output: '' });
+  const expired = () => blocked('The shared time budget ran out.', 'budget-exhausted');
+  const app = withEnvironmentAddress(job.app, job.baseURL);
+  if (app.kind !== 'electron') return blocked('Opening choices require an Electron application.');
+  const args = app.args ?? [];
+  if (args.some(arg => /^(?:--?|\/)user-data-dir(?:=|$)/i.test(arg))) {
+    return blocked('Remove the user-data-dir argument so each choice can use a fresh profile.');
+  }
+  let profile: string | undefined;
+  let surface: AxSurface | undefined;
+  try {
+    profile = await mkdtemp(join(tmpdir(), 'af-electron-'));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return expired();
+    const opened = await (job.open ?? openFor)({
+      ...app, args: [`--user-data-dir=${profile}`, ...args],
+      timeoutMs: Math.min(remaining, app.timeoutMs ?? 15_000),
+    });
+    surface = opened;
+    const read = () => opened.snapshot();
+    const patience = new Patience({
+      ...job.settle, budgetMs: Math.min(job.settle?.budgetMs ?? SETTLE_BUDGET_MS, deadline - Date.now()),
+    });
+    const first = await patience.first(read);
+    if (Date.now() >= deadline) return expired();
+    if (!first.still) return blocked('The opening screen never settled.');
+    const opening = first.snapshot;
+    const visible = opening.controls.map(label => ({ label }));
+    const selected = choice.resolve(visible);
+    if (!selected || !labels.every(label => uniqueControl(opening, anchored(label)))) {
+      job.path?.platform('desktop', 'missing-control', opening.controls, opening.ambiguous);
+      return blocked('Each approved choice must appear exactly once on the opening screen.');
+    }
+    const action = goalChoice(selected.label, opening, []);
+    if (action?.kind !== 'click') return blocked('The opening choice is unavailable.');
+    const refused = withheld(workflow, opening, action, true);
+    if (refused) return blocked(refused.why);
+    if (job.path && !job.path.platformStep('desktop', opening, action)) {
+      return blocked('The screen or choice changed before the next action.', 'runner-failure');
+    }
+    if (Date.now() >= deadline) return expired();
+    await opened.click(action.control);
+    const text = `Press ${choice.label} (${choice.ordinal} of ${choice.count})`;
+    steps.push(text);
+    sink.step(workflow.name, { text, action: 'click' });
+    const settled = await patience.beforeVerdict(read, opening);
+    if (Date.now() >= deadline) return expired();
+    if (!settled.still) return blocked('The screen never settled after the choice.');
+    if (!settled.changed) return blocked('The choice left the opening screen unchanged.');
+    const receipt = settled.snapshot;
+    if (newPlatformError(workflow, receipt, opening)) {
+      return { cause: 'expectation-not-met' as const, detail: 'A new error appeared after input.', output: fingerprint(receipt) };
+    }
+    const reading = await (job.planner?.read?.(workflow, receipt) ?? reader?.read(workflow.expect, receipt.text));
+    const { cause, detail } = finalJudgement(workflow, receipt, 'Observed the result of the approved choice.', steps, reading, job.hide);
+    return { cause, detail, output: fingerprint(receipt) };
+  } catch (err) {
+    const ended = await surface?.ended?.().catch(() => undefined);
+    return blocked(ended ?? detailOf(err), ended ? 'application-error' : causeOf(err));
+  } finally {
+    await surface?.close().catch(() => undefined);
+    if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 async function runOneDesktop(
@@ -190,12 +265,28 @@ async function runOneDesktop(
   // The steps of the attempt a flaky result reports, by the rule classify
   // uses to pick its detail, so the two describe the same attempt.
   let failingSteps: string[] | undefined;
-  const tries = Math.max(1, job.attempts ?? 1);
+  const tries = workflow.alternativeControls ? 0 : Math.max(1, job.attempts ?? 1);
   const meter = new UsageMeter();
   const deadline = workflow.maxMs === undefined ? undefined : started + workflow.maxMs;
   const reader = job.model && !job.planner
     ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
     : undefined;
+
+  let controlVerdicts: WorkflowResult['controlVerdicts'];
+  if (workflow.alternativeControls) {
+    const labels = [workflow.control ?? '', ...workflow.alternativeControls];
+    const end = deadline ?? Number.POSITIVE_INFINITY;
+    sink.agent(desc, 'connecting');
+    if (!workflow.expect.length || job.path && !job.path.platform('desktop', 'goal', workflow.name, labels, workflow.expect)) {
+      attempts.push({ cause: 'runner-failure', detail: 'The goal changed or lacks an expectation.', durationMs: 0 });
+    } else {
+      sink.agent(desc, 'live');
+      const result = await exploreControls('desktop', labels, end, job.path,
+        choice => driveChoice(job, workflow, choice, end, labels, steps, sink, reader));
+      controlVerdicts = result.controlVerdicts;
+      attempts.push({ cause: result.outcome.cause, detail: result.outcome.detail, durationMs: Date.now() - started });
+    }
+  }
 
   for (let attempt = 1; attempt <= tries; attempt++) {
     const at = Date.now();
@@ -203,6 +294,10 @@ async function runOneDesktop(
     let surface: AxSurface | undefined;
     try {
       sink.agent(desc, 'connecting');
+      if (job.path && !job.path.platform('desktop', 'goal', workflow.name, attempt, workflow.control, workflow.expect)) {
+        attempts.push({ cause: 'runner-failure', detail: 'The recorded task changed before launch.', durationMs: 0 });
+        break;
+      }
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
       const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
@@ -211,7 +306,7 @@ async function runOneDesktop(
       steps.length = 0;
       steps.push(...taken);
       if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
-      if (result.cause === 'succeeded') break;
+      if (workflow.control || job.path || result.cause === 'succeeded') break;
     } catch (err) {
       // What reaches here is the runner's own failure or the environment's,
       // unless the application is what went away. A change that crashed it was
@@ -231,12 +326,28 @@ async function runOneDesktop(
   }
 
   const outcome = classify(attempts);
+  const replay = job.app.kind === 'electron' && (outcome.verdict === 'fail' || outcome.verdict === 'flaky');
+  const reportedSteps = replay || outcome.verdict === 'flaky' ? failingSteps ?? steps : steps;
+  const needsServer = job.app.kind === 'electron' && (job.baseURL || job.app.env?.['AF_BASE_URL']);
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
   return {
     workflow: workflow.name,
-    outcome,
-    steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
+    ...(controlVerdicts ? { controlVerdicts } : {}),
+    outcome: replay ? {
+      ...outcome,
+      reproduction: [
+        ...(needsServer ? ['Start the test server and set AF_BASE_URL to its address.'] : []),
+        'Open the Electron app.',
+        // Each choice ran in its own copy of the app, and the detail is about
+        // the last one that failed. Pressing the others first would not repeat it.
+        ...(controlVerdicts
+          ? reportedSteps.filter(step => step.includes(` (${controlVerdicts.lastIndexOf('fail') + 1} of `))
+          : reportedSteps),
+        outcome.detail,
+      ],
+    } : outcome,
+    steps: reportedSteps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
@@ -282,6 +393,7 @@ async function attemptOnce(
   const patience = new Patience(job.settle);
   const read = () => surface.snapshot();
   let snapshot: Snapshot = (await patience.first(read)).snapshot;
+  const opening = snapshot;
   const record = (text: string, action?: string) => {
     taken.push(text);
     emit(text, snapshot.url, action);
@@ -301,14 +413,42 @@ async function attemptOnce(
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
-    const action = await planner.next(workflow, snapshot, history);
+    if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(workflow.control)) {
+      record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+    }
+    if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
+    const chosen = workflow.control
+      ? goalChoice(workflow.control, snapshot, history)
+      : await nextPlatformChoice(workflow, snapshot, history, planner, opening) ?? await planner.next(workflow, snapshot, history);
+    const action = (chosen && withheld(workflow, snapshot, chosen, !!workflow.control)) || chosen;
+    // The opening screen can load before its controls. Wait before
+    // recording an unavailable choice so replay observes the settled screen.
+    if (!action || (action.kind === 'stuck' && action.missingControl)) {
+      const settled = await patience.beforeVerdict(read, snapshot);
+      if (settled.changed && settled.still) {
+        snapshot = settled.snapshot;
+        continue;
+      }
+    }
+    if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
+      job.path?.platform('desktop', 'choice', snapshot.controls, 'unavailable');
+      return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
+    }
+    if (job.path && !job.path.platformStep('desktop', snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
+      return { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
+    }
+    if (action.kind === 'click' && action.recovery) record('A named recovery action followed a new application error.', 'note');
     history.push(action);
 
     switch (action.kind) {
-      case 'done':
-        if (!planner.read) return { cause: 'succeeded', detail: action.why };
+      case 'done': {
+        const interrupted = interruptedSequence(workflow, snapshot, history, taken, opening);
+        if (interrupted) return interrupted;
+        if (!workflow.control && !planner.read) return { cause: 'succeeded', detail: action.why };
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
+      }
       case 'stuck': {
+        if (action.missingControl) return { cause: 'runner-failure', detail: action.why };
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
         // exactly like a screen that offers nothing. Given what patience is
@@ -319,7 +459,8 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(unlessLost(planner, settled.snapshot, finalJudgement(
+        return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening)
+          ?? unlessLost(planner, settled.snapshot, finalJudgement(
           workflow, settled.snapshot, action.why, taken,
           await planner.read?.(workflow, settled.snapshot), job.hide)), settled);
       }
@@ -355,7 +496,8 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(
+  return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening, limit)
+      ?? stepsExhausted(
     workflow, settled.snapshot, limit, taken,
     await planner.read?.(workflow, settled.snapshot), job.hide), settled);
 }

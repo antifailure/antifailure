@@ -227,3 +227,25 @@ func TestEveryExplorationStringIsScrubbed(t *testing.T) {
 		}
 	}
 }
+
+// The runner names the status of each approved choice. A word outside the known
+// set must read as blocked, and the known ones must arrive as they were sent.
+func TestAnUnknownChoiceStatusIsBlocked(t *testing.T) {
+	report, err := decodeTestReport([]byte(`{"results":[{"workflow":"order",
+		"controlVerdicts":["pass","fail","flaky","unverified","PRIVATE"],
+		"controlLeaves":[{"status":"pass"},{"status":"changed"},{"status":"not-run"},{"status":"PRIVATE"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdicts := report.Results[0].ControlVerdicts
+	if want := []string{"pass", "fail", "flaky", "unverified", "blocked"}; !reflect.DeepEqual(verdicts, want) {
+		t.Errorf("choice verdicts are %v, want %v", verdicts, want)
+	}
+	var leaves []string
+	for _, leaf := range report.Results[0].ControlLeaves {
+		leaves = append(leaves, leaf.Status)
+	}
+	if want := []string{"pass", "changed", "not-run", "blocked"}; !reflect.DeepEqual(leaves, want) {
+		t.Errorf("path statuses are %v, want %v", leaves, want)
+	}
+}

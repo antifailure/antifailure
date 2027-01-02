@@ -27,11 +27,14 @@
 // the costume of one that can. Keeping the pipe path for programs that do not
 // draw keeps their evidence the program's own output and nothing else.
 
+import { access, stat } from 'node:fs/promises';
+import { delimiter, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
-import { accessSync, closeSync, constants, openSync, statSync } from 'node:fs';
+import { closeSync, constants, openSync } from 'node:fs';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
+import { exploreControls, type ApprovedChoice, type NestedControls } from '../decisions.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { plain } from '../finish.ts';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -50,6 +53,10 @@ export interface TerminalScreen {
 /** A terminal workflow: a program to run, what to type at it, and the words its
  *  output must show for the workflow to have passed. */
 export interface TerminalWorkflow {
+  readonly control?: string;
+  readonly alternativeControls?: readonly string[];
+  readonly nestedControls?: NestedControls;
+  readonly followControls?: readonly string[];
   readonly name: string;
   readonly command: string;
   readonly args?: readonly string[];
@@ -79,7 +86,10 @@ export interface TerminalWorkflow {
 
 /** What one terminal run needs. */
 export interface TerminalJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly workflows: readonly TerminalWorkflow[];
+  /** For menu replay, require the same opening screen before sending a key. */
+  readonly requiredOpening?: string;
   readonly cwd?: string;
   readonly live?: LiveSink;
   /** env is added to the environment every program is started with. The engine
@@ -197,12 +207,16 @@ export const EXIT_GRACE_MS = 600;
  *  `still-writing` is the budget running out with output still arriving, which
  *  is not a verdict about the program at all and must never be reported as
  *  one. */
-type LastWord = 'exited' | 'quiet' | 'still-writing';
+type LastWord = 'menu' | 'exited' | 'quiet' | 'still-writing';
 
 /** runTerminal drives every terminal workflow and returns a result for each,
  *  in the same shape the web driver produces so the counting and the report do
  *  not care which surface a run used. */
 export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
+  if (job.requiredOpening !== undefined && job.workflows.some(workflow =>
+    !workflow.screen || workflow.alternativeControls || workflow.nestedControls !== undefined)) {
+    throw new Error('Menu replay needs a terminal screen and one saved choice. No key was sent.');
+  }
   const sink = job.live ?? nullSink();
   for (const workflow of job.workflows) {
     sink.agent({ id: workflow.name, workflow: workflow.name, surface: 'terminal' }, 'pending');
@@ -210,6 +224,7 @@ export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
     results.push(await runOneTerminal(workflow, job, sink));
+    if (job.path?.different) break;
   }
   return results;
 }
@@ -245,13 +260,39 @@ async function runOneTerminal(
 
   sink.agent(desc, 'connecting');
   const invocation = [workflow.command, ...(workflow.args ?? [])].join(' ');
-  record(`Run ${invocation}`, 'spawn');
+  const changed = job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control,
+    workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never,
+    ...(workflow.alternativeControls ? [{ alternatives: workflow.alternativeControls }] : []),
+    ...(workflow.nestedControls !== undefined ? [{ nested: workflow.nestedControls }] : []),
+    ...(workflow.followControls?.length ? [[...workflow.followControls].sort()] : []));
+  if (!changed) record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
-  const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, explore, job.hide)
+  let controlVerdicts: WorkflowResult['controlVerdicts'];
+  let controlLeaves: WorkflowResult['controlLeaves'];
+  const checkChoices = async (alternatives: readonly string[]): Promise<Outcome> => {
+    const { control, screen } = workflow;
+    if (!control || !screen || !workflow.expect.length || workflow.input?.length || workflow.followControls?.length) {
+      return { cause: 'environment-incomplete', detail: 'Opening choices require a menu and an expectation without other inputs.', output: '' };
+    }
+    const result = await exploreControls('terminal', [control, ...alternatives],
+      started + (workflow.maxMs ?? DEFAULT_MAX_MS), job.path, async (choice, maxMs) => {
+        record('Try opening choice: ' + choice.label, 'note');
+        return driveOnAScreen({ ...workflow, control: choice.label, maxMs }, screen, cwd,
+          job.env, sink, desc, record, explore, job.hide, job.path, undefined, choice);
+      }, workflow.nestedControls);
+    if (workflow.nestedControls) controlLeaves = result.leaves;
+    controlVerdicts = result.controlVerdicts;
+    return result.outcome;
+  };
+  const outcome: Outcome = changed
+    ? { cause: 'runner-failure', detail: 'The configured terminal goal changed before launch.', output: '' }
+    : workflow.alternativeControls || workflow.nestedControls !== undefined ? await checkChoices(workflow.alternativeControls ?? [])
+    : workflow.screen
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, explore, job.hide, job.path, job.requiredOpening)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, explore, job.hide);
 
+  if (!changed && !controlVerdicts?.length) job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
   const attempt: Attempt = {
     cause: outcome.cause,
     // Ordinary details can quote the transcript, even on an unsuccessful run.
@@ -263,6 +304,8 @@ async function runOneTerminal(
   sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
+    ...(controlLeaves ? { controlLeaves } : {}),
+    ...(controlVerdicts ? { controlVerdicts } : {}),
     // The reproduction is filled in here for the same reason the web driver
     // fills in its own: classify() cannot write one, because what a person
     // would have to DO to see this again is a fact about the surface. A
@@ -271,7 +314,11 @@ async function runOneTerminal(
     // report's "how to see this yourself" block is skipped entirely when the
     // list is empty, so the reader of a failed check was shown the verdict
     // and no way to reach it.
-    outcome: { ...classified, reproduction: explore ? [] : reproduction(workflow, invocation, classified) },
+    outcome: {
+      ...classified,
+      reproduction: explore || job.requiredOpening !== undefined && classified.verdict === 'blocked'
+        ? [] : reproduction(workflow, invocation, classified),
+    },
     steps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
@@ -549,6 +596,45 @@ function driveThroughAPipe(
  * is a completed workflow, not an exhausted budget: the budget is only spent
  * when the clock runs out with keys still to send. Reporting a TUI as blocked
  * for failing to exit would make every honest pass unreachable. */
+async function executable(command: string, cwd: string, path?: string): Promise<boolean> {
+  const windows = process.platform === 'win32';
+  const addressed = command.includes('/') || (windows && command.includes('\\'));
+  const dirs = addressed ? [''] : (path ?? '/usr/bin:/bin').split(delimiter);
+  const extensions = windows ? ['', '.exe', '.com', '.cmd', '.bat'] : [''];
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      // Leave '..' for the OS to follow after any symbolic links.
+      const named = dir ? `${dir}/${command}${ext}` : command + ext;
+      const file = isAbsolute(named) ? named : `${cwd}/${named}`;
+      try {
+        await access(file, constants.X_OK);
+        if ((await stat(file)).isFile()) return true;
+      } catch {
+        // Keep looking in the remaining PATH entries.
+      }
+    }
+  }
+  return false;
+}
+
+function menuEntries(screen: string) {
+  return screen.split('\n').flatMap(line => {
+    const match = /^([1-9])\. (.+)$/.exec(line.trim());
+    return match ? [{ key: match[1]!, label: match[2]! }] : [];
+  });
+}
+
+function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>, opening?: Pick<ApprovedChoice, 'resolve'>) {
+  if (new Set(entries.map(entry => entry.key)).size !== entries.length) return undefined;
+  if (opening) return opening.resolve(entries);
+  const matches = entries.filter(entry => allowed.has(entry.label));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function menuKey(opening: string, control: string): string | undefined {
+  return menuChoice(menuEntries(opening), new Set([control]))?.key;
+}
+
 async function driveOnAScreen(
   workflow: TerminalWorkflow,
   size: TerminalScreen,
@@ -559,33 +645,24 @@ async function driveOnAScreen(
   record: (text: string, action?: string) => void,
   explore: boolean,
   hide: (text: string) => string = plain,
+  path?: TerminalJob['path'],
+  requiredOpening?: string,
+  opening?: ApprovedChoice,
 ): Promise<Outcome> {
+  // A failed exec in a pseudo terminal can look like an application
+  // exit. Resolve the program against the same cwd and PATH first.
+  const environment = childEnvironment(process.env, env);
+  // Windows calls it Path, and a copy of the environment tells capitals apart.
+  const search = process.platform === 'win32'
+    ? Object.entries(environment).findLast(([name]) => name.toUpperCase() === 'PATH')?.[1] : environment.PATH;
+  if (!await executable(workflow.command, cwd ?? process.cwd(), search)) {
+    return { cause: 'environment-incomplete', detail: `The terminal program ${workflow.command} is missing or not executable. Check its path and execute permission.`, output: '' };
+  }
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
   // Whether the workflow declared what must never show. See WHAT `never`
   // CHANGES below for everything this decides.
   const watching = (workflow.never?.length ?? 0) > 0;
-
-  const childEnv = childEnvironment(process.env, env);
-  // On Unix node-pty can return a child even when exec fails. Its exit
-  // code alone cannot tell a missing command from a real application error.
-  if (process.platform !== 'win32') {
-    const candidates = workflow.command.includes('/') ? [workflow.command]
-      : (childEnv.PATH ?? '/bin:/usr/bin').split(':').map(dir => dir ? `${dir}/${workflow.command}` : workflow.command);
-    const runnable = candidates.some(candidate => {
-      // Leave '..' for the OS to follow after any symbolic links.
-      const file = cwd && !candidate.startsWith('/') ? `${cwd}/${candidate}` : candidate;
-      try {
-        accessSync(file, constants.X_OK);
-        return statSync(file).isFile();
-      } catch {
-        return false;
-      }
-    });
-    if (!runnable) {
-      return notOurs(`Cannot start ${workflow.command}`, 'Check that the command is installed and executable in the test environment.');
-    }
-  }
 
   let screen: Screen;
   try {
@@ -606,7 +683,7 @@ async function driveOnAScreen(
       // all. Without it a curses program either refuses to start or falls back
       // to a dumb mode and draws nothing, and the screen would be empty for a
       // reason that has nothing to do with the application.
-      env: { ...childEnv, TERM: 'xterm-256color' },
+      env: { ...environment, TERM: 'xterm-256color' },
     });
   } catch (err) {
     screen.dispose();
@@ -652,7 +729,7 @@ async function driveOnAScreen(
   let lastRecorded = '';
   const capture = () => {
     const now = screen.screen();
-    shown.push(now);
+    shown.push(opening ? screen.everything() : now);
     // Only a screen that CHANGED and has something on it is worth a step. A
     // program that ignores a key would otherwise fill the report with the same
     // grid ten times over, and a program that has restored the terminal on its
@@ -894,17 +971,76 @@ async function driveOnAScreen(
     }
     return undefined;
   };
+  const seenMenus = new Set<string>();
+  let previousMenu = '';
   let judgedFor = 0;
-  const lastWord = async (): Promise<LastWord> => {
+  const following = !!workflow.control && !!workflow.followControls?.length;
+  // Do not count a receipt that was already on the opening screen.
+  const evidence = (current: string) => {
+    if (requiredOpening !== undefined) {
+      // Check each post-key screen separately. A confirmation can disappear,
+      // and joining two snapshots can invent a phrase across their boundary.
+      return shown.slice(1).find(frame => meetsAll(workflow.expect, frame)) ?? current;
+    }
+    if (!following && !opening) return [...shown, current].join('\n');
+    // Keep a non-space boundary where unchanged content was removed:
+    // whitespace alone would join separate words into a quoted receipt.
+    return [...shown.slice(1), current].map((text, frame) => {
+      // A redraw can scroll a receipt without producing another one.
+      const previous = new Map<string, number>();
+      const rows = text.split('\n');
+      const prior = shown[frame]!.split('\n').map(row => row.trim());
+      // Reserve stationary rows before matching any that scrolled.
+      prior.forEach((key, index) => {
+        if (key && key !== rows[index]?.trim()) previous.set(key, (previous.get(key) ?? 0) + 1);
+      });
+      return rows.map((row, index) => {
+        const key = row.trim();
+        if (key && key === prior[index]) return '\uFFFC';
+        const count = previous.get(key) ?? 0;
+        if (!key || !count) return row;
+        previous.set(key, count - 1);
+        return '\uFFFC';
+      }).join('\n');
+    }).join('\n\uFFFC\n');
+  };
+  const lastWord = async (lookForMenu = false): Promise<LastWord> => {
+    let candidate = '';
+    let stableSince = 0;
     for (;;) {
       if (exited) return 'exited';
       const silent = Date.now() - lastDataAt >= EXIT_GRACE_MS;
       if (Date.now() >= deadline) return silent ? 'quiet' : 'still-writing';
-      if (silent && judgedFor !== lastDataAt) {
+      // A clock can keep the byte stream busy without changing the menu.
+      // Only act on a complete grid with stable numbered rows.
+      let stableMenu = false;
+      let readyForChoice = false;
+      if (lookForMenu && received === queue.parsedBytes) {
+        const entries = menuEntries(screen.screen());
+        const menu = entries.length ? JSON.stringify(entries) : '';
+        if (menu !== candidate) {
+          candidate = menu;
+          stableSince = Date.now();
+        }
+        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS;
+        readyForChoice = stableMenu && (silent || entries.some(entry => remaining.has(entry.label)) ||
+          (opening?.next !== undefined && menuChoice(entries, remaining, opening.next) !== undefined));
+      }
+      if (stableMenu || (silent && judgedFor !== lastDataAt)) {
         judgedFor = lastDataAt;
         await drawn(deadline);
         if (forbiddenIn() !== undefined) return 'quiet';
-        if (!watching && meetsAll(workflow.expect, [...shown, screen.everything()].join('\n'))) return 'quiet';
+        if (exited) return 'exited';
+        if (judgedFor !== lastDataAt) continue;
+        if (opening?.next && readyForChoice &&
+            (received !== queue.parsedBytes || JSON.stringify(menuEntries(screen.screen())) !== candidate)) continue;
+        if (meetsAll(workflow.expect, evidence(screen.everything()))) {
+          if (!watching) return 'quiet';
+          if (lookForMenu) capture();
+          lookForMenu = false;
+        } else if (readyForChoice) {
+          return 'menu';
+        }
       }
       await sleep(10);
     }
@@ -913,8 +1049,33 @@ async function driveOnAScreen(
   await settle(Date.now(), SETTLE_CEILING_MS, true);
   capture();
 
+  const changed = requiredOpening !== undefined && (exited !== undefined || shown[0] !== requiredOpening);
   let ranOutOfTime = false;
-  for (const entry of workflow.input ?? []) {
+  let stepsSent = 0;
+  let blockedMenu = false;
+  let stillWriting = false;
+  const remaining = new Set(workflow.followControls);
+  if (workflow.control) remaining.delete(workflow.control);
+  for (;;) {
+    if (changed) break;
+    let entry = workflow.input?.[stepsSent];
+    if (workflow.control) {
+      const allowed = stepsSent ? remaining : new Set([workflow.control]);
+      const entries = menuEntries(screen.screen());
+      const approved = stepsSent ? opening?.next : opening;
+      const choice = menuChoice(entries, allowed, approved);
+      previousMenu = JSON.stringify(entries);
+      if (!choice || seenMenus.has(previousMenu) || stepsSent > 32) {
+        blockedMenu = true;
+        break;
+      }
+      seenMenus.add(previousMenu);
+      remaining.delete(choice.label);
+      entry = choice.key;
+      const others = entries.length - (approved?.menuSize ?? 1);
+      if (others) record(`Other menu entries outside this goal: ${others}.`, 'note');
+    }
+    if (entry === undefined) break;
     if (Date.now() >= deadline) {
       ranOutOfTime = true;
       break;
@@ -927,6 +1088,8 @@ async function driveOnAScreen(
       record(`The program exited before ${describeEntry(entry).toLowerCase()}`, 'note');
       break;
     }
+    if (workflow.control && forbiddenIn() !== undefined) break;
+    if (path && !path.platform('terminal', 'choice', screen.screen(), entry)) break;
     record(describeEntry(entry), 'input');
     // The cursor key encoding is read again for every key, because the program
     // decides it and decides it while it is starting: reading it once before
@@ -935,12 +1098,27 @@ async function driveOnAScreen(
     // and encodes a key event for the program itself; see win32KeyPress.
     const sentAt = Date.now();
     child.write(encodeKeys(entry, screen.cursorKeys(), screen.keyProtocol()));
-    await settle(sentAt, KEY_RESPONSE_MS);
-    capture();
+    stepsSent++;
+    if (!following && !(opening?.next && stepsSent === 1)) {
+      await settle(sentAt, KEY_RESPONSE_MS);
+      capture();
+      if (workflow.control) break;
+    } else {
+      // Wait past intermediate loading screens. A later menu may first
+      // appear long after the ordinary key response window.
+      const result = await lastWord(true);
+      stillWriting = result === 'still-writing';
+      if (result !== 'menu') {
+        blockedMenu = result === 'quiet' && !exited && menuEntries(screen.screen()).length > 0
+          && !meetsAll(workflow.expect, evidence(screen.everything()));
+        break;
+      }
+      capture();
+    }
   }
 
-  let stillWriting = false;
-  if (!exited && !ranOutOfTime) {
+  if (opening?.next && stepsSent !== 2) blockedMenu = true;
+  if (!changed && !(opening && blockedMenu) && !following && !exited && !ranOutOfTime && !path?.different) {
     // The last key may have been the one that quits. Give the program the
     // moment it needs to actually go, so a workflow that ends by quitting
     // reports the exit code it chose rather than the signal we sent it.
@@ -960,7 +1138,7 @@ async function driveOnAScreen(
   const behind = received - queue.parsedBytes;
   const written = received;
   const everything = screen.everything();
-  const transcript = [...shown, everything].join('\n');
+  const transcript = evidence(everything);
   capture();
   const forbidden = forbiddenIn();
 
@@ -995,13 +1173,33 @@ async function driveOnAScreen(
   tail.close();
   screen.dispose();
 
-  const drew = size.rows + ' by ' + size.cols;
+  if (changed) {
+    return {
+      cause: 'runner-failure',
+      detail: 'The saved menu was not available. No key was sent. Discover the menu again.',
+      output: transcript,
+    };
+  }
+  if (path?.different) {
+    return { cause: 'runner-failure', detail: 'The recorded screen changed before the next key.', output: transcript };
+  }
   // A forbidden string on any screen the program drew, or in any byte it wrote,
   // is a failure whatever else is true, including a budget that ran out: what
   // was seen was seen.
   if (forbidden !== undefined) {
     return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
   }
+  if (opening?.next && stepsSent === 1 && ended && (ended.code !== 0 || ended.signal)) {
+    const reason = ended.signal ? `signal ${ended.signal}` : `code ${ended.code}`;
+    return { cause: 'application-error', detail: `The program exited with ${reason} before the second choice.`, output: transcript };
+  }
+  if (workflow.control && (blockedMenu || ranOutOfTime || !stepsSent)) {
+    return { cause: 'environment-incomplete', detail: 'Could not select a unique approved menu entry.', output: transcript };
+  }
+  if (workflow.control && !workflow.expect.length) {
+    return { cause: 'page-unreadable', detail: 'Observed a menu result without a required expectation.', output: transcript };
+  }
+  const drew = size.rows + ' by ' + size.cols;
   const verdict = probeVerdict ?? judgeAll(workflow.expect, transcript);
   if (explore && verdict === 'met' && ended && (ended.code !== 0 || ended.signal)) {
     const probe = resized ? 'resizeExit' : 'badExit';

@@ -114,8 +114,10 @@ class FakeSession {
   #opened = false;
   readonly #url: string;
   readonly #requests: { method: string; path: string }[];
-  // The requests appear when the page loads, as they do in a real session, so
-  // nothing the workflow did before it navigated is mistaken for its own.
+  // The read appears when the page loads and the order when the control is
+  // pressed, as they do in a real session. So nothing the workflow did before it
+  // navigated is mistaken for its own, and the first attempt, which presses
+  // nothing, sent no write and can be repeated.
   #navigated = false;
   constructor(text: string, workflow: string) {
     this.#text = text === 'Already there.' ? text : workflow === 'sign in' ? 'Welcome home' : 'Recording replayed';
@@ -138,7 +140,7 @@ class FakeSession {
     };
   }
   reached(): { method: string; path: string }[] {
-    return this.#navigated ? this.#requests : [];
+    return this.#navigated ? this.#requests.filter(({ method }) => method === 'GET' || this.#opened) : [];
   }
   markSignedIn(): void {}
   async close(): Promise<Evidence> {

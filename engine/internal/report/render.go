@@ -34,7 +34,7 @@ func (r Run) Markdown() string {
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", r.heading(answer), r.because(answer)+r.toRead())
 
 	if r.Skipped != "" {
 		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", proseWithCode(r.Skipped))
@@ -267,8 +267,22 @@ func (r Run) restSection(docs string) string {
 		}
 	}
 	b.WriteString(r.workflowSection())
+	b.WriteString(r.decisionSection())
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
+	if len(r.MustHappen) > 0 {
+		b.WriteString("| Expected write (direct database query) | Result |\n| --- | --- |\n")
+		for _, write := range r.MustHappen {
+			result := "Missing"
+			if write.Unavailable {
+				result = "Unverified"
+			} else if write.Happened {
+				result = "Happened"
+			}
+			fmt.Fprintf(&b, "| %s | %s |\n", tableSpan(write.Name), result)
+		}
+		b.WriteString("\n")
+	}
 
 	b.WriteString(r.expectedSection())
 
@@ -364,6 +378,13 @@ const toSeeIt = " To see it: "
 // merge or could not look is bold and a warning is not.
 func findingBlock(f Finding, again, since string) string {
 	detail := f.Says()
+	// The inspection removes newlines from page text before adding its list of affected pages.
+	var pages string
+	if f.FromPage && (f.Rule == "ui.uncaught_error" || f.Rule == "ui.hydration_mismatch") {
+		if list, rest, ok := strings.Cut(detail, "\n"); ok {
+			pages, detail = AsText(list), rest
+		}
+	}
 	// Only the inspection writes its steps this way. Any other finding can quote
 	// the application, and the application can write anything.
 	if i := strings.LastIndex(detail, toSeeIt); i >= 0 && strings.HasPrefix(f.Rule, "ui.") {
@@ -386,6 +407,9 @@ func findingBlock(f Finding, again, since string) string {
 		b.WriteString("." + since)
 	}
 	b.WriteString("\n\n")
+	if pages != "" {
+		b.WriteString(pages + "\n\n")
+	}
 	if detail != "" {
 		b.WriteString(detail + "\n\n")
 	}
@@ -404,6 +428,20 @@ func findingBlock(f Finding, again, since string) string {
 	return b.String()
 }
 
+// decisionSection is why the run did what it did, in order. It is under the fold,
+// because a reader wants to know what broke before how the run was planned.
+func (r Run) decisionSection() string {
+	if len(r.Decisions) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("**How this run was planned**\n\n")
+	for _, d := range r.Decisions {
+		fmt.Fprintf(&b, "- %s because %s.\n", prose(d.Action), prose(d.Why))
+	}
+	return b.String() + "\n"
+}
+
 // workflowSection is the table of every workflow, then the steps of each one that
 // has no answer. The steps of a failed one are above the fold.
 func (r Run) workflowSection() string {
@@ -411,19 +449,33 @@ func (r Run) workflowSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
-	sorted := append([]Workflow(nil), r.Workflows...)
+	numberedTasks := len(r.Decisions) > 0
+	if numberedTasks {
+		// Last, so that a row still begins with the task and its result.
+		b.WriteString("| Task | Result | Detail | No. |\n| --- | --- | --- | --- |\n")
+	} else {
+		b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
+	}
+	sorted := make([]int, len(r.Workflows))
+	for i := range sorted {
+		sorted[i] = i
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return rank(sorted[i].Verdict) < rank(sorted[j].Verdict)
+		return rank(r.Workflows[sorted[i]].Verdict) < rank(r.Workflows[sorted[j]].Verdict)
 	})
-	for _, w := range sorted {
+	for _, index := range sorted {
+		w := r.Workflows[index]
 		detail := w.Detail
 		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
 		} else if w.Verdict == VerdictBlocked && detail == NoUsersTable {
 			detail = "Needs a test user."
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
+		fmt.Fprintf(&b, "| %s | %s | %s |", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
+		if numberedTasks {
+			fmt.Fprintf(&b, " %d |", index+1)
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("\n")
 	showPassed := r.InvariantsViolated()+r.EffectsFailed > 0

@@ -46,6 +46,27 @@ func skippedNames(p checkPlan) []string {
 	return out
 }
 
+func TestFeatureMigrationSelection(t *testing.T) {
+	m := planManifest()
+	root := fstest.MapFS{"migrations/001.sql": {Data: []byte("CREATE TABLE orders(id integer);")}}
+	for _, scope := range []string{"feature:pay", "feature:in", "feature:lint"} {
+		p, err := scopePlan(m, CheckOptions{Scope: scope})
+		require.NoError(t, err)
+		require.False(t, p.withFeatureMigrations(m, fstest.MapFS{}).Migration)
+		planned := p.withFeatureMigrations(m, root)
+		require.Equal(t, scope != "feature:lint", planned.Migration)
+		require.Equal(t, p.Only, planned.Only)
+		require.False(t, planned.Faults || planned.Load || planned.Masking)
+	}
+	p, err := planOnly(m, []string{"pay"})
+	require.NoError(t, err)
+	require.False(t, p.withFeatureMigrations(m, root).Migration)
+	m.Database.Provider = schema.DBNone
+	p, err = scopePlan(m, CheckOptions{Scope: "feature:pay"})
+	require.NoError(t, err)
+	require.False(t, p.withFeatureMigrations(m, root).Migration)
+}
+
 func TestPlanForChange(t *testing.T) {
 	type want struct{ app, masking, migration, load, faults bool }
 	all := want{true, true, true, true, true}

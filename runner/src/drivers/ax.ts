@@ -65,6 +65,9 @@ export interface AxNode {
    *  reader puts an index path in it so a second call can address the same
    *  element; a reader that acts by role and name leaves it out. */
   readonly ref?: string;
+  /** owner is the application this element belongs to, on a platform that puts more
+   *  than one application's elements in front of a reader. An act is bound to it. */
+  readonly owner?: string;
   readonly children?: readonly AxNode[];
 }
 
@@ -163,6 +166,19 @@ export function* walk(
   for (const child of root.children ?? []) yield* walk(child, root);
 }
 
+// Check before snapshotFrom collapses controls that share a name.
+export function onlyDistinctButtons(root: AxNode): boolean {
+  const names = new Set<string>();
+  for (const { node } of walk(root)) {
+    const role = normalizeRole(node.role);
+    if (!CONTROL_ROLES.has(role) && !FIELD_ROLES.has(role)) continue;
+    const name = node.name.trim();
+    if (role !== 'button' || !enabledOf(node) || !name || names.has(name)) return false;
+    names.add(name);
+  }
+  return names.size > 0;
+}
+
 /** filledOf decides whether a field has been answered.
  *
  * Answered rather than non-empty, exactly as the browser adapter means it: a
@@ -219,6 +235,7 @@ export function snapshotFrom(
     name: string; type: string; filled: boolean; required: boolean;
   }[] = [];
   const controls: string[] = [];
+  const ambiguous = new Set<string>();
   const submits: string[] = [];
   const words: string[] = [];
   let unnamed = 0;
@@ -260,6 +277,7 @@ export function snapshotFrom(
         }
         if (CONTROL_ROLES.has(role)) {
           if (!controls.includes(name)) controls.push(name);
+          else ambiguous.add(name);
           if (node.isDefault === true && !submits.includes(name)) submits.push(name);
         }
       }
@@ -310,6 +328,7 @@ export function snapshotFrom(
     title: at.title,
     fields,
     controls,
+    ...(ambiguous.size ? { ambiguous: [...ambiguous] } : {}),
     submits,
     unnamed,
     text: words.join('\n'),

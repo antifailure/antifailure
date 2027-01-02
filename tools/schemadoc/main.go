@@ -333,7 +333,7 @@ func notes(field map[string]any, defs map[string]any) string {
 	}
 
 	var limits []string
-	for _, k := range []string{"minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "maxProperties"} {
+	for _, k := range []string{"minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"} {
 		if v, ok := field[k]; ok {
 			limits = append(limits, fmt.Sprintf("%s %v", humanise(k), v))
 		}

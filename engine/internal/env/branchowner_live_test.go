@@ -26,9 +26,12 @@ func TestLive_ABranchOnItsOwnSaysWhoseItIs(t *testing.T) {
 	if os.Getenv("AF_SKIP_DOCKER") != "" {
 		t.Skip("skipped: AF_SKIP_DOCKER is set and this needs a real server")
 	}
+	docker := os.Getenv("DOCKER_HOST")
 	for _, engine := range provider.BuiltInDatastoreEngines() {
 		t.Run(engine, func(t *testing.T) {
 			isolatedOwners(t)
+			// The stores here are real, so they need the real Docker and not the one that holds nothing.
+			t.Setenv("DOCKER_HOST", docker)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 			defer cancel()
 			name := fmt.Sprintf("branchowner%d", time.Now().UnixNano()%1e9)

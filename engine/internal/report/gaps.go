@@ -47,6 +47,7 @@ type gap struct {
 	// line is the sentence that names it. finding is used instead when a finding
 	// already says it. Both are empty when another part of the report does.
 	line    string
+	says    string
 	finding *Finding
 	// about is what this gap is about, as the run carries it, for Answer. line is
 	// already escaped and cut, so nothing can be read back out of it.
@@ -229,11 +230,17 @@ var expectedNotes = []struct {
 var namesFiles = regexp.MustCompile(`^(\d+ files are more than this report can name, so this is not a clean bill: )?` +
 	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read |of a very large changed file at most |the code reviewer was not (shown every line that the change takes away|told of every file))`)
 
+// Alternative views are optional, not tasks the project asked to run.
+const AlternativeViewLimit = "Skipped alternative views. They need a local copy without a source database or extra stores. Outside calls must be blocked or mocked."
+
 // HoldsBack reports that a run with this note is not called ready to merge.
 func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
+	if note == AlternativeViewLimit {
+		return gapExpectedNote
+	}
 	if note == VisitorLimit {
 		return gapAccess
 	}
@@ -389,6 +396,14 @@ func (r Run) gaps() []gap {
 
 	// A check has two answers. Any other word is no answer.
 	for _, c := range r.Checks {
+		if c.missingDeliveryEvidence() {
+			says := "Required delivery evidence was unavailable from the project-written sink."
+			if c.DirectOutbox {
+				says = "The configured PostgreSQL delivery check could not verify delivery."
+			}
+			out = append(out, gap{kind: gapCheck, n: 1, one: "check missing delivery evidence", many: "checks missing delivery evidence", says: says, line: reason(fmt.Sprintf("Check %s lacked required delivery evidence.", codeSpan(c.Name)), c.Detail), about: []subject{{c.Name, c.Detail}}})
+			continue
+		}
 		if v := read(c.Verdict); v != VerdictPass && v != VerdictFail {
 			add(gapCheck, 1, "check that could not be run", "checks that could not be run",
 				reason(fmt.Sprintf("Check %s could not be run.", codeSpan(c.Name)), c.Detail), subject{c.Name, c.Detail})

@@ -19,14 +19,22 @@ func readRepo(t *testing.T, name string) string {
 	return string(body)
 }
 
-// Everything AGENTS.md names exists.
+func TestDefaultContextStaysSmall(t *testing.T) {
+	body := readRepo(t, mapFile)
+	require.LessOrEqual(t, len(body), 2048, "move task-specific instructions to the linked guide")
+	require.Contains(t, body, "("+tasksFile+")")
+}
+
+// Everything the map and the task guide name exists.
 func TestTheMapIsTrue(t *testing.T) {
 	c, err := newChecker(repoRoot)
 	require.NoError(t, err)
-	problems, checked := c.checkMap(readRepo(t, mapFile))
-	require.Empty(t, problems, "AGENTS.md says something that is not so:\n%s", strings.Join(problems, "\n"))
-	require.NotZero(t, checked, "nothing in AGENTS.md was checked")
-	require.True(t, c.tracked[mapFile], "AGENTS.md is not tracked, so a clone does not have it")
+	for _, file := range []string{mapFile, tasksFile} {
+		require.True(t, c.tracked[file], "%s must be in a fresh clone", file)
+		problems, checked := c.checkMap(file, readRepo(t, file))
+		require.Empty(t, problems, "%s", strings.Join(problems, "\n"))
+		require.NotZero(t, checked, "nothing in %s was checked", file)
+	}
 }
 
 func TestThePackageListIsCurrent(t *testing.T) {
@@ -41,7 +49,7 @@ func TestPeopleAreSentToTheMap(t *testing.T) {
 
 // TestTheMapIsTrue checks each reference, but cannot tell when one is missing.
 func TestEachJobExplainsWhatToChangeAndHowToCheckIt(t *testing.T) {
-	body := readRepo(t, mapFile)
+	body := readRepo(t, tasksFile)
 	section, _, _ := strings.Cut(body, "\n## Generated files")
 	jobs := strings.Split(section, "\n### ")[1:]
 	require.Len(t, jobs, 10, "the contributor guide promises ten jobs")
@@ -95,7 +103,7 @@ func TestAWrongClaimIsFound(t *testing.T) {
 		"more lines than the limit allows": {strings.Repeat("\n", mapMaxLines), "the limit is 150"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			problems, _ := c.checkMap(body + "\n" + tc.add + "\n")
+			problems, _ := c.checkMap(mapFile, body+"\n"+tc.add+"\n")
 			require.NotEmpty(t, problems, "this was accepted: %s", tc.add)
 			require.Contains(t, strings.Join(problems, "\n"), tc.want)
 		})
@@ -103,7 +111,7 @@ func TestAWrongClaimIsFound(t *testing.T) {
 
 	t.Run("a first line that names no local notes", func(t *testing.T) {
 		_, rest, _ := strings.Cut(body, "\n")
-		problems, _ := c.checkMap("A map.\n" + rest)
+		problems, _ := c.checkMap(mapFile, "A map.\n"+rest)
 		require.Len(t, problems, len(localNotes))
 	})
 }
@@ -113,7 +121,7 @@ func TestAWrongClaimIsFound(t *testing.T) {
 func TestATrackedLocalNoteIsRefused(t *testing.T) {
 	for _, note := range localNotes {
 		c := &checker{tracked: map[string]bool{note: true}}
-		problems, _ := c.checkMap("`CLAUDE.md` `PROGRESS.md`\n")
+		problems, _ := c.checkMap(mapFile, "`CLAUDE.md` `PROGRESS.md`\n")
 		require.Len(t, problems, 1)
 		require.Contains(t, problems[0], note+" is tracked")
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 
 // checkOptions are the choices a command makes.
 type checkOptions struct {
+	decisions *env.DecisionPath
 	// command names the command on the event stream, as "af ci".
 	command string
 	// plan is what to look at. planned, when set, answers it once the change has
@@ -87,9 +89,13 @@ type checkOptions struct {
 
 // checked is what a run found, with what the report has no field for.
 type checked struct {
-	Run     report.Run
-	Plan    checkPlan
-	Profile *change.Profile
+	pathHealth              *decisionHealth
+	pathServices            []local.Decision
+	platformCallsUnobserved bool
+	pathStart               int
+	Run                     report.Run
+	Plan                    checkPlan
+	Profile                 *change.Profile
 	// Test and Checks are the results as they came back, for a caller that prints
 	// more of them than the report holds.
 	Test   *env.TestReport
@@ -129,6 +135,7 @@ type checkTarget interface {
 // checkSteps are the steps this package builds from more than one question to the
 // copy.
 type checkSteps interface {
+	readQueries(context.Context, *report.Run) error
 	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
 	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string, bool) []report.Finding
 	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
@@ -166,7 +173,7 @@ type copyTarget interface {
 	CountsRecords() bool
 	CountRecords(ctx context.Context, schema bool) *insights.Records
 	CompareStartRecords(ctx context.Context, rev, golden string, ttl time.Duration) (env.StartRecords, error)
-	RunChecks(context.Context, []string) ([]check.Result, error)
+	RunPlannedChecks(context.Context, []string, check.Plan) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
@@ -248,6 +255,14 @@ func (l liveTarget) InspectInterface(
 
 func (l liveTarget) verifyMasking(ctx context.Context, e *Env, gate report.Policy, run *report.Run) *report.Verification {
 	return verifyMasking(ctx, e, l.Orchestrator, gate, run)
+}
+
+func (l liveTarget) readQueries(ctx context.Context, run *report.Run) error {
+	full, err := l.RunInsights(ctx, env.InsightsOptions{Limit: 20, SkipRehearsal: true})
+	if err == nil {
+		run.Insights = summariseInsights(full.Stats)
+	}
+	return err
 }
 
 func (l liveTarget) readDatabase(
@@ -364,7 +379,14 @@ func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
 	if sharedLog(e) {
 		rec.Run = rec.Run.ForSharing()
 	}
-	if err := lastrun.Save(root, rec); err != nil {
+	var err error
+	if opts.decisions != nil && !opts.noCache && opts.plan.decisionRun != "" && len(out.Checks) > 0 &&
+		!slices.ContainsFunc(out.Checks, func(c check.Result) bool { return !c.Journey.RestoredLimit() }) {
+		err = lastrun.SaveRestored(root, opts.plan.decisionRun, rec)
+	} else {
+		err = lastrun.Save(root, rec)
+	}
+	if err != nil {
 		e.Out.Printf("  %s af status cannot show this result later: %s\n",
 			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
 	}
@@ -423,11 +445,42 @@ func runPhases(
 	if opts.planned != nil {
 		out.Plan = opts.planned(ctx)
 	}
+	// head is the commit that everything below reads, and empty when that is the
+	// files on disk. The copy of af ci is made from what is checked out, and there
+	// the branch is only a name.
+	head := ""
+	switch onDisk := opts.command == "af test" && opts.branch == ""; {
+	case onDisk:
+	case opts.command == "af ci":
+		head = o.CommitOf(ctx, "")
+		if slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool { return w.Independent && w.StartPath != "" }) {
+			if profile, err := o.Change(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv}); err == nil {
+				_, _, out.Plan.Priority = changeFocus(m, profile)
+			}
+		}
+	default:
+		head = o.CommitOf(ctx, opts.branch)
+	}
+	out.Plan = out.Plan.withFeatureMigrations(m, os.DirFS(root))
 	plan := out.Plan
+	isolated, adapter := deliveryPlan(m, plan, opts)
+	if adapter != "" {
+		plan.pathSelection = &check.PathSelection{Collect: true}
+		opts.decisions = &env.DecisionPath{}
+	}
+	tree := runTree{plan, run, m}
+	tree.start()
+	// Decision runs name their tasks to avoid unrelated probes. They still
+	// need the service watch, but not a second copy for base comparison.
+	watchPath := opts.decisions != nil && len(plan.Only) > 0 && len(m.Services) > 0
+	if watchPath {
+		tree.choose("Watch services during the run", "a successful client response can hide a service restart")
+	}
+	out.pathStart = len(run.Decisions)
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
-	if plan.App && whole {
+	if plan.App && (whole || opts.decisions != nil && len(m.Workflows)+len(m.TerminalWorkflows) == 0) {
 		run.Exploration = declaredExploration(m)
 	}
 	switch {
@@ -438,17 +491,6 @@ func runPhases(
 	}
 	if opts.fresh {
 		o.MarkFreshDatabase()
-	}
-	// head is the commit that everything below reads, and empty when that is the
-	// files on disk. The copy of af ci is made from what is checked out, and there
-	// the branch is only a name.
-	head := ""
-	switch onDisk := opts.command == "af test" && opts.branch == ""; {
-	case onDisk:
-	case opts.command == "af ci":
-		head = o.CommitOf(ctx, "")
-	default:
-		head = o.CommitOf(ctx, opts.branch)
 	}
 	if whole {
 		run.Unfinished = append(run.Unfinished, env.Unfinished(e.Redactor.String, o.ReadChange(ctx, head, head == ""))...)
@@ -477,41 +519,11 @@ func runPhases(
 	var reviewResults []report.Finding
 	reg := securityFamilies()
 
-	// Leaked keys are looked for first, in the files alone, so a run whose
-	// environment never starts still reports them. Only here: the family is not in
-	// the registry above, which would report each key twice.
-	if whole {
-		_ = rec.Run("leaked-keys", func() error {
-			out.files = leakedKeyFindings(ctx, e, gate, run)
-			return nil
-		})
-		_ = rec.Run("vulnerable-packages", func() error {
-			out.files = append(out.files, vulnerablePackageFindings(ctx, e, gate, run)...)
-			return nil
-		})
-		_ = rec.Run("cloud-setup", func() error {
-			out.files = append(out.files, cloudSetupFindings(ctx, e, gate, run, head)...)
-			return nil
-		})
-	}
-
-	// The static code reviewer runs here, before the environment is brought up,
-	// because it reads the diff and not the twin: an off-by-one, a nil dereference
-	// or a new code path with no caller is in the change whether or not the
-	// environment starts, so the review is worth having even on a run whose
-	// environment never comes up. Its findings are advisory by default and folded
-	// into the verdict by the same one append line in finish that carries the
-	// security results. A nil client means no model key resolved, which the
-	// collector records as an honest skip note when there is code to review.
-	if whole {
-		reviewResults = reviewFindings(ctx, e, o, reviewClient(ctx, e), gate, run, head)
-	}
-
 	// Teardown runs at most once and it runs BEFORE the report is written, which
 	// is the change that makes a failed cleanup mean anything. It used to be a
 	// deferred call after the report, so a run that could not remove its database
 	// reported pass and exited zero while the branch stayed up.
-	tornDown := !opts.throwaway
+	tornDown := true
 	tearDown := func() {
 		if opts.keep || tornDown {
 			return
@@ -572,6 +584,24 @@ func runPhases(
 		// verdict are in the run that gets written.
 		pending.join(e, run)
 		tearDown()
+		if adapter != "" && len(plan.pathSelection.Endings) > 1 && !blockedDelivery(out.Checks) {
+			// One worker can choose a healthy sibling from a shared queue.
+			// Confirm each ending before computing findings or writing the report.
+			paths := plan.pathSelection.Endings
+			settings := CheckOptions{Scope: isolated.Scope, Attempts: opts.attempts, Runner: opts.runner}
+			discovery := *out
+			discovery.Plan = isolated
+			var progress copyProgress
+			progress.run(paths, nil, "", adapter, settings, m, func(record *journeyFile) error {
+				return record.confirmCopy(ctx, e, root, m, isolated, settings, &discovery)
+			})
+			results := progress.checks()
+			out.Checks = append(out.Checks, results...)
+			run.Checks = append(run.Checks, reportChecks(results, e.Clock.Now())...)
+			if progress.Pending > 0 {
+				run.RequiredBlocked++
+			}
+		}
 		addLeftover(e, run, inspected.leftover)
 		addLeftoverOf(e, run, "records environment", records.leftover)
 		addLeftoverOf(e, run, "migration base", migrationLeft)
@@ -594,6 +624,10 @@ func runPhases(
 		// change is merged.
 		run.Findings = append(run.Findings, out.files...)
 		run.Findings = append(run.Findings, migration...)
+		if plan.featureMigration && migrationOutcome(*run) == "incomplete" {
+			run.RequiredBlocked++
+			tree.choose("Report incomplete coverage", "the selected feature uses the app copy but its migrations were not verified")
+		}
 		run.Findings = append(run.Findings, egressResults...)
 		// A run that was asked for no workflow has not failed to run one.
 		var unverified *report.Finding
@@ -665,7 +699,7 @@ func runPhases(
 		if plan.Checks != nil && len(plan.Checks) == 0 {
 			return
 		}
-		out.Checks, out.ChecksErr = o.RunChecks(ctx, plan.Checks)
+		out.Checks, out.ChecksErr = tree.executeChecks(ctx, o, root, env.ChangeOptions{Head: head, Getenv: e.Getenv}, opts.command == "af ci" || plan.Scope == "" || plan.Scope == "change", out.Test)
 		if out.ChecksErr != nil {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
 				Check: "The checks did not run", Reason: redact.Log(clean(out.ChecksErr.Error()))})
@@ -683,531 +717,611 @@ func runPhases(
 		run.Checks = append(run.Checks, reportChecks(out.Checks, now)...)
 	}
 
-	// A checks-only project has no environment to bring up, so none is: the checks
-	// run on the host and the report is written with nothing to tear down. Set
-	// before finish, so the teardown it would otherwise run is a no op. A change
-	// that calls for nothing in the application is the same.
-	// A pgurl service check inherits the running container's login. Even a
-	// single named check must go through Up so an older copy is refused
-	// before any project command runs with its old credentials.
-	pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
-	serviceCheck := pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
-		return c.Service != "" && (plan.Checks == nil || slices.Contains(plan.Checks, c.Name))
-	})
-	if m.ChecksOnly() || (!plan.copyNeeded() && !serviceCheck) {
-		tornDown = true
-		runChecks()
-		finish()
-		return out
-	}
+	var loop phaseLoop
+	var log copyLog
+	var services serviceWatch
+	var queries queryCheck
+	var asked *env.InvariantsBefore
+	var browserCtx, baseCtx context.Context
+	for phase := range tree.phases(out, &loop, opts.throwaway) {
+		switch phase {
 
-	// Said before the copy is made. The rest of the run still finds what a migration
-	// does wrong, so it goes on, but a person who waits for the pages waits for nothing.
-	if noRunner = plan.App && len(m.Workflows) > 0 && o.NoRunner(opts.runner); noRunner {
-		e.Out.Printf("  %s %s %s\n", e.Out.S(StyleWarn, SymbolWarn), noRunnerDetail, noRunnerFix)
-	}
+		case inspectFiles:
+			// Leaked keys are looked for first, in the files alone, so a run whose
+			// environment never starts still reports them. Only here: the family is not in
+			// the registry above, which would report each key twice.
+			_ = rec.Run("leaked-keys", func() error {
+				out.files = leakedKeyFindings(ctx, e, gate, run)
+				return nil
+			})
+			_ = rec.Run("vulnerable-packages", func() error {
+				out.files = append(out.files, vulnerablePackageFindings(ctx, e, gate, run)...)
+				return nil
+			})
+			_ = rec.Run("cloud-setup", func() error {
+				out.files = append(out.files, cloudSetupFindings(ctx, e, gate, run, head)...)
+				return nil
+			})
 
-	wasUp := false
-	var was env.RunningCopy
-	var wasErr error
-	var before []provider.RunningService
-	if !opts.throwaway {
-		status, err := o.Status(ctx)
-		if err != nil {
-			run.Stopped = redact.Log(clean(err.Error()))
-			out.UpErr = err
-			finish()
-			return out
-		}
-		wasUp = env.CopyIsUp(status)
-		run.URL, before = status.URL, status.Services
-		out.services = status.Services
-	}
-	out.Started, out.Up = !wasUp, true
-	if wasUp && whole {
-		// Read before anything of the copy is replaced: it carries the moment from which
-		// the calls of this run are counted. Keeping the database takes proof that it was
-		// made the way the project says now, or a change that cannot have altered that.
-		was, wasErr = o.RunningCopy(ctx)
-		if !opts.fresh && (was.Database == env.Different || was.Database == env.Unknown && plan.NewDatabase) {
-			o.MarkFreshDatabase()
-		}
-	}
+			// The static code reviewer runs here, before the environment is brought up,
+			// because it reads the diff and not the twin: an off-by-one, a nil dereference
+			// or a new code path with no caller is in the change whether or not the
+			// environment starts, so the review is worth having even on a run whose
+			// environment never comes up. Its findings are advisory by default and folded
+			// into the verdict by the same one append line in finish that carries the
+			// security results. A nil client means no model key resolved, which the
+			// collector records as an honest skip note when there is code to review.
+			reviewResults = reviewFindings(ctx, e, o, reviewClient(ctx, e), gate, run, head)
 
-	// The quick path drives the copy as it is. Everything else goes through Up,
-	// which keeps the database and every service whose code is the same, and
-	// replaces the ones that changed. Without it the answer would be about the
-	// code as it was when somebody last ran af up.
-	if !wasUp || whole || opts.fresh || pgurl {
-		switch {
-		case opts.throwaway:
-			e.Out.Section("Starting " + o.EnvID())
-		case wasUp:
-			e.Out.Section("Using the app copy that is up, with the code as it is now")
-		default:
-			e.Out.Section("No app copy is up, so starting one")
-		}
-		var up *env.Result
-		upErr := rec.Run("up", func() error {
-			offset := rec.Elapsed()
-			var err error
-			up, err = o.Up(ctx)
-			if up != nil {
-				mergePhases(rec, offset, "up/", up.Phases)
+		case hostChecks:
+			// A checks-only project has no environment to bring up, so none is: the checks
+			// run on the host and the report is written with nothing to tear down. Set
+			// before finish, so the teardown it would otherwise run is a no op. A change
+			// that calls for nothing in the application is the same.
+			runChecks()
+
+		case prepareCopy:
+			tornDown = !opts.throwaway
+			// A pgurl service check inherits the running container's login. Even a
+			// single named check must go through Up so an older copy is refused
+			// before any project command runs with its old credentials.
+			pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
+			// Said before the copy is made. The rest of the run still finds what a migration
+			// does wrong, so it goes on, but a person who waits for the pages waits for nothing.
+			if noRunner = plan.App && len(m.Workflows) > 0 && o.NoRunner(opts.runner); noRunner {
+				e.Out.Printf("  %s %s %s\n", e.Out.S(StyleWarn, SymbolWarn), noRunnerDetail, noRunnerFix)
 			}
-			return err
-		})
-		if up != nil {
-			run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
-			out.services = up.Services
-			// Only these: a check that failed for another entry of Degraded
-			// says so itself, and a note would count as a check that did not run.
-			out.Degraded = up.OpenDatabases
-			run.Notes = append(run.Notes, up.OpenDatabases...)
-			if up.Sessions != nil {
-				run.Notes = append(run.Notes, up.Sessions.Lines()...)
+
+			wasUp := false
+			var was env.RunningCopy
+			var wasErr error
+			var before []provider.RunningService
+			if !opts.throwaway {
+				status, err := o.Status(ctx)
+				if err != nil {
+					run.Stopped = redact.Log(clean(err.Error()))
+					out.UpErr = err
+					continue
+				}
+				wasUp = env.CopyIsUp(status)
+				run.URL, before = status.URL, status.Services
+				out.services = status.Services
 			}
-		}
-		if upErr != nil {
-			if up == nil || !up.Made {
-				// Refused, or stopped before it made anything. What is there under this
-				// name was there before, and stays.
-				tornDown = true
+			out.Started, out.Up = !wasUp, true
+			refresh := whole || plan.Feature != ""
+			if wasUp && refresh {
+				// Read before anything of the copy is replaced: it carries the moment from which
+				// the calls of this run are counted. Keeping the database takes proof that it was
+				// made the way the project says now, or a change that cannot have altered that.
+				was, wasErr = o.RunningCopy(ctx)
+				if !opts.fresh && (was.Database == env.Different || was.Database == env.Unknown && plan.NewDatabase) {
+					o.MarkFreshDatabase()
+				}
 			}
-			upErr = env.SafeMigrationStart(upErr)
-			out.UpErr = upErr
-			out.Up = wasUp
-			run.Stopped = redact.Log(clean(upErr.Error()))
-			if whole {
-				base := env.BaselineTwinOptions{Golden: run.Golden, BaseRef: baseBranch(e), TTL: ttl}
-				migration, migrationLeft = out.checkFailedStart(ctx, o, m, up, base, gate, rec)
+
+			// The quick path drives the copy as it is. Everything else goes through Up,
+			// which keeps the database and every service whose code is the same, and
+			// replaces the ones that changed. Without it the answer would be about the
+			// code as it was when somebody last ran af up.
+			if !wasUp || refresh || opts.fresh || pgurl {
+				switch {
+				case opts.throwaway:
+					e.Out.Section("Starting " + o.EnvID())
+				case wasUp:
+					e.Out.Section("Using the app copy that is up, with the code as it is now")
+				default:
+					e.Out.Section("No app copy is up, so starting one")
+				}
+				var up *env.Result
+				upErr := rec.Run("up", func() error {
+					offset := rec.Elapsed()
+					var err error
+					up, err = o.Up(ctx)
+					if up != nil {
+						mergePhases(rec, offset, "up/", up.Phases)
+					}
+					return err
+				})
+				if up != nil {
+					run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
+					out.services = up.Services
+					// Only these: a check that failed for another entry of Degraded
+					// says so itself, and a note would count as a check that did not run.
+					out.Degraded = up.OpenDatabases
+					run.Notes = append(run.Notes, up.OpenDatabases...)
+					if up.Sessions != nil {
+						run.Notes = append(run.Notes, up.Sessions.Lines()...)
+					}
+				}
+				if upErr != nil {
+					if up == nil || !up.Made {
+						// Refused, or stopped before it made anything. What is there under this
+						// name was there before, and stays.
+						tornDown = true
+					}
+					upErr = env.SafeMigrationStart(upErr)
+					out.UpErr = upErr
+					out.Up = wasUp
+					run.Stopped = redact.Log(clean(upErr.Error()))
+					if whole {
+						base := env.BaselineTwinOptions{Golden: run.Golden, BaseRef: baseBranch(e), TTL: ttl}
+						migration, migrationLeft = out.checkFailedStart(ctx, o, m, up, base, gate, rec)
+					}
+					// Masking is not the reason when the version before the change
+					// started on the same masked copy.
+					if ctx.Err() == nil && !out.failedMigration {
+						if note := o.MaskedByDefaultNote(ctx); note != "" {
+							run.Notes = append(run.Notes, note)
+						}
+					}
+					continue
+				}
 			}
-			// Masking is not the reason when the version before the change
-			// started on the same masked copy.
-			if ctx.Err() == nil && !out.failedMigration {
-				if note := o.MaskedByDefaultNote(ctx); note != "" {
+			if wasUp && !refresh && !opts.fresh && opts.branch == "" {
+				if line := olderCopy(ctx, o); line != "" {
+					run.Notes = append(run.Notes, line)
+					e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), line)
+				}
+			}
+			if wasUp && refresh {
+				if out.Replaced = env.ReplacedServices(before, out.services); len(out.Replaced) > 0 {
+					e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
+				}
+			}
+			// From here on nobody may replace the database under this run.
+			defer o.Using(opts.command)()
+			log = copyLog{changeReader: o, o: o}
+			if wasUp && (refresh || pgurl) {
+				// Up names the masked copy it would branch today. This database can have been
+				// branched earlier, and the base version has to be given the same one.
+				is, err := o.RunningCopy(ctx)
+				if err = errors.Join(wasErr, err); err != nil {
+					run.Golden = ""
+					run.Notes = append(run.Notes, "could not read what the running app copy was made from, so its whole log is read, "+
+						"including what earlier runs did: "+clean(err.Error()))
+				} else {
+					run.Golden, run.EmptySource = is.Golden, is.EmptySource
+					log.began = was.Now
+					log.current = env.CurrentSince(root, o.EnvID(), was, is)
+				}
+			}
+
+		case prepareObservations:
+			// Whole runs can compare against a base. Decision runs observe
+			// just this copy through the last service check.
+			if loop.work.monitor || watchPath {
+				services = steps.watchServices(ctx)
+				defer services.Close()
+			}
+
+			// Decided once, here, so the paths below cannot disagree about whether load
+			// runs and where it runs.
+			browserCtx = ctx
+			if loop.work.recordVisits {
+				browserCtx = visits.Record(ctx)
+			}
+			baseCtx = browserCtx
+			if cfg := loadComparisonConfig(m); cfg != nil && ((cfg.Enabled != nil && !*cfg.Enabled) || cfg.BaseRef != "" || cfg.Baseline == schema.BaselineRef) {
+				baseCtx = ctx
+			}
+			loop.concurrentLoad = loop.work.load && loadDuringAgents(m, opts.loadWithAgents)
+
+			// The environment the security phase compares this one with, brought up and
+			// driven while this one is.
+			// Read once, before either is started, so the first does not count against the
+			// second.
+			free := opts.cpus
+			if free == 0 {
+				free = availableCPUs()
+			}
+			// af ci measures the version before the change for every change that can alter
+			// the application. af test does it only when a security family asks, because a
+			// person is waiting for it.
+			changed := env.ChangeOptions{Head: head, Getenv: e.Getenv}
+			if plan.App && whole && opts.throwaway {
+				queries = newQueryCheck(ctx, o, changed, m, gate, opts.baseline)
+				records = newRecordCheck(ctx, o, changed, queries.wantsBase, m, gate)
+			}
+			pages, baseCtx = newPageCheck(baseCtx, queries.wantsBase)
+			if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, loop.concurrentLoad) {
+				record := func(fn func() error) error { return rec.Run("base-twin", fn) }
+				if queries.wantsBase {
+					twin := baselineOptions(run, opts.runner, ttl)
+					twin.Schema = records.schema
+					early = beginBaseline(baseCtx, o, twin, record)
+				} else {
+					early = startBaseline(baseCtx, o, reg, changed, baselineOptions(run, opts.runner, ttl), record)
+				}
+			}
+
+			// The interface, in an environment of its own, on a machine that can hold a
+			// third one without slowing the pages it is judging.
+			if plan.App && whole && !opts.oneAtATime && free >= interfaceCPUs && !loop.concurrentLoad {
+				earlyUI = startInterface(ctx, o, env.InterfaceTwinOptions{
+					Golden: run.Golden, RunnerPath: opts.runner, TTL: ttl,
+				}, func(fn func() error) error { return rec.Run("interface-twin", fn) })
+			}
+
+		case verifyInitialData:
+			// Before the workflows, not after. The scan is about what came out of the
+			// golden, and an agent that types a plausible email address into a signup form
+			// would otherwise be indistinguishable from a masking rule that missed.
+			_ = rec.Run("verify-masking", func() error {
+				run.Verification = steps.verifyMasking(ctx, e, gate, run)
+				return nil
+			})
+
+		case readInitialPages:
+			records.counted()
+
+			// Before anything writes, while both copies still hold the same data.
+			if pages.both != nil {
+				_ = rec.Run("pages", func() error { pages.read(ctx, o, opts.runner); return pages.both.Err })
+				if pages.both.Change != nil && pages.both.Change.VisitorOnly {
+					run.VisitorsOnly()
+				}
+			}
+
+		case exploreGoals:
+			// Exploration can submit forms. Run it before Test so the final invariants
+			// observe those writes instead of blessing earlier data.
+			if opts.decisions != nil && len(m.Workflows)+len(m.TerminalWorkflows) == 0 && len(m.Invariants) > 0 {
+				asked = o.AskBeforeWorkflows(ctx)
+			}
+			_ = rec.Run("explore", func() error {
+				e.Out.Section("Exploring your goals")
+				exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner, Decisions: opts.decisions}, run.Exploration)
+				if run.Exploration.VisitorOnly {
+					run.VisitorsOnly()
+				}
+				return nil
+			})
+
+		case probeAccess:
+			// The access-probe pass, when the manifest declares access fixtures. It reaches
+			// each declared object as every persona so the authenticated authorization
+			// differential has observations to assess, and it is what turns that
+			// differential from a reader with no producer into a live check. Off entirely
+			// when no fixtures are declared, which is every manifest that has not opted in.
+			_ = rec.Run("access-probes", func() error {
+				e.Out.Section("Checking who can open which records")
+				accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
+				return nil
+			})
+
+		case driveWorkflows:
+			if services != nil {
+				// The base is explored and probed as well, but gets no load.
+				services.Look(ctx, servicehealth.Repeated)
+			}
+
+			driveTasks := loop.work.drive
+			if driveTasks {
+				e.Out.Section("Running tasks")
+			}
+			// The concurrent load starts before the agents and is joined after them. Its
+			// thresholds are read here and handed over by value, so the goroutine reads
+			// nothing af ci writes. Its phase is recorded from inside the goroutine, which
+			// is what lets the phase table show the two overlapping.
+			if loop.concurrentLoad {
+				// Asked before the load starts, so that it is not measured.
+				if asked == nil {
+					asked = o.AskBeforeWorkflows(ctx)
+				}
+				e.Out.Section("Generating load")
+				p95, errorRate := o.Thresholds()
+				pending.start(func() loadOutcome {
+					var out loadOutcome
+					_ = rec.Run("load", func() error {
+						out = steps.runLoad(ctx, p95, errorRate).redacted(clean)
+						return nil
+					})
+					return out
+				})
+			}
+			if driveTasks {
+				_ = rec.Run("agents", func() error {
+					offset := rec.Elapsed()
+					queries.count(ctx, o, func() {
+						out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
+							Alternatives: out.Started && !opts.keep && !loop.concurrentLoad,
+							Decisions:    opts.decisions, Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
+							Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: loop.concurrentLoad,
+							InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
+						})
+					})
+					if out.Test != nil {
+						mergePhases(rec, offset, "agents/", out.Test.Phases)
+					}
+					return out.TestErr
+				})
+			} else if plan.App {
+				out.Test = &env.TestReport{}
+			}
+			if plan.App && out.Test == nil {
+				// Test gives the note with its results. Without them an exploration and the
+				// pages were still looked at with this runner.
+				if note := o.OldRunnerNote(opts.runner); note != "" {
 					run.Notes = append(run.Notes, note)
 				}
 			}
-			finish()
-			return out
-		}
-	}
-	if wasUp && !whole && !opts.fresh && opts.branch == "" {
-		if line := olderCopy(ctx, o); line != "" {
-			run.Notes = append(run.Notes, line)
-			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), line)
-		}
-	}
-	if wasUp && whole {
-		if out.Replaced = env.ReplacedServices(before, out.services); len(out.Replaced) > 0 {
-			e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
-		}
-	}
-	// From here on nobody may replace the database under this run.
-	defer o.Using(opts.command)()
-	log := copyLog{changeReader: o, o: o}
-	if wasUp && (whole || pgurl) {
-		// Up names the masked copy it would branch today. This database can have been
-		// branched earlier, and the base version has to be given the same one.
-		is, err := o.RunningCopy(ctx)
-		if err = errors.Join(wasErr, err); err != nil {
-			run.Golden = ""
-			run.Notes = append(run.Notes, "could not read what the running app copy was made from, so its whole log is read, "+
-				"including what earlier runs did: "+clean(err.Error()))
-		} else {
-			run.Golden, run.EmptySource = is.Golden, is.EmptySource
-			log.began = was.Now
-			log.current = env.CurrentSince(root, o.EnvID(), was, is)
-		}
-	}
-
-	// What becomes of the services from here on. Each look is told what the base
-	// twin gets of the part of the run before it. A run of named workflows has no
-	// base and does not answer for the change, so nothing follows them there.
-	var services serviceWatch
-	if plan.App && whole {
-		services = steps.watchServices(ctx)
-		defer services.Close()
-	}
-
-	// Decided once, here, so the paths below cannot disagree about whether load
-	// runs and where it runs.
-	browserCtx := ctx
-	if plan.AutomaticLoad {
-		browserCtx = visits.Record(ctx)
-	}
-	baseCtx := browserCtx
-	if cfg := loadComparisonConfig(m); cfg != nil && ((cfg.Enabled != nil && !*cfg.Enabled) || cfg.BaseRef != "" || cfg.Baseline == schema.BaselineRef) {
-		baseCtx = ctx
-	}
-	concurrentLoad := plan.Load && !plan.AutomaticLoad && loadDuringAgents(m, opts.loadWithAgents)
-
-	// The environment the security phase compares this one with, brought up and
-	// driven while this one is.
-	// Read once, before either is started, so the first does not count against the
-	// second.
-	free := opts.cpus
-	if free == 0 {
-		free = availableCPUs()
-	}
-	// af ci measures the version before the change for every change that can alter
-	// the application. af test does it only when a security family asks, because a
-	// person is waiting for it.
-	changed := env.ChangeOptions{Head: head, Getenv: e.Getenv}
-	var queries queryCheck
-	if plan.App && whole && opts.throwaway {
-		queries = newQueryCheck(ctx, o, changed, m, gate, opts.baseline)
-		records = newRecordCheck(ctx, o, changed, queries.wantsBase, m, gate)
-	}
-	pages, baseCtx = newPageCheck(baseCtx, queries.wantsBase)
-	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
-		record := func(fn func() error) error { return rec.Run("base-twin", fn) }
-		if queries.wantsBase {
-			twin := baselineOptions(run, opts.runner, ttl)
-			twin.Schema = records.schema
-			early = beginBaseline(baseCtx, o, twin, record)
-		} else {
-			early = startBaseline(baseCtx, o, reg, changed, baselineOptions(run, opts.runner, ttl), record)
-		}
-	}
-
-	// The interface, in an environment of its own, on a machine that can hold a
-	// third one without slowing the pages it is judging.
-	if plan.App && whole && !opts.oneAtATime && free >= interfaceCPUs && !concurrentLoad {
-		earlyUI = startInterface(ctx, o, env.InterfaceTwinOptions{
-			Golden: run.Golden, RunnerPath: opts.runner, TTL: ttl,
-		}, func(fn func() error) error { return rec.Run("interface-twin", fn) })
-	}
-
-	// Before the workflows, not after. The scan is about what came out of the
-	// golden, and an agent that types a plausible email address into a signup form
-	// would otherwise be indistinguishable from a masking rule that missed.
-	if plan.Masking {
-		_ = rec.Run("verify-masking", func() error {
-			run.Verification = steps.verifyMasking(ctx, e, gate, run)
-			return nil
-		})
-	}
-
-	records.counted()
-
-	// Before anything writes, while both copies still hold the same data.
-	if pages.both != nil {
-		_ = rec.Run("pages", func() error { pages.read(ctx, o, opts.runner); return pages.both.Err })
-		if pages.both.Change != nil && pages.both.Change.VisitorOnly {
-			run.VisitorsOnly()
-		}
-	}
-
-	// Exploration can submit forms. Run it before Test so the final invariants
-	// observe those writes instead of blessing earlier data.
-	if run.Exploration != nil {
-		_ = rec.Run("explore", func() error {
-			e.Out.Section("Exploring your goals")
-			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
-			if run.Exploration.VisitorOnly {
-				run.VisitorsOnly()
+			if out.TestErr != nil && !opts.quietRows {
+				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), reasonCleaner(e)(out.TestErr.Error()))
 			}
-			return nil
-		})
-	}
+			for _, svc := range out.services {
+				if svc.State == provider.NotStarted {
+					note := fmt.Sprintf("%s did not start: %s", svc.Name, clean(svc.Detail))
+					if out.Test != nil {
+						out.Test.Notes = append(out.Test.Notes, note)
+					} else {
+						run.Notes = append(run.Notes, note)
+					}
+				}
+			}
+			if out.Test != nil {
+				run.Workflows = append(run.Workflows, appResults(m, out.Test)...)
+				// What the run noticed that belongs to no single workflow. A synthesized
+				// response nobody's window claimed is the case this exists for, and dropping
+				// it here would put the run back where it started: the fact reaching the
+				// engine and stopping there.
+				for _, note := range out.Test.Notes {
+					if note == report.VisitorLimit {
+						run.VisitorsOnly()
+					} else {
+						run.Notes = append(run.Notes, note)
+					}
+				}
+				run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
+				for _, write := range out.Test.MustHappen {
+					run.MustHappen = append(run.MustHappen, report.WriteResult{Name: write.Name, Happened: write.Happened, Unavailable: write.Error != "" || write.NotJudged != ""})
+				}
+				run.Findings = append(run.Findings, out.Test.InvariantFindings...)
+				run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
+				if !opts.quietRows {
+					showData(e, out.Test, clean)
+				}
+			}
+			if services != nil {
+				services.Look(ctx, partOfAgents(loop.concurrentLoad))
+			}
 
-	// The access-probe pass, when the manifest declares access fixtures. It reaches
-	// each declared object as every persona so the authenticated authorization
-	// differential has observations to assess, and it is what turns that
-	// differential from a reader with no producer into a live check. Off entirely
-	// when no fixtures are declared, which is every manifest that has not opted in.
-	if plan.App && whole && env.HasAccessProbes(m) {
-		_ = rec.Run("access-probes", func() error {
-			e.Out.Section("Checking who can open which records")
-			accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
-			return nil
-		})
-	}
+		case discardCachedChecks:
+			o.MarkNoCache()
 
-	if services != nil {
-		// The base is explored and probed as well, but gets no load.
-		services.Look(ctx, servicehealth.Repeated)
-	}
+		case runCommands:
+			runChecks()
+			if watchPath {
+				services.Look(ctx, servicehealth.Repeated)
+				reading := services.Reading()
+				out.pathHealth = observedHealth(m, reading)
+				serviceResults, _ = servicehealth.Findings(reading, nil, gate)
+				if out.pathHealth.Incomplete {
+					run.RequiredBlocked++
+				}
+			}
 
-	driveTasks := plan.App && (!opts.throwaway || run.Declared > 0 || len(m.Invariants) > 0)
-	if driveTasks {
-		e.Out.Section("Running tasks")
-	}
-	// The concurrent load starts before the agents and is joined after them. Its
-	// thresholds are read here and handed over by value, so the goroutine reads
-	// nothing af ci writes. Its phase is recorded from inside the goroutine, which
-	// is what lets the phase table show the two overlapping.
-	var asked *env.InvariantsBefore
-	if concurrentLoad {
-		// Asked before the load starts, so that it is not measured.
-		asked = o.AskBeforeWorkflows(ctx)
-		e.Out.Section("Generating load")
-		p95, errorRate := o.Thresholds()
-		pending.start(func() loadOutcome {
-			var out loadOutcome
+		case collectQueries:
+			// One snapshot after both sources includes queries from a failed
+			// command even when a workflow already required the read.
+			out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
+			_ = rec.Run("query-statistics", func() error {
+				err := steps.readQueries(ctx, run)
+				if err != nil {
+					run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "Query statistics", Reason: clean(err.Error())})
+				}
+				return err
+			})
+
+		case joinMeasurements:
+			// Joined here, after the agents have returned and before anything else reads or
+			// writes the run. Waiting is unconditional: the load is not cancelled when the
+			// agents fail, so it has to be collected even when they did.
+			pending.join(e, run)
+
+			// Everything from here on is timed against a threshold, so the other
+			// environments are finished and gone before any of it is measured. A base whose pages
+			// differ stays for one more look, and nobody uses it meanwhile.
+			if earlyUI != nil {
+				_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
+			}
+			if early != nil {
+				_ = rec.Run("base-twin-wait", func() error { early.wait(); return nil })
+			}
+
+		case inspectDatabase:
+			// After the workflows, because the query regression and the plan statements come
+			// from what this environment actually ran.
+			_ = rec.Run("db-insights", func() error {
+				migration = steps.readDatabase(ctx, e, gate,
+					insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline, queries.compares)
+				return nil
+			})
+
+		case measureLoad:
 			_ = rec.Run("load", func() error {
-				out = steps.runLoad(ctx, p95, errorRate).redacted(clean)
+				e.Out.Section("Generating load")
+				p95, errorRate := o.Thresholds()
+				applyLoad(e, run, steps.runLoad(ctx, p95, errorRate).redacted(clean))
 				return nil
 			})
-			return out
-		})
-	}
-	if driveTasks {
-		_ = rec.Run("agents", func() error {
-			offset := rec.Elapsed()
-			queries.count(ctx, o, func() {
-				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-					Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
-					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
-					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
+
+		case compareCopies:
+			// Read the complete decision stream after load, while the sidecar is still
+			// running. A bounded or early snapshot can report a clean run despite outbound
+			// behavior that occurred under load.
+			held := &heldBaseline{changeReader: log, schema: records.schema}
+			if early != nil {
+				held.changeReader = early
+			}
+			_ = rec.Run("security", func() error {
+				var decisions []local.Decision
+				if ds, left, dErr := log.decisions(ctx); dErr != nil {
+					egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
+				} else {
+					decisions = log.thisRun(ds)
+					if left > 0 {
+						out.LeftOut = append(out.LeftOut, skippedPart{
+							Check: plural(left, "earlier outside call", "earlier outside calls"),
+							Why:   "every service was restarted with new code since",
+						})
+					}
+					if len(ds) > 0 {
+						run.Egress = summariseEgress(ds)
+						run.Egress.BrowserUnwatched = o.BrowserUnwatched()
+					}
+				}
+
+				// Security families run here, last of the run and while the twin is still up:
+				// the active families drive it and the readers read what the run captured
+				// above. Their findings are folded into the verdict by the one append line in
+				// finish. Empty registry, empty result.
+				securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, head,
+					opts.runner, ttl)
+				records.took = rec.Elapsed()
+				if queries.wantsBase && early == nil && !timeFor(baseCtx, records.took) {
+					held.skip("less time was left than this version took")
+				} else if queries.wantsBase {
+					held.ask(baseCtx, e, run, baselineOptions(run, opts.runner, ttl))
+				}
+				return nil
+			})
+
+			// The last look, before anything stops a service on purpose. Nothing watches
+			// the services after it.
+			services.Look(ctx, servicehealth.Alone)
+			serviceResults = held.serviceFindings(e, run, services.Reading(), gate)
+			// Here and not with the rest of the database checks, because on a small
+			// machine the base twin only came up in the phase above. What this side asked
+			// was counted while the workflows ran, so it does not matter how long ago.
+			if held.twin != nil && !env.PagesOnOneSide(baseCtx) {
+				outside = &egress.Beside{Base: held.twin.Tried(),
+					Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
+			}
+			migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, loop.concurrentLoad, reasonCleaner(e))...)
+			if records.wanted && (run.Migration == nil || !run.Migration.Interrupted) {
+				_ = rec.Run("records", func() error {
+					migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
+					return nil
 				})
-			})
-			if out.Test != nil {
-				mergePhases(rec, offset, "agents/", out.Test.Phases)
 			}
-			return out.TestErr
-		})
-	} else if plan.App {
-		out.Test = &env.TestReport{}
-	}
-	if plan.App && out.Test == nil {
-		// Test gives the note with its results. Without them an exploration and the
-		// pages were still looked at with this runner.
-		if note := o.OldRunnerNote(opts.runner); note != "" {
-			run.Notes = append(run.Notes, note)
-		}
-	}
-	if out.TestErr != nil && !opts.quietRows {
-		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), reasonCleaner(e)(out.TestErr.Error()))
-	}
-	for _, svc := range out.services {
-		if svc.State == provider.NotStarted {
-			note := fmt.Sprintf("%s did not start: %s", svc.Name, clean(svc.Detail))
-			if out.Test != nil {
-				out.Test.Notes = append(out.Test.Notes, note)
-			} else {
-				run.Notes = append(run.Notes, note)
-			}
-		}
-	}
-	if out.Test != nil {
-		run.Workflows = append(run.Workflows, appResults(out.Test)...)
-		// What the run noticed that belongs to no single workflow. A synthesized
-		// response nobody's window claimed is the case this exists for, and dropping
-		// it here would put the run back where it started: the fact reaching the
-		// engine and stopping there.
-		for _, note := range out.Test.Notes {
-			if note == report.VisitorLimit {
-				run.VisitorsOnly()
-			} else {
-				run.Notes = append(run.Notes, note)
-			}
-		}
-		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
-		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
-		run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
-		if !opts.quietRows {
-			showData(e, out.Test, clean)
-		}
-	}
-	if services != nil {
-		services.Look(ctx, partOfAgents(concurrentLoad))
-	}
-	runChecks()
-
-	// Joined here, after the agents have returned and before anything else reads or
-	// writes the run. Waiting is unconditional: the load is not cancelled when the
-	// agents fail, so it has to be collected even when they did.
-	pending.join(e, run)
-
-	// Everything from here on is timed against a threshold, so the other
-	// environments are finished and gone before any of it is measured. A base whose pages
-	// differ stays for one more look, and nobody uses it meanwhile.
-	if earlyUI != nil {
-		_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
-	}
-	if early != nil {
-		_ = rec.Run("base-twin-wait", func() error { early.wait(); return nil })
-	}
-
-	// After the workflows, because the query regression and the plan statements come
-	// from what this environment actually ran.
-	if plan.Migration {
-		_ = rec.Run("db-insights", func() error {
-			migration = steps.readDatabase(ctx, e, gate,
-				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline, queries.compares)
-			return nil
-		})
-	}
-
-	if plan.Load && !plan.AutomaticLoad && !concurrentLoad {
-		_ = rec.Run("load", func() error {
-			e.Out.Section("Generating load")
-			p95, errorRate := o.Thresholds()
-			applyLoad(e, run, steps.runLoad(ctx, p95, errorRate).redacted(clean))
-			return nil
-		})
-	}
-	// Read the complete decision stream after load, while the sidecar is still
-	// running. A bounded or early snapshot can report a clean run despite outbound
-	// behavior that occurred under load.
-	if plan.App && whole {
-		held := &heldBaseline{changeReader: log, schema: records.schema}
-		if early != nil {
-			held.changeReader = early
-		}
-		_ = rec.Run("security", func() error {
-			var decisions []local.Decision
-			if ds, left, dErr := log.decisions(ctx); dErr != nil {
-				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
-			} else {
-				decisions = log.thisRun(ds)
-				if left > 0 {
-					out.LeftOut = append(out.LeftOut, skippedPart{
-						Check: plural(left, "earlier outside call", "earlier outside calls"),
-						Why:   "every service was restarted with new code since",
-					})
-				}
-				if len(ds) > 0 {
-					run.Egress = summariseEgress(ds)
-					run.Egress.BrowserUnwatched = o.BrowserUnwatched()
-				}
-			}
-
-			// Security families run here, last of the run and while the twin is still up:
-			// the active families drive it and the readers read what the run captured
-			// above. Their findings are folded into the verdict by the one append line in
-			// finish. Empty registry, empty result.
-			securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, head,
-				opts.runner, ttl)
-			records.took = rec.Elapsed()
-			if queries.wantsBase && early == nil && !timeFor(baseCtx, records.took) {
-				held.skip("less time was left than this version took")
-			} else if queries.wantsBase {
-				held.ask(baseCtx, e, run, baselineOptions(run, opts.runner, ttl))
-			}
-			return nil
-		})
-
-		// The last look, before anything stops a service on purpose. Nothing watches
-		// the services after it.
-		services.Look(ctx, servicehealth.Alone)
-		serviceResults = held.serviceFindings(e, run, services.Reading(), gate)
-		// Here and not with the rest of the database checks, because on a small
-		// machine the base twin only came up in the phase above. What this side asked
-		// was counted while the workflows ran, so it does not matter how long ago.
-		if held.twin != nil && !env.PagesOnOneSide(baseCtx) {
-			outside = &egress.Beside{Base: held.twin.Tried(),
-				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
-		}
-		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
-		if records.wanted && (run.Migration == nil || !run.Migration.Interrupted) {
-			_ = rec.Run("records", func() error {
-				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
+			_ = rec.Run("between-users", func() error {
+				securityResults = append(securityResults,
+					betweenUsers(ctx, o, m, run, held, out.Test, opts.runner, resolveSecurityPolicy(gate, reg))...)
 				return nil
 			})
-		}
-		_ = rec.Run("between-users", func() error {
-			securityResults = append(securityResults,
-				betweenUsers(ctx, o, m, run, held, out.Test, opts.runner, resolveSecurityPolicy(gate, reg))...)
-			return nil
-		})
 
-		// Both copies were read, and nothing was broken on purpose yet.
-		if pages.both != nil {
-			_ = rec.Run("pages-again", func() error { pages.compare(ctx, e, o, opts.runner, held); return nil })
-			pages.leftover = pages.both.Release()
-		}
-
-		// The interface, unless it was inspected in an environment of its own. Here it
-		// comes after everything that measures an environment nothing broke and before
-		// the declared faults. It submits every form and stops the database, and starts
-		// it again.
-		_ = rec.Run("interface", func() error {
-			inspected = earlyUI.result(ctx, o, opts.runner)
-			uiResults = inspected.apply(e, run, m.UI)
-			if out.Test != nil {
-				out.Test.UI, out.Test.UIFindings = inspected.report, inspected.findings
+			// Both copies were read, and nothing was broken on purpose yet.
+			if pages.both != nil {
+				_ = rec.Run("pages-again", func() error { pages.compare(ctx, e, o, opts.runner, held); return nil })
+				pages.leftover = pages.both.Release()
 			}
-			return inspected.err
-		})
-		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
-		if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
-			out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
-			run.Workflows = appResults(out.Test)
+
+			// The interface, unless it was inspected in an environment of its own. Here it
+			// comes after everything that measures an environment nothing broke and before
+			// the declared faults. It submits every form and stops the database, and starts
+			// it again.
+			_ = rec.Run("interface", func() error {
+				inspected = earlyUI.result(ctx, o, opts.runner)
+				uiResults = inspected.apply(e, run, m.UI)
+				if out.Test != nil {
+					out.Test.UI, out.Test.UIFindings = inspected.report, inspected.findings
+				}
+				return inspected.err
+			})
+			uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
+			if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
+				out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
+				run.Workflows = appResults(m, out.Test)
+			}
+			loop.interfaceFailed = inspected.err != nil
+
+		case injectFaults:
+			// Run faults only after the checks that need an undisturbed copy.
+			_ = rec.Run("chaos", func() error {
+				chaos, cErr := o.RunChaos(ctx, gate)
+				loop.faults = cErr != nil || chaos != nil && chaos.Report.Skipped == ""
+				if cErr != nil {
+					cErr = errors.New(clean(cErr.Error()))
+					e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
+					run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
+					chaosResults = append(chaosResults, recordChaosFailure(run, chaos, cErr, gate)...)
+				} else if chaos != nil {
+					run.Chaos = &chaos.Report
+					chaosResults = chaos.Findings
+				}
+				return nil
+			})
+
+		case compareTraffic:
+			// Use only time left after all configured checks. Faults hit this copy
+			// and not the one it is compared with, so after them its times say nothing.
+			if why := loop.skipTraffic; why != "" {
+				skipPages(out, why)
+			} else {
+				_ = rec.Run("load", func() error {
+					in := env.PageCheck{URL: run.URL, Visits: &visits}
+					if out.Test != nil {
+						in.Workflows = out.Test.Results
+					}
+					checkPages(ctx, o, m, out, in)
+					return nil
+				})
+			}
+
+		case collectEvidence:
+			if opts.decisions != nil {
+				ds, _, err := log.decisions(ctx)
+				unwatched := len(o.BrowserUnwatched()) > 0
+				out.platformCallsUnobserved = unwatched && platformObservation(m, out.Test)
+				if err != nil || (unwatched && !out.platformCallsUnobserved) {
+					out.TestErr = errors.New("could not verify service calls")
+				} else {
+					out.pathServices = ds
+				}
+			}
+			// Include outbound calls from the last checks and the interface copy.
+			if loop.work.compare {
+				ds, _, dErr := log.decisions(ctx)
+				ds = append(ds, inspected.decisions...)
+				if outside != nil {
+					outside.All = ds
+				}
+				if dErr = errors.Join(dErr, inspected.unread); dErr != nil {
+					if len(egressResults) == 0 {
+						egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
+					}
+				} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
+					run.Egress = summariseEgress(ds)
+					run.Egress.BrowserUnwatched = unwatched
+					// The base twin is finished by now: its end was waited for above.
+					run.Egress.Unchanged = o.Unchanged(ctx)
+					egress.SeenBefore(run.Egress, append(early.refused(), inspected.report.AskedBefore()...))
+				}
+			}
+			// Without counts, as in a quick run or beside a log nobody could read, the notes
+			// are the only place left that says what was not watched.
+			var withCounts []string
+			if run.Egress != nil {
+				withCounts = run.Egress.BrowserUnwatched
+			}
+			run.Notes = browserNotes(run.Notes, o.BrowserNotes(), withCounts)
+			if note := desktopBuildNote(m, out.Test); note != "" {
+				run.Notes = append(run.Notes, note)
+			}
+
+		case finishRun:
+			finish()
 		}
 	}
-
-	// Run faults only after the checks that need an undisturbed copy.
-	faults := false
-	if plan.Faults {
-		_ = rec.Run("chaos", func() error {
-			chaos, cErr := o.RunChaos(ctx, gate)
-			faults = cErr != nil || chaos != nil && chaos.Report.Skipped == ""
-			if cErr != nil {
-				cErr = errors.New(clean(cErr.Error()))
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
-				run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
-				chaosResults = append(chaosResults, recordChaosFailure(run, chaos, cErr, gate)...)
-			} else if chaos != nil {
-				run.Chaos = &chaos.Report
-				chaosResults = chaos.Findings
-			}
-			return nil
-		})
-	}
-	// Use only time left after all configured checks. Faults hit this copy
-	// and not the one it is compared with, so after them its times say nothing.
-	if plan.AutomaticLoad && faults {
-		skipPages(out, "this run includes faults, which only hit the new copy")
-	} else if plan.AutomaticLoad {
-		_ = rec.Run("load", func() error {
-			in := env.PageCheck{URL: run.URL, Visits: &visits}
-			if out.Test != nil {
-				in.Workflows = out.Test.Results
-			}
-			checkPages(ctx, o, m, out, in)
-			return nil
-		})
-	}
-
-	// Include outbound calls from the last checks and the interface copy.
-	if plan.App && whole {
-		ds, _, dErr := log.decisions(ctx)
-		ds = append(ds, inspected.decisions...)
-		if outside != nil {
-			outside.All = ds
-		}
-		if dErr = errors.Join(dErr, inspected.unread); dErr != nil {
-			if len(egressResults) == 0 {
-				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
-			}
-		} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
-			run.Egress = summariseEgress(ds)
-			run.Egress.BrowserUnwatched = unwatched
-			// The base twin is finished by now: its end was waited for above.
-			run.Egress.Unchanged = o.Unchanged(ctx)
-			egress.SeenBefore(run.Egress, append(early.refused(), inspected.report.AskedBefore()...))
-		}
-	}
-	// Without counts, as in a quick run or beside a log nobody could read, the notes
-	// are the only place left that says what was not watched.
-	var withCounts []string
-	if run.Egress != nil {
-		withCounts = run.Egress.BrowserUnwatched
-	}
-	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), withCounts)
-
-	finish()
 	return out
 }
 
 // The runner supplies reproduction steps only on failure. A passing
-// task can still leave bad data, so keep its scrubbed actions then too.
-func appResults(test *env.TestReport) []report.Workflow {
-	workflows := reportWorkflows(test.Results)
+// task can still leave bad data, so keep its scrubbed actions then too. What a
+// platform driver read off a private screen is left out first, actions included.
+func appResults(m *schema.Manifest, test *env.TestReport) []report.Workflow {
+	results := sharedPlatformResults(m, test.Results)
+	workflows := reportWorkflows(results)
 	if test.InvariantsViolated() == 0 && !slices.ContainsFunc(test.MustHappen, env.MustHappenResult.Never) {
 		return workflows
 	}
@@ -1215,7 +1329,7 @@ func appResults(test *env.TestReport) []report.Workflow {
 		if w.Verdict != report.VerdictPass || len(w.Steps) > 0 {
 			continue
 		}
-		for i, step := range test.Results[n].Steps {
+		for i, step := range results[n].Steps {
 			workflows[n].Steps = append(workflows[n].Steps, fmt.Sprintf("%d. %s", i+1, step))
 		}
 	}

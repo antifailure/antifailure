@@ -76,11 +76,11 @@ export interface Persona {
 export interface Page {
   goto(url: string): Promise<void>;
   /** fill types into the field with an accessible name matching the pattern. */
-  fill(field: RegExp, value: string): Promise<void>;
+  fill(field: RegExp, value: string, formIndex?: number): Promise<void>;
   /** check chooses the checkbox or radio with that accessible name. A
    *  browser refuses to type into either, so this is not `fill` with a
    *  different value. */
-  check(field: RegExp): Promise<void>;
+  check(field: RegExp, formIndex?: number): Promise<void>;
   /** has answers whether that field is on the page right now, without
    *  throwing. It is what lets the sign-in path be searched rather than
    *  assumed: a fill against the wrong page costs ten seconds and reports a
@@ -102,7 +102,8 @@ export interface Page {
    *  the server answered it: with nothing yet, or with a status. */
   answerTo?(values: readonly string[]): Answered;
   /** click presses the control whose accessible name matches. */
-  click(control: RegExp): Promise<void>;
+  uniqueButton?(control: RegExp): Promise<boolean>;
+  click(control: RegExp, linkOnly?: boolean, approvedPath?: string, buttonOnly?: boolean): Promise<void>;
   /** waitForAny resolves with the first pattern that appears, or null on a
    *  timeout. Returning null rather than throwing is what lets the caller say
    *  which of several possible outcomes happened. */
