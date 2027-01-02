@@ -23,6 +23,7 @@ import {
   type OpenedPullRequest,
   type PullRequestInput,
   type PullRequestNow,
+  type Pushers,
   type PutFileInput,
   type RepositoryApi,
   type WorkflowRunStatus,
@@ -102,6 +103,9 @@ export class FakeRepositoryApi implements RepositoryApi {
   private readonly files = new Map<string, FakeFile>()
   private readonly pulls: FakePullRequest[] = []
   readonly calls: RecordedCall[] = []
+  readonly headPushers = new Map<string, number | null>()
+  /** Pushes to a branch, keyed `repository@ref`, for pushes no webhook told us about. */
+  readonly pushedBefore = new Map<string, { by: number; at: string }[]>()
   /** What GitHub would answer now, keyed `repository#number`. */
   readonly pullsNow = new Map<string, PullRequestNow>()
   /** An installation nobody put here is live, on no account a test asked about. */
@@ -425,6 +429,17 @@ export class FakeRepositoryApi implements RepositoryApi {
     }
   }
 
+  async pushers(
+    _installationId: number, repository: string, ref: string, sha: string, since: string | null,
+  ): Promise<Pushers> {
+    this.require('contents: read')
+    const before = this.pushedBefore.get(`${repository}@${ref}`) ?? []
+    return {
+      head: this.headPushers.get(`${repository}@${ref}:${sha}`) ?? null,
+      all: before.filter((push) => since === null || push.at >= since).map((push) => push.by),
+    }
+  }
+
   async pullRequestNow(
     _installationId: number,
     repository: string,
@@ -490,7 +505,7 @@ export class FakeRepositoryApi implements RepositoryApi {
       }
     } else if (event === 'pull_request' && repo?.full_name) {
       const pr = payload.pull_request as {
-        user?: { login?: string } | null; merged_at?: string; merged_by?: { login?: string } | null
+        user?: { id?: number; login?: string } | null; merged_at?: string; merged_by?: { login?: string } | null
         number?: number; title?: string; draft?: boolean; state?: string; merged?: boolean
         labels?: { name: string }[]
         head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
@@ -504,6 +519,7 @@ export class FakeRepositoryApi implements RepositoryApi {
       if (label && action === 'labeled') labels.add(label)
       if (label && action === 'unlabeled') labels.delete(label)
       this.pullsNow.set(key, {
+        authorId: typeof pr.user?.id === 'number' ? pr.user.id : null,
         authorLogin: pr.user?.login, mergedAt: pr.merged_at, mergedBy: pr.merged_by?.login,
         number, title: pr.title ?? null, draft: pr.draft ?? false, merged: pr.merged ?? false,
         state: pr.state === 'closed' ? 'closed' : 'open', labels: [...labels],

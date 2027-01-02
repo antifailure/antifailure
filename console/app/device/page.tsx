@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { useSearchParams } from "next/navigation";
 import { useSession, rest, ApiError } from "@/lib/api";
 import { LogoMark } from "@/components/icons";
@@ -189,7 +190,7 @@ function Approve() {
                     });
                     setOutcome("approved");
                   } catch (e) {
-                    setError(e instanceof Error ? e.message : "That did not work.");
+                    setError(saidWrong(e));
                   } finally {
                     setBusy(false);
                   }
@@ -211,7 +212,7 @@ function Approve() {
                     });
                     setOutcome("denied");
                   } catch (e) {
-                    setError(e instanceof Error ? e.message : "That did not work.");
+                    setError(saidWrong(e));
                   } finally {
                     setBusy(false);
                   }

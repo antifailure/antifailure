@@ -754,8 +754,8 @@ says so.
 
 ### npm packages (128)
 
-- `@hono/node-server` 2.1.13, MIT
-- `@hono/trpc-server` 0.4.2, MIT (declared, no licence file shipped)
+- `@hono/node-server` 2.2.0, MIT
+- `@hono/trpc-server` 0.4.3, MIT
 - `@modelcontextprotocol/sdk` 1.32.3, MIT
 - `@opentelemetry/api` 1.9.1, Apache-2.0
 - `@opentelemetry/api-logs` 0.221.0, Apache-2.0
@@ -825,7 +825,7 @@ says so.
 - `gopd` 1.2.0, MIT
 - `has-symbols` 1.1.0, MIT
 - `hasown` 2.0.4, MIT
-- `hono` 4.13.27, MIT
+- `hono` 4.13.28, MIT
 - `http-errors` 2.0.1, MIT
 - `iconv-lite` 0.7.3, MIT
 - `import-in-the-middle` 3.6.0, Apache-2.0
@@ -944,7 +944,7 @@ enterprise Go modules to attribute.
 - `@xmldom/is-dom-node` 1.0.1, MIT
 - `@xmldom/xmldom` 0.8.15, MIT
 - `@xmldom/xmldom` 0.9.12, MIT
-- `hono` 5.0.3, MIT
+- `hono` 5.0.5, MIT
 - `xml-crypto` 6.4.0, MIT
 - `xpath` 0.0.33, MIT
 - `xpath` 0.1.0, MIT

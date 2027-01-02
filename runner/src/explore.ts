@@ -25,6 +25,7 @@
 // like it destroys state, and it says in `missing` which ones it refused, so
 // an unexplored corner reads as unexplored rather than as clean.
 
+import { joinURL } from './navigate.ts';
 import { DEFAULT_VIEWPORT, Session, clipReported, type Elsewhere, type Source } from './browser.ts';
 import { sameHouse } from './house.ts';
 // The surface an exploration reads and drives. A test passes a fake that
@@ -342,7 +343,7 @@ export class Explorer {
   readonly #subject: readonly string[];
 
   /** controlsAt is every control seen at a URL, unioned across visits. */
-  readonly #controlsAt = new Map<string, string[]>();
+  readonly #controlsAt = new Map<string, Set<string>>();
   readonly #pressed = new Set<string>();
   readonly #filled = new Set<string>();
   readonly #exhausted = new Set<string>();
@@ -370,7 +371,6 @@ export class Explorer {
   /** everSeen is the goal's words that appeared on some page, so a run that
    *  did not arrive can say which of them were nowhere at all. */
   readonly #everSeen = new Set<string>();
-  readonly #visited: string[] = [];
 
   readonly #findings: Finding[] = [];
   readonly #missing: string[] = [];
@@ -417,7 +417,7 @@ export class Explorer {
 
   get findings(): readonly Finding[] { return this.#findings; }
   get missing(): readonly string[] { return this.#missing; }
-  get visited(): readonly string[] { return this.#visited.map((u) => this.redact(u)); }
+  get visited(): readonly string[] { return Array.from(this.#controlsAt.keys(), (u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
 
   /** lacks says what the current page asked for outside the application and did
@@ -467,11 +467,10 @@ export class Explorer {
    * Returns true when the goal is visibly satisfied, which ends the run. */
   observe(snapshot: Snapshot, step: number): boolean {
     const url = snapshot.url;
-    if (!this.#visited.includes(url)) this.#visited.push(url);
 
-    const seen = this.#controlsAt.get(url) ?? [];
+    const seen = this.#controlsAt.get(url) ?? new Set<string>();
     for (const control of snapshot.controls) {
-      if (!seen.includes(control)) seen.push(control);
+      seen.add(control);
       if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
     }
     this.#controlsAt.set(url, seen);
@@ -584,7 +583,7 @@ export class Explorer {
     // the same seed produces the same backtrack. Navigation is by URL rather
     // than by the browser's history, because history depends on how the page
     // was reached and a replay would not reproduce it.
-    for (const previous of this.#visited) {
+    for (const previous of this.#controlsAt.keys()) {
       if (previous === url) continue;
       if (this.#candidates(previous).length === 0) continue;
       return { kind: 'goto', url: previous };
@@ -809,7 +808,7 @@ export class Explorer {
    * `exhausted` is true when the run stopped because nothing was left to try,
    * rather than because its budget ran out. */
   finish(step: number, lastURL: string, exhausted: boolean): void {
-    if (this.#reached || this.#visited.length === 0) return;
+    if (this.#reached || this.#controlsAt.size === 0) return;
     const never = this.#subject.filter((w) => !this.#everSeen.has(w));
 
     const [broken] = this.#broken;
@@ -860,7 +859,7 @@ export class Explorer {
   /** offered is every control at a URL an exploration is willing to press,
    *  whether or not it has pressed it yet. */
   #offered(url: string): string[] {
-    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
+    return [...(this.#controlsAt.get(url) ?? [])].filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
   }
 
   #candidates(url: string): string[] {
@@ -1310,10 +1309,17 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   // has still left the browser on its own error page, and nothing was explored after it.
   const crashed = async (came: Cause) => {
     const page = session?.fault?.();
-    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken ? {
+    const fault = await applicationFault(job, session, seen, who, came, secrets);
+    if (fault) return fault;
+    // A reset before the first page leaves nothing to explore. After a page
+    // opened, a control whose request was reset can still be a finding.
+    if (!who.there && page?.method === 'GET' && page.why === 'ERR_CONNECTION_RESET') return {
+      detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). The connection was reset before the page opened.`,
+    };
+    return page?.taken ? {
       detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}), and it answered when it was asked again. ` +
         'What comes after that page was not explored.',
-    } : undefined);
+    } : undefined;
   };
   // The window actually opened, which is what the result reports. A viewport
   // the engine sent that is not a size is refused below rather than quietly
@@ -1384,7 +1390,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     const browser = session;
     browser.startExploring?.();
     pursuit = await pursue(
-      { ...goal, startPath: join(job.baseURL, goal.startPath ?? '/') },
+      { ...goal, startPath: joinURL(job.baseURL, goal.startPath ?? '/') },
       {
         snapshot: () => browser.snapshot(),
         goto: (url) => page.goto(url),
@@ -1562,17 +1568,16 @@ class Environment extends Error {}
 
 function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
-  const reached = explorer.reached
-    ? 'reached the goal'
+  const pages = explorer.visited.length;
+  const result = explorer.reached
+    ? 'Page text matched the goal.'
     : explorer.findings.some((f) => f.kind === 'goal_unreached')
-      ? 'did not reach the goal'
-      : 'did not judge whether the goal was reached';
-  if (n === 0) {
-    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}, ` +
-      `with nothing to report.`;
-  }
-  return `Explored ${explorer.visited.length} pages in ${steps} steps, ${reached}, and found ` +
-    `${n} ${n === 1 ? 'thing' : 'things'} worth looking at.`;
+      ? 'The browser did not reach the goal.'
+      : 'The browser did not confirm the goal.';
+  const findings = n ? ` Found ${n} ${n === 1 ? 'issue' : 'issues'} to review.` : '';
+  return `${result} Explored ${pages} ${pages === 1 ? 'page' : 'pages'} in ` +
+    `${steps} ${steps === 1 ? 'step' : 'steps'}.${findings} ` +
+    'A pass means exploration finished. Use a workflow expectation to verify the result.';
 }
 
 /** reproduction turns the journey into steps somebody can follow.
@@ -1610,9 +1615,4 @@ export function reproduction(
  * the point of use, so nothing has to serialise a RegExp. */
 export function anchor(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
-}
-
-function join(base: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }

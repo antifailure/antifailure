@@ -433,6 +433,20 @@ test('a message that goes too soon, and a page that only drew itself again', LIM
   assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
 });
 
+// A line for a screen reader stands beside a grey bar while a list loads. Nobody saw it go.
+test('a line that only a screen reader gets was never on the screen, and one that is also shown was', LIMIT, async () => {
+  const line = 'Checking which repositories are connected';
+  const hidden = (style: string) => `<span style="position:absolute;${style}">${line}</span>`;
+  const shown = (html: string) => on(`<h1>Start</h1><button onclick="o.innerHTML=t.innerHTML;setTimeout(()=>{o.textContent='Nothing is connected yet'},500)">Continue</button><template id="t">${html}</template><p id="o" role="status"></p>`);
+  const clipped = hidden('width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap');
+  const heard = [clipped, hidden('clip-path:inset(50%)'), hidden('clip-path:inset(0 100% 0 0)'), hidden('clip:rect(1px,1px,1px,1px)'), hidden('width:1px;height:1px;overflow:hidden')];
+  // The last three are cut, and what is left of the box has the text in it.
+  const seen = [`<span>${line}</span>`, `${clipped}<b>${line}</b>`, `${line}${clipped}`, `Checking <i>which</i> repositories are connected${clipped}`,
+    hidden('padding-top:40px;clip-path:inset(50% 0 0)'), hidden('clip-path:inset(0 0 0 2px)'), hidden('clip:rect(0px,400px,60px,0px)')];
+  const said = async (pages: string[]) => (await Promise.all(pages.map(shown))).map((r) => r.kinds.includes('message_too_brief'));
+  assert.deepEqual([await said(heard), await said(seen)], [heard.map(() => false), seen.map(() => true)]);
+});
+
 // A list says it is empty, loads, and says so again: what stays can be read.
 test('a message that is there again at the end is not too short, and one that comes twice and goes is', LIMIT, async () => {
   const list = (end: string) => on(`<h1>Tests</h1><button onclick="const say=(t,ms)=>setTimeout(()=>{o.textContent=t},ms);say('No saved tests of the kind: Scenario',0);say('',160);say('No saved tests of the kind: Scenario',500);${end}">Scenario</button><p id="o"></p>`);

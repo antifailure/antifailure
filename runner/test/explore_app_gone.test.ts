@@ -17,6 +17,7 @@ import { explore } from '../src/explore.ts';
 const APP = `
 require('node:http').createServer((q, r) => {
   if (q.url === '/crash') process.exit(1);
+  if (q.url === '/reset') { q.socket.resetAndDestroy(); return; }
   r.writeHead(200, { 'content-type': 'text/html' });
   r.end({
     '/shop': '<h1>Shop</h1><button></button><a href="/crash">Checkout</a>',
@@ -54,6 +55,12 @@ test('a start page that crashes the application says so, in words and not in the
   const x = await wander('/crash');
   assert.equal(x.outcome.verdict, 'blocked');
   assert.match(x.outcome.detail, /^The application gave no answer for \/crash/);
+});
+
+test('a reset on the first page names the page without claiming the application crashed or recovered', async () => {
+  const x = await wander('/reset');
+  assert.equal(x.outcome.verdict, 'blocked');
+  assert.equal(x.outcome.detail, 'The application gave no answer for /reset (ERR_CONNECTION_RESET). The connection was reset before the page opened.');
 });
 
 test('a call that crashes the application behind a page that stays is not a pass', async () => {

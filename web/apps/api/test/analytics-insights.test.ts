@@ -672,7 +672,7 @@ describe('the insight rollup', { skip: hasDatabase ? false : 'no Postgres at AF_
 
   it('takes the cohort size from the facts, so week zero is never smaller than week one', async () => {
     const grid = await h.pool.withoutTenant((db) =>
-      retentionGrid(db, new Date('2026-08-31T00:00:00Z')),
+      retentionGrid(db),
     )
     for (const row of grid.rows) {
       for (const cell of row.weeks) {
@@ -687,7 +687,7 @@ describe('the insight rollup', { skip: hasDatabase ? false : 'no Postgres at AF_
 
   it('marks a cohort too small to describe as a rate rather than publishing one', async () => {
     const grid = await h.pool.withoutTenant((db) =>
-      retentionGrid(db, new Date('2026-08-31T00:00:00Z')),
+      retentionGrid(db),
     )
     const small = grid.rows.find((r) => r.size > 0 && r.size < 5)
     if (small) {

@@ -5,8 +5,8 @@ message: canceling statement due to user request
 kind: query
 related: canceling-statement-due-to-statement-timeout, canceling-statement-due-to-lock-timeout, current-transaction-is-aborted
 ---
-**The statement was stopped from outside. In most cases the "user" is your own app: its driver has a time limit and sent a request to
-cancel.** It can also be a person who pressed Ctrl-C or used `pg_cancel_backend`.
+**A client or another session asked Postgres to stop the statement.** Check the time limit in your app first.
+A person pressing Ctrl-C in psql or calling `pg_cancel_backend` can cause the same message.
 
 ```sql setup
 CREATE TABLE orders (id integer PRIMARY KEY, total integer);

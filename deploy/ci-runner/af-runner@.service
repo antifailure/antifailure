@@ -16,7 +16,11 @@ ExecStartPre=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>
 # it says no to a fork.
 ExecStartPre=/usr/bin/setpriv --reuid=1001 --regid=1001 --clear-groups /usr/local/lib/af-ci/guard-check.sh
 ExecStartPre=-/usr/bin/docker rm -f af-runner-%i
-ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
+# Five cores each, which no other runner uses while there are twelve, and four left for
+# the machine. Without this every job sees all 64 and starts work for 64, and twelve of
+# them together made the engine's longest tests run past their time limit.
+ExecStart=/bin/sh -c 'first=$$(( (%i - 1) * 5 %% 60 )); exec "$$@" --cpuset-cpus="$$first-$$((first + 4))" af-ci-runner:current' run \
+  /usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
   -v /home/runner/r%i:/home/runner/actions \
   -v /mnt/af-ci/work/%i:/home/runner/work \
   -v /mnt/af-ci/docker/%i:/var/lib/docker \
@@ -26,8 +30,7 @@ ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --pri
   -e PLAYWRIGHT_SKIP_BROWSER_GC=1 \
   -v /usr/local/lib/af-ci:/af/hooks:ro \
   -e ACTIONS_RUNNER_HOOK_JOB_STARTED=/af/hooks/job-started.sh \
-  -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh \
-  af-ci-runner:current
+  -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh
 ExecStop=/usr/bin/docker stop -t 60 af-runner-%i
 Restart=always
 RestartSec=5

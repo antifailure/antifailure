@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -175,7 +176,7 @@ func runWorkflows(
 	run := report.Run{Declared: len(p.Manifest.Workflows)}
 	for _, w := range rep.Results {
 		run.Workflows = append(run.Workflows, report.Workflow{
-			Name: w.Workflow, Verdict: w.Outcome.Verdict, Detail: w.Outcome.Detail,
+			Name: w.Workflow, Verdict: w.Outcome.Verdict, Cause: w.Outcome.Cause, Detail: w.Outcome.Detail,
 		})
 	}
 	// The checks are judged by the same verdict as the workflows, which is what
@@ -199,6 +200,9 @@ func runWorkflows(
 		findings = append(findings, *f)
 	}
 	if f := failingCheckFinding(run, p.Gate); f != nil {
+		findings = append(findings, *f)
+	}
+	if f := run.DialogFinding(p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
 	if f := unevaluatedFinding(run, p.Gate); f != nil {
@@ -1203,19 +1207,10 @@ func (f *orchestratorFactory) driveExploration(
 	}
 	var declared []string
 	for _, g := range o.Goals() {
-		if len(opts.Only) > 0 && !contains(opts.Only, g.Name) {
+		if len(opts.Only) > 0 && !slices.Contains(opts.Only, g.Name) {
 			continue
 		}
 		declared = append(declared, g.Name)
 	}
 	return rep, declared, nil
-}
-
-func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }

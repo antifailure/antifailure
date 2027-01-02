@@ -28,8 +28,7 @@ SELECT name FROM users WHERE id = '';
 
 ## Do not cast the column
 
-`id::text = '42'` makes the error go away. But then Postgres cannot use the index on `id`, and reads the whole table
-each time. Compare the two plans:
+`id::text = '42'` makes the error go away. But the ordinary UUID index cannot look up the converted text. In this example Postgres scans all 10,000 rows. Compare the two plans:
 
 ```sql works
 EXPLAIN (COSTS OFF) SELECT name FROM users WHERE id::text = 'c4ca4238-a0b9-2382-0dcc-509a6f75849b';

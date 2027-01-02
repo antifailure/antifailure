@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -178,7 +179,7 @@ func (i Incident) Validate() error {
 	if err != nil || len(livekey.Scan(string(encoded), "incident")) > 0 {
 		return fmt.Errorf("incident contains a credential or cannot be encoded")
 	}
-	hashKnown := digestPattern.MatchString(i.InputHash) || (i.InputHash == "" && i.Status == "incomplete" && contains(i.Issues, "input_unhashable"))
+	hashKnown := digestPattern.MatchString(i.InputHash) || (i.InputHash == "" && i.Status == "incomplete" && slices.Contains(i.Issues, "input_unhashable"))
 	if i.SchemaVersion != 1 || !namePattern.MatchString(i.RunID) || !namePattern.MatchString(i.Project) || !namePattern.MatchString(i.Service) || !namePattern.MatchString(i.PolicyVersion) || !commitPattern.MatchString(i.Commit) || !hashKnown {
 		return fmt.Errorf("incident identity or schema is invalid")
 	}

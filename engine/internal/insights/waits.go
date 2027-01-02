@@ -332,20 +332,42 @@ func (w *waitLog) list(other bool, ran []StatementTiming) []Wait {
 	slices.SortStableFunc(out, func(a, b Wait) int {
 		return cmp.Or(cmp.Compare(b.MS, a.MS), strings.Compare(a.Table, b.Table))
 	})
+	return foldWaits(out, w.apart)
+}
+
+// foldWaits makes one wait of those that one statement caused. They come longest first.
+func foldWaits(all []Wait, apart bool) []Wait {
 	// A foreign key has two tables, and it is still one statement to change.
+	// A migration that works in steps has one table many times, and the longest step is told.
 	one := []Wait{}
-	for _, next := range out {
+	for _, next := range all {
 		i := slices.IndexFunc(one, func(o Wait) bool {
-			return o.raw != "" && o.raw == next.raw && (!w.apart || o.txn == next.txn) && o.Migration == next.Migration && o.Stops == next.Stops && about(next.MS, o.MS)
+			return o.raw != "" && o.raw == next.raw && (!apart || o.txn == next.txn) && o.Migration == next.Migration && o.Stops == next.Stops &&
+				(o.Table == next.Table || sameUnread(o, next) && (o.has(next.Table) || about(next.MS, o.MS)))
 		})
 		if i < 0 {
 			one = append(one, next)
 			continue
 		}
-		one[i].Also = append(one[i].Also, next.Table)
+		o := &one[i]
+		// The longest wait may have been spent in a queue. The limit is for the longest hold.
+		o.HeldMS = max(o.HeldMS, next.HeldMS)
+		if next.AllMS > o.AllMS {
+			o.AllMS, o.UnreadFrom, o.UnreadTo = next.AllMS, next.UnreadFrom, next.UnreadTo
+		}
+		if !o.has(next.Table) {
+			o.Also = append(o.Also, next.Table)
+		}
 	}
 	return one
 }
+
+// sameUnread is whether nobody could read both tables for about as long. If not, the two
+// stay apart, or one table is called unreadable for what happened to the other.
+func sameUnread(a, b Wait) bool { return about(a.AllMS, b.AllMS) && about(b.AllMS, a.AllMS) }
+
+// has is whether the wait is already told for a table.
+func (w Wait) has(table string) bool { return w.Table == table || slices.Contains(w.Also, table) }
 
 // about reports whether a time is nearly as long as another. Only then can it stand for it.
 func about(ms, other float64) bool { return ms*10 >= other*9 }

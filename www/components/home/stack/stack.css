@@ -130,9 +130,6 @@
   --rule: var(--pg-line-2);
   --cell: var(--pg-paper);
 }
-:where(.hm) .fig {
-  display: none;
-}
 :where(.hm) .notes {
   width: 100%;
   height: 100%;
@@ -213,28 +210,6 @@
   margin-top: 9px;
   font-size: 14px;
   line-height: 20px;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-:where(.hm) .spec {
-  border-top: 1px solid var(--rule);
-  margin-top: 30px !important;
-}
-:where(.hm) .spec li {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 16px;
-  height: 46px;
-  line-height: 45px;
-  border-bottom: 1px solid var(--rule);
-  white-space: nowrap;
-  font-size: 16px;
-}
-:where(.hm) .spec b {
-  font-weight: 500;
-}
-:where(.hm) .spec span {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
@@ -471,30 +446,9 @@
 :where(.hm) .strip {
   height: clamp(110px, 14vh, 160px);
 }
-.hm .fig {
-  display: block;
-  position: relative;
-}
-.hm .fig canvas {
-  position: absolute;
-  inset: 0px;
-  width: 100%;
-  height: 100%;
-}
-.hm .fig .notes {
-  position: absolute;
-  inset: 0px;
-}
 @media (min-width: 861px) and (max-height: 780px) {
   .hm h2 {
     font-size: clamp(32px, 3.2vw, 48px);
-  }
-  :where(.hm) .spec {
-    margin-top: 20px !important;
-  }
-  :where(.hm) .spec li {
-    height: 40px;
-    line-height: 39px;
   }
 }
 @media (max-width: 860px) {
@@ -512,14 +466,6 @@
     justify-content: space-between;
     align-items: center;
     gap: 16px;
-  }
-  :where(.hm) .spec {
-    margin-top: 14px !important;
-  }
-  :where(.hm) .spec li {
-    height: 42px;
-    line-height: 41px;
-    font-size: 16px;
   }
   :where(.hm) .nt,
   :where(.hm) .nt.big {
@@ -605,14 +551,6 @@
   .hm {
     --cut: 0.47;
   }
-  :where(.hm) .spec {
-    margin-top: 8px !important;
-  }
-  :where(.hm) .spec li {
-    height: 33px;
-    line-height: 32px;
-    font-size: 15px;
-  }
   :where(.hm) .scale {
     margin-top: 5px;
   }
@@ -631,9 +569,6 @@
 }
 :where(.hm) .about {
   grid-column: 3;
-}
-:where(.hm) .spec li {
-  transition: none;
 }
 :where(.hm) .nt.hot b {
   text-decoration-line: underline;
@@ -697,12 +632,6 @@
     font-variation-settings: inherit;
     font-language-override: inherit;
     font-size: 14px;
-  }
-  :where(.hm) .fig canvas {
-    position: absolute;
-    inset: 0px;
-    width: 100%;
-    height: 100%;
   }
   :where(.hm) .ask dl > div {
     display: grid;
@@ -1023,27 +952,11 @@
 :where(.hm) .two .cell h3 + p {
   font-size: clamp(16px, 1.25vw, 19px);
 }
-.hm .cell .fig {
-  order: 1;
-  flex: 0 0 auto;
-  height: clamp(190px, 17vw, 290px);
-  margin: 14px calc(var(--in) * -0.5) 0;
-}
-.hm .two .cell .fig {
-  height: clamp(320px, 31vw, 520px);
-}
 :where(.hm) .cell .more {
   order: 3;
   margin-top: auto;
   padding-top: 18px;
   font-size: 16px;
-}
-:where(.hm) .cell .spec {
-  margin-top: 18px !important;
-}
-:where(.hm) .cell .spec li {
-  font-size: 15px;
-  gap: 8px;
 }
 @media (min-width: 861px) and (max-width: 1180px) {
   :where(.hm) .four {
@@ -1054,9 +967,6 @@
   }
   :where(.hm) .four .cell:nth-child(n + 3) {
     border-top: 1px solid var(--pg-line-2);
-  }
-  .hm .four .cell .fig {
-    height: 260px;
   }
   :where(.hm) .board .line :is(span, p) {
     margin-left: 0px;
@@ -1072,16 +982,6 @@
   margin-bottom: var(--g);
 }
 @media (min-width: 861px) {
-  :where(.hm) .cell .spec {
-    flex: 1 1 0%;
-    display: grid;
-    grid-auto-rows: 1fr;
-  }
-  :where(.hm) .cell .spec li {
-    height: auto;
-    min-height: 46px;
-    align-items: center;
-  }
   :where(.hm) .cell .more {
     margin-top: 0px;
     padding-top: 22px;
@@ -1149,90 +1049,6 @@
     var(--e) 27px 28px
   );
 }
-.hm-alive .hm .sec:not(.next *)::before,
-.hm-alive .hm .next::before,
-.hm-alive .hm .whole::before,
-.hm-alive .hm .next .strip.strip {
-  background:
-    linear-gradient(
-        180deg,
-        var(--e) 0 1px,
-        var(--m-front) 1px 6px,
-        var(--e) 6px 7px,
-        #0000 7px 21px,
-        var(--e) 21px 22px,
-        var(--m-front) 22px 27px,
-        var(--e) 27px 28px
-      )
-      0 0 / 100% 28px no-repeat,
-    linear-gradient(90deg, var(--m-live) 0 6px, #0000 6px) 47px 9px / 187px 10px repeat-x,
-    linear-gradient(90deg, var(--c-1) 0 6px, #0000 6px) 98px 11px / 289px 10px repeat-x,
-    repeating-linear-gradient(90deg, #0000 0 16px, oklch(0.3 0.05 155 / 0.4) 16px 17px);
-}
-.hm-alive.hm-awake .hm .sec:not(.next *)::before,
-.hm-alive.hm-awake .hm .next::before,
-.hm-alive.hm-awake .hm .whole::before,
-.hm-alive.hm-awake .hm .next .strip.strip {
-  animation: hm-strip 9s linear 5;
-}
-@keyframes hm-strip {
-  :where(.hm) 100% {
-    background-position:
-      0px 0px,
-      234px 9px,
-      -191px 11px,
-      0px 0px;
-  }
-}
-.hm-alive :where(.hm) .cell .spec li {
-  position: relative;
-}
-.hm-alive :where(.hm) :is(.spec, ol).pass > li::after {
-  content: "";
-  position: absolute;
-  left: 0px;
-  right: 0px;
-  bottom: -1px;
-  height: 2px;
-  background: var(--m-live);
-  transform: scaleX(0);
-  transform-origin: 0px 50%;
-  animation: hm-pass 1.5s cubic-bezier(0.3, 0.6, 0.2, 1) calc(var(--i) * 0.32s + 0.3s) both;
-}
-@keyframes hm-pass {
-  :where(.hm) 0% {
-    transform: scaleX(0);
-    opacity: 1;
-  }
-  :where(.hm) 55% {
-    transform: scaleX(1);
-    opacity: 1;
-  }
-  :where(.hm) 100% {
-    transform: scaleX(1);
-    opacity: 0;
-  }
-}
-.hm-alive :where(.hm) .bx-go svg,
-.hm-alive .hm .go {
-  transition:
-    transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1),
-    background-color 0.2s;
-}
-.hm-alive .hm :is(.go, .bx-go):active {
-  transform: translateY(1px);
-}
-@media (hover: hover) and (pointer: fine) {
-  .hm-alive .hm :is(.face, .cost .pane) {
-    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
-  }
-  .hm-alive .hm :is(.face, .cost .pane):hover {
-    transform: translate(-4px, -4px);
-  }
-  .hm-alive .hm .bx-go:hover svg {
-    transform: translateX(3px);
-  }
-}
 /* The site's own header is 64px, 56px on a small screen, with the announcement above it. */
 .hm {
   --head: 101px;
@@ -1242,21 +1058,11 @@
     --head: 93px;
   }
 }
-.hm [data-calm-toggle] {
-  visibility: hidden;
-}
-.hm-alive .hm [data-calm-toggle] {
-  visibility: visible;
-}
 .hm img {
   max-width: none;
 }
 .hm .face img {
   max-width: 100%;
-}
-/* No graphics on this computer: the words carry the page and no empty frame is left behind. */
-.hm-failed .hm :is(.fig, [data-calm-toggle]) {
-  display: none;
 }
 @media (max-width: 860px) {
   .hm .whole,

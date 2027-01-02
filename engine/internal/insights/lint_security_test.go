@@ -41,6 +41,28 @@ func TestLintSecurity_PermissivePolicyOneEqualsOne(t *testing.T) {
 	require.Equal(t, []insights.Rule{insights.RuleRLSPolicyPermissive}, rulesIn(f))
 }
 
+// A restrictive policy can only take rows away, so one that is always true lets
+// nobody in. Every other way to write the word still has to be caught.
+func TestLintSecurity_ARestrictivePolicyLetsNobodyIn(t *testing.T) {
+	t.Parallel()
+	for _, sql := range []string{
+		"CREATE POLICY p ON profiles AS RESTRICTIVE FOR UPDATE USING (true) WITH CHECK (current_org() IS NULL);",
+		"create policy p on public.profiles as restrictive using (true);",
+		`CREATE POLICY "p on q" ON "public"."profiles" AS /* narrows */ RESTRICTIVE USING (1 = 1);`,
+	} {
+		require.Empty(t, lintOne(t, sql), sql)
+	}
+	for _, sql := range []string{
+		"CREATE POLICY p ON profiles AS PERMISSIVE FOR SELECT USING (true);",
+		`CREATE POLICY "AS RESTRICTIVE" ON profiles USING (true);`,
+		"CREATE POLICY p ON profiles /* AS RESTRICTIVE */ USING (true);",
+		"CREATE POLICY p ON profiles USING (true) WITH CHECK (note <> 'AS RESTRICTIVE');",
+		"ALTER POLICY p ON profiles USING (true);",
+	} {
+		require.Equal(t, []insights.Rule{insights.RuleRLSPolicyPermissive}, rulesIn(lintOne(t, sql)), sql)
+	}
+}
+
 func TestLintSecurity_TenantScopedPolicyIsFine(t *testing.T) {
 	t.Parallel()
 	require.Empty(t, lintOne(t,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -100,7 +101,7 @@ func (s Store) Retire(ctx context.Context, id, reason string, at time.Time) erro
 			return listErr
 		}
 		for _, entry := range incidents {
-			if entry.Error == "" && Digest(entry.Value) == scenario.IncidentRef && !contains(record.Incidents, entry.ID) {
+			if entry.Error == "" && Digest(entry.Value) == scenario.IncidentRef && !slices.Contains(record.Incidents, entry.ID) {
 				record.Incidents = append(record.Incidents, entry.ID)
 			}
 		}

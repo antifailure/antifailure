@@ -14,7 +14,7 @@ import {
   type ApiHarness, type Org, type SignedIn,
 } from './harness.ts'
 import {
-  SILENT_AFTER_MS, HISTORY_RUNS, STRIP_RUNS, chanceOfLuck, decodeChecks, markOf, signedWorkflow, startOf, type CheckRun, type RecordedCheck,
+  SILENT_AFTER_MS, HISTORY_RUNS, STRIP_RUNS, historyOf, chanceOfLuck, decodeChecks, markOf, signedWorkflow, startOf, type CheckRun, type RecordedCheck,
 } from '../src/checkhistory.ts'
 
 const hasDatabase = await available()
@@ -43,6 +43,26 @@ it('an empty place is no place, whatever a run says it looked at', () => {
   assert.equal(markOf(run, check, 'goneScope'), 'gap')
   assert.equal(markOf(run, { ...check, goneScope: 'ui:/a' }, 'goneScope'), 'gap')
   assert.equal(markOf({ ...run, looked: new Set(['ui:/a']) }, { ...check, goneScope: 'ui:/a' }, 'goneScope'), 'pass')
+})
+
+it('a failure before the strip and a later relapse have separate starting points', () => {
+  const runs: CheckRun[] = Array.from({ length: STRIP_RUNS + 2 }, (_, i) => {
+    const check: RecordedCheck = {
+      key: 'x', kind: 'workflow', name: 'x', place: '', title: '', reason: null, newScope: '', goneScope: '',
+      result: i > STRIP_RUNS ? 'warn' : i === STRIP_RUNS ? 'pass' : i === 1 ? 'flaky' : 'none',
+    }
+    return {
+      id: String(i), branch: 'main', commit: null, pullRequest: null, state: 'complete', reason: null,
+      truncated: false, looked: new Set<string>(), trigger: null, ofBranch: false, ofPullRequest: false,
+      startedAt: '', finishedAt: null, listed: null, checks: new Map([[check.key, check]]),
+    }
+  })
+  const [history] = historyOf(runs)
+  assert.ok(history)
+  assert.deepEqual(history.firstFailed, { run: String(STRIP_RUNS + 1), orEarlier: true, mark: 'warn' })
+  assert.deepEqual(history.failingSince, { run: '1', orEarlier: false, mark: 'flaky' })
+  assert.equal(history.changed, true)
+  assert.deepEqual(history.strip, [...Array(STRIP_RUNS - 2).fill('gap'), 'flaky', 'gap'])
 })
 
 it('one good run is luck as often as the failure stays away, and nobody looking is no evidence', () => {

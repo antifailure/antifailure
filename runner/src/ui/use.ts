@@ -16,7 +16,7 @@ import { listControls, listed, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
-import { asksToConfirm, newLines, refusesOne, saysASettingIsMissing, saysFailure, saysItCannot, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing, saysWhatItTakes, soundsRefused } from './words.ts';
+import { asksToConfirm, newLines, refusesOne, saysASettingIsMissing, saysItCannot, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing, saysWhatItTakes, soundsRefused } from './words.ts';
 
 export interface UseRun {
   readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;
@@ -356,9 +356,35 @@ export async function use(o: UseRun): Promise<Reading> {
         await pw.evaluate((start) => {
           const w = window as unknown as { __afSaid: { text: string; at: number; gone?: number }[] }; w.__afSaid = [];
           const had = new Set(start.split('\n').map((l) => l.trim()));
+          // Text that only a screen reader gets is in the text of the page too, and
+          // it was never on the screen. One that is also there to be seen was.
+          const hides = (e: Element | null): boolean => {
+            for (let n = e; n; n = n.parentElement) {
+              const c = getComputedStyle(n); const r = n.getBoundingClientRect();
+              if (c.overflow !== 'visible' && r.width <= 1 && r.height <= 1) return true;
+              // A cut that leaves a part of the box may leave the text, so only one that leaves nothing counts.
+              const rect = c.position === 'absolute' || c.position === 'fixed' ? /^rect\((.*)\)$/.exec(c.clip)?.[1]?.split(/[ ,]+/).map(parseFloat) : undefined;
+              if (rect && (rect[1]! - rect[3]! <= 1 || rect[2]! - rect[0]! <= 1)) return true;
+              const cut = /^inset\(([^()]*?)(?: round .*)?\)$/.exec(c.clipPath)?.[1]?.split(' ');
+              if (!cut) continue;
+              const off = (at: string, size: number) => at.endsWith('%') ? parseFloat(at) * size / 100 : parseFloat(at);
+              const [top, right = top!, bottom = top!, left = right] = cut as [string, ...string[]];
+              if (r.height - off(top, r.height) - off(bottom, r.height) <= 1 || r.width - off(left, r.width) - off(right, r.width) <= 1) return true;
+            }
+            return false;
+          };
+          const onlyHeard = (line: string) => {
+            let all = ''; let seen = ''; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const range = document.createRange();
+            while (walk.nextNode()) {
+              range.selectNodeContents(walk.currentNode); if (range.getClientRects().length === 0) continue;
+              const t = walk.currentNode.nodeValue ?? ''; all += t; if (!hides(walk.currentNode.parentElement)) seen += t;
+            }
+            const has = (text: string) => text.replace(/\s+/g, ' ').includes(line);
+            return has(all) && !has(seen);
+          };
           new MutationObserver(() => {
             const lines = document.body.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !had.has(l));
-            for (const l of lines) if (!w.__afSaid.some((s) => s.text === l && s.gone === undefined)) w.__afSaid.push({ text: l, at: performance.now() });
+            for (const l of lines) if (!w.__afSaid.some((s) => s.text === l && s.gone === undefined) && !onlyHeard(l)) w.__afSaid.push({ text: l, at: performance.now() });
             for (const s of w.__afSaid) if (s.gone === undefined && !lines.includes(s.text)) s.gone = performance.now();
           }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
         }, before);

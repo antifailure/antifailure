@@ -25,7 +25,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
-import type { Mailer } from '../auth/mail.ts'
+import { escapeHtml, type Mailer } from '../auth/mail.ts'
 
 /** The longest each field may be. The database repeats every one of these as a
  *  CHECK; these exist so that a person who pasted too much gets a sentence they
@@ -263,12 +263,4 @@ export function leadMessage(input: {
     `<code>af-control-plane-backup leads --handle ${escapeHtml(input.id)}</code>.</p>`,
   ].join('')
   return { subject, text: lines.join('\n'), html }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }

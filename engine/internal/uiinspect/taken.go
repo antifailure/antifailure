@@ -27,11 +27,12 @@ func decoded(raw json.RawMessage) (Finding, bool) {
 		return Finding{}, false
 	}
 	var q struct {
-		Ask json.RawMessage `json:"ask"`
+		Ask  json.RawMessage `json:"ask"`
+		Same string          `json:"same"`
 	}
 	_ = json.Unmarshal(raw, &q)
 	f = scrubbed(f)
-	f.Ask = q.Ask
+	f.Ask, f.Same = q.Ask, q.Same
 	return f, true
 }
 

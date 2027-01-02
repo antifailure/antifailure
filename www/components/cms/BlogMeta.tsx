@@ -1,11 +1,8 @@
 "use client";
 
 import { pageContentKey, sitePageSlug } from "@antifailure/website";
+import { formatDate } from "@/components/pages/blog/utils";
 import { useCmsString } from "./CmsProvider";
-
-// Short and fixed to UTC, the way the blog cards print a date ("Aug 29, 2026"),
-// so the server and the browser agree and a post reads the same as its card.
-const formatted = (value: string) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric", timeZone: "UTC" });
 
 /**
  * A post's byline row: who wrote it and its topics on the left, when on the
@@ -27,8 +24,8 @@ export function BlogMeta({ slug, published, updated, tags, summary }: { slug: st
       <span className="ml-1.5 font-normal text-gray-new-50">{topics}</span>
     </span>
     <span className="shrink-0 font-mono text-[13px] leading-none font-medium tracking-extra-tight text-gray-new-50 uppercase">
-      <time dateTime={date}>{formatted(date)}</time>
-      {changed && <span>{" · Updated "}<time dateTime={changed}>{formatted(changed)}</time></span>}
+      <time dateTime={date}>{formatDate(date)}</time>
+      {changed && <span>{" · Updated "}<time dateTime={changed}>{formatDate(changed)}</time></span>}
     </span>
   </div>;
 }

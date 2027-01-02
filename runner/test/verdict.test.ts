@@ -263,3 +263,15 @@ test('ordering 5: a real failure, then the time budget running out during the re
   assert.equal(outcome.verdict, 'fail');
   assert.equal(outcome.cause, 'application-error');
 });
+
+test('a browser or budget problem cannot hide a dialog that stops the build', () => {
+  const dialog = attempt('dialog-blocked');
+  for (const other of [attempt('runner-failure'), attempt('budget-exhausted')]) {
+    for (const attempts of [[dialog, other], [other, dialog]]) {
+      const outcome = classify(attempts);
+      assert.equal(outcome.verdict, 'blocked');
+      assert.equal(outcome.cause, 'dialog-blocked');
+    }
+  }
+  assert.equal(classify([dialog, attempt('application-error')]).verdict, 'fail');
+});

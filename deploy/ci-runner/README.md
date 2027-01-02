@@ -15,7 +15,7 @@ other.
 | --- | --- |
 | Go build and module caches, the npm cache, browsers, all in `/mnt/af-ci/cache` | Docker images and containers, ports, `/tmp`, the checkout |
 
-Twelve runners on 64 cores is a little over the four cores GitHub gives a job.
+Twelve runners on 64 cores have five cores each, one more than GitHub gives a job.
 On 32, two pull requests at once starved each other and tests that watch the
 clock failed. Installing a browser also used to delete the versions it did not
 know, which took one from under a job on another branch, so that is turned off.
@@ -78,6 +78,22 @@ scripts that keep forks out or `af-runner@.service` changed, run
 `install-guard.sh`, which restarts nothing, and then `roll.sh` where `gh` and
 `az` are signed in. It restarts one runner at a time after its job is done, and
 stops a runner that does not refuse a fork.
+
+### A second machine
+
+When many pull requests wait, a second machine with the same label takes half of
+the jobs. Its runners need a name of their own, or they take the names of the
+first one's:
+
+```sh
+./install.sh 12
+gh api -X POST repos/antifailure/antifailure/actions/runners/registration-token \
+  --jq .token | ./register.sh 12 af-ci-2
+./install.sh 12
+```
+
+Give its Azure identity the role Virtual Machine Contributor on itself, so that it
+can turn itself off. CI starts only the first machine, so start this one by hand.
 
 Set the repository variable `AF_CI_MACHINE` to anything but `on` to send every
 run to GitHub's machines.

@@ -500,8 +500,8 @@ func (o *Orchestrator) oldTree(ctx context.Context, from, command string) (tree,
 		err = whyNot("there is no room for the old command")
 	} else if standIns(bin) != nil {
 		err = whyNot("the old command could not be kept away from containers")
-	} else if !onlyDatabaseTools(command) {
-		err = o.copyDependencies(ctx, command, tree)
+	} else {
+		err = o.oldPackages(ctx, from, tree, command, bin)
 	}
 	if err == nil {
 		if why := o.leadsBack(ctx, from, tree, command); why != "" {
@@ -648,17 +648,6 @@ func (o *Orchestrator) leadsBack(ctx context.Context, from, tree, command string
 	}
 	if names(command) {
 		return "the seed command names the folder of this checkout"
-	}
-	if !onlyDatabaseTools(command) {
-		args := []string{"-liE", copiedPackage, from, "--"}
-		for _, name := range strings.Fields("package.json package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml pnpm-workspace.yaml .npmrc bun.lock") {
-			args = append(args, ":(top,glob)**/"+name)
-		}
-		if found, err := o.gitGrep(ctx, args...); err != nil {
-			return "git could not search the version before this change"
-		} else if found != "" {
-			return "a package comes from a folder of this project, and a copy of it can hold code of this change"
-		}
 	}
 	search := []string{"-lF"}
 	for _, r := range roots {

@@ -10,7 +10,7 @@ import {
 } from "@/components/ui";
 import { ApiError, rest, useApi } from "@/lib/api";
 import { may } from "@/lib/roles";
-import { answerLine, countWord, earlierFailures, filtersOf, pageOf, results, states, type Change } from "@/lib/changeshapes";
+import { answerLine, holdLine, countWord, earlierFailures, filtersOf, pageOf, results, states, type Change } from "@/lib/changeshapes";
 import { Download, RecordView } from "./record-view";
 
 const LEDE = "Pull requests ordered by their latest activity.";
@@ -82,13 +82,18 @@ function NoChanges() {
 }
 
 function ChangeRow({ row }: { row: Change }) {
-  const line = answerLine(row.answer, row.result, row.notChecked ?? 0);
+  const line = holdLine(row.approvalHold) ?? answerLine(row.answer, row.result, row.notChecked ?? 0);
   return (
     <Row>
       <Td className="[overflow-wrap:anywhere]">
         <Link className="block py-1 hover:underline focus-visible:underline" href={`/changes/record?id=${encodeURIComponent(row.id)}`}>
           <span className="block font-medium">{row.title}</span>
           <span className="text-muted">{row.repository}#{row.number} · {row.author || "Author unknown"} · {row.state}</span>
+          {row.approvals.filter((a) => a.scope === "current" && a.counts).map((a) => (
+            <span key={`${a.label}:${a.approvedAt}`} className="block text-muted">
+              Approved by {a.label}
+            </span>
+          ))}
           {row.failedEarlier > 0 && <span className="block text-muted">{earlierFailures(row.failedEarlier)}</span>}
           {row.cut && <span className="block text-warn">Some entries were left out.</span>}
         </Link>

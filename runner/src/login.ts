@@ -7,7 +7,7 @@
 // somebody changes a class name and stops working when somebody removes the
 // label a screen reader depends on. That second case is a bug worth failing on.
 
-import { isNetworkChanged, pageLost } from './navigate.ts';
+import { isNetworkChanged, joinURL, pageLost } from './navigate.ts';
 import { sessionSecrets } from './sessionsecrets.ts';
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
@@ -301,7 +301,7 @@ async function openSignIn(
   for (const path of candidates) {
     if (tried.includes(path)) continue;
     tried.push(path);
-    const address = join(baseURL, path);
+    const address = joinURL(baseURL, path);
     await page.goto(address);
     const labelled = page.labelled ? await page.labelled(wanted, PROBE_MS) : await page.has(wanted, PROBE_MS);
     if (!labelled && !(page.labelled && await page.has(wanted, 0))) continue;
@@ -312,7 +312,7 @@ async function openSignIn(
   }
   const best = later.sort((a, b) => a.rank - b.rank)[0];
   if (!best) return { path: null, tried };
-  await page.goto(join(baseURL, best.path));
+  await page.goto(joinURL(baseURL, best.path));
   await page.has(wanted, PROBE_MS);
   return { path: best.path, tried, ...(best.from ? { from: best.from } : {}) };
 }
@@ -449,18 +449,18 @@ export async function signIn(
     };
   }
 
-  options.onForm?.(join(options.baseURL, found.path));
+  options.onForm?.(joinURL(options.baseURL, found.path));
   options.onForm?.(page.url());
   const door = pathOf(page.url());
   // The persona's own path was opened first where it has one, so the page the workflow
   // begins on was not looked at. It can still send us back to the form afterwards.
   const own = persona.signInPath !== undefined;
-  const first = own ? options.signInPath && page.form && join(options.baseURL, options.signInPath) : found.from;
+  const first = own ? options.signInPath && page.form && joinURL(options.baseURL, options.signInPath) : found.from;
   // A workflow that begins on the sign-in page itself may be there to see a sign in
   // refused, so what a refusal looks like there is left to the words.
   // A usual address of a sign in that only leads on to it is that page as well.
   const itself = !!first && (pathOf(first) === door
-    || SIGN_IN_PATHS.some((path) => path !== '/' && pathOf(join(options.baseURL, path)) === pathOf(first)));
+    || SIGN_IN_PATHS.some((path) => path !== '/' && pathOf(joinURL(options.baseURL, path)) === pathOf(first)));
   const start: Start | undefined = !first ? undefined : {
     address: first, seen: !own, tells: !itself,
     door, form: await page.form?.(wanted), text: page.form ? await page.text() : '',
@@ -469,7 +469,7 @@ export async function signIn(
     case 'password':
       return signInWithPassword(page, persona, timeoutMs, start, itself);
     case 'magic_link':
-      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
+      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0, start);
     case 'email_code':
       return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
     case 'sms_code':
@@ -505,7 +505,7 @@ async function signInWithPassword(
 
 async function signInWithLink(
   page: Page, persona: Persona, inbox: InboxSource | undefined,
-  timeoutMs: number, after: number, start?: Start, itself = false,
+  timeoutMs: number, after: number, start?: Start,
 ): Promise<LoginResult> {
   if (!inbox) {
     return {
@@ -1026,9 +1026,4 @@ function refusedWith(persona: Persona, status: number): LoginResult {
 
 function pathname(address: string): string {
   try { return new URL(address).pathname; } catch { return address; }
-}
-
-function join(base: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }

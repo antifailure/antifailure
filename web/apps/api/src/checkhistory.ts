@@ -208,30 +208,36 @@ export function historyOf(runs: readonly CheckRun[]): CheckHistory[] {
   const latest = runs.find((run) => run.state === 'complete' && !run.truncated)
   const out: CheckHistory[] = []
   for (const check of checks.values()) {
-    const marks = runs.map((run) => markOf(run, check, 'goneScope'))
-    const answers = marks.flatMap((mark, at) => (mark === 'gap' ? [] : [{ mark, at }]))
-    // A place nobody could ever read, such as a column of bytes. There is no
-    // problem in it to follow.
-    if (check.kind === 'finding' && answers.length === 0) continue
-    const current = answers[0]?.mark ?? 'gap'
-
+    const strip: Mark[] = []
+    let current: Mark = 'gap'
+    let changed = false
     let failingSince: Since | null = null
-    if (isBad(current)) {
-      const stop = answers.findIndex((a) => !isBad(a.mark))
-      const first = answers[(stop === -1 ? answers.length : stop) - 1]!
-      failingSince = { run: runs[first.at]!.id, orEarlier: stop === -1, mark: first.mark }
+    let firstFailed: Since | null = null
+    // Walk oldest first. A gap belongs in the strip but cannot end a failure
+    // or replace either of the two answers that decide whether it changed.
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const run = runs[i]!
+      const mark = markOf(run, check, 'goneScope')
+      if (i < STRIP_RUNS) strip.push(mark)
+      if (mark === 'gap') continue
+
+      changed = current !== 'gap' && isBad(current) !== isBad(mark)
+      if (!isBad(mark)) {
+        failingSince = null
+      } else if (!failingSince) {
+        failingSince = { run: run.id, orEarlier: current === 'gap', mark }
+        firstFailed ??= { ...failingSince }
+      }
+      current = mark
     }
-    const failed = answers.filter((a) => isBad(a.mark))
-    const oldest = failed[failed.length - 1]
+    if (check.kind === 'finding' && current === 'gap') continue
     out.push({
       check,
       current,
-      strip: marks.slice(0, STRIP_RUNS).reverse(),
+      strip,
       failingSince,
-      firstFailed: oldest
-        ? { run: runs[oldest.at]!.id, orEarlier: oldest.at === answers[answers.length - 1]!.at, mark: oldest.mark }
-        : null,
-      changed: answers.length > 1 && isBad(answers[0]!.mark) !== isBad(answers[1]!.mark),
+      firstFailed,
+      changed,
       absent: check.kind !== 'finding' && latest !== undefined && !latest.checks.has(check.key),
     })
   }

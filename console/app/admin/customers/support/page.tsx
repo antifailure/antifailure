@@ -223,7 +223,7 @@ function OneOrganization({
           {mayReadNotes ? <Button onClick={() => setNoteFor(m)}>Notes</Button> : null}
           {mayStart ? (
             <Button variant="danger" onClick={() => setActAs(m)}>
-              Act as
+              Sign in as
             </Button>
           ) : null}
         </span>
@@ -506,12 +506,13 @@ function ActAs({
   return (
     <Confirm
       open={member !== null}
-      title={member ? `Act as ${accountName(member)}?` : "Act as"}
+      title={member ? `Sign in as ${accountName(member)}?` : "Sign in as a customer"}
       // The organization's own slug typed out, not the word "confirm". Typing
       // "confirm" proves somebody can read a label; typing the slug proves they
       // know which customer they are about to become.
       phrase={org.slug}
-      confirmLabel="Start acting as this account"
+      confirmLabel="Sign in as this customer"
+      cancelLabel="Cancel"
       busy={busy}
       error={error}
       onCancel={() => {
@@ -547,18 +548,19 @@ function ActAs({
       }}
     >
       <p className="text-[13px] leading-6 text-muted">
-        <strong className="font-medium text-ink">What this does:</strong> this browser becomes{" "}
+        <strong className="font-medium text-ink">You’ll be signed in as</strong>{" "}
         <span className="font-mono">{member ? accountName(member) : ""}</span> in{" "}
-        <span className="font-mono">{org.slug}</span>. The operator portal is closed to this session until you stop acting as them.
+        <span className="font-mono">{org.slug}</span>. You can act on their behalf. You won’t be able to use the operator portal in this browser until you end the support session.
       </p>
       <p className="mt-3 text-[13px] leading-6 text-muted">
-        The customer is told. Their audit log records your address and the reason you type
-        below, before the session starts.
+        Before you sign in, we record this request in the operator log and the organization’s audit log.
+        Everyone in this organization, including viewers, can see your email and reason in Audit.
+        Ending access won’t undo your changes or erase the records.
       </p>
       <div className="mt-4 grid gap-4">
         <Field
           label="Reason"
-          hint="At least eight characters. The customer reads this. Include a ticket reference if you have one."
+          hint="Use at least eight characters, not counting spaces at either end. Leave out private ticket details."
         >
           <input
             className={inputClass}
@@ -573,7 +575,7 @@ function ActAs({
             htmlFor="impersonation-minutes"
             className="block text-[12px] font-medium text-muted"
           >
-            How long
+            End access after
           </label>
           <select
             id="impersonation-minutes"
@@ -588,7 +590,7 @@ function ActAs({
             ))}
           </select>
           <span className="mt-1.5 block text-[12px] leading-5 text-dim">
-            It stops on its own at the end. End it yourself as soon as you are finished.
+            Access expires automatically. End the session sooner if you finish early.
           </span>
         </div>
       </div>
@@ -631,8 +633,8 @@ function LiveCard({ state }: { state: ImpersonationState }) {
 
   return (
     <Card
-      title="Inside a customer account right now"
-      note="Every operator who is acting as a customer now."
+      title="Active support sessions"
+      note="See who’s signed in as a customer. Refresh to update the time left."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={2} cols={6} />}>
         {(data) => (
@@ -641,9 +643,9 @@ function LiveCard({ state }: { state: ImpersonationState }) {
             rows={data.live}
             keyOf={(r) => r.sessionId}
             empty={
-              <EmptyList title="Nobody is inside a customer account">
-                To act as a customer, open an organization above and choose a person. You must
-                give a reason, and it lasts minutes.
+              <EmptyList title="No active support sessions">
+                To sign in as a customer, choose an organization and a person above.
+                You’ll need to give a reason and choose a time limit.
               </EmptyList>
             }
           />
@@ -690,8 +692,8 @@ function RecentCard({ state }: { state: ImpersonationState }) {
 
   return (
     <Card
-      title="Every impersonation, past and present"
-      note="From the operator log. Each customer has a copy of theirs in their own audit log."
+      title="Support session history"
+      note="Each organization can see its own sessions in Audit. Access can expire without a sign-out entry."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={3} cols={7} />}>
         {(data) => (
@@ -700,7 +702,7 @@ function RecentCard({ state }: { state: ImpersonationState }) {
             rows={data.recent}
             keyOf={(e) => String(e.seq)}
             empty={
-              <EmptyList title="Nobody has ever acted as a customer here">
+              <EmptyList title="No support sessions recorded">
                 When an operator acts as a customer, it is recorded here and in that customer's
                 audit log.
               </EmptyList>

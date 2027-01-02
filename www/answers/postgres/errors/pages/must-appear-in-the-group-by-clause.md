@@ -1,5 +1,5 @@
 ---
-title: column "orders.id" must appear in the GROUP BY clause or be used in an aggregate function
+title: column "orders.total" must appear in the GROUP BY clause or be used in an aggregate function
 description: One group has many rows, and Postgres does not know which value of the column to show. How to say it, and how to get the newest row per group.
 message: column "%s.%s" must appear in the GROUP BY clause or be used in an aggregate function
 kind: query
@@ -28,6 +28,8 @@ one from the newest order.
 ```sql works
 SELECT customer_id, sum(total), max(ordered_on) FROM orders GROUP BY customer_id ORDER BY customer_id;
 ```
+
+Customer 1 spent 65 across both orders. That is not the amount on the last order.
 
 ## If you want the newest order
 

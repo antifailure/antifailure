@@ -3,7 +3,11 @@ import { runRowFor } from '../src/ingest.ts'
 import type { ApiHarness, Org } from './harness.ts'
 
 /** A running workflow and the token that may upload to it. */
-export async function recordingRun(h: ApiHarness, org: Org) {
+export async function recordingRun(
+  h: ApiHarness,
+  org: Org,
+  bytes = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]),
+) {
   const token = `aft_${randomUUID().replace(/-/g, '')}`
   const run = randomUUID()
   const row = runRowFor(org.orgId, org.envId, run)
@@ -13,7 +17,6 @@ export async function recordingRun(h: ApiHarness, org: Org) {
   await h.admin`INSERT INTO runs (id, org_id, environment_id, kind, state)
     SELECT ${row}, org_id, id, 'workflows', 'running' FROM environments
     WHERE org_id = ${org.orgId} AND env_id = ${org.envId}`
-  const bytes = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4])
   function upload(duringRead?: () => Promise<void>) {
     const body = duringRead ? new ReadableStream<Uint8Array>({
       async pull(controller) {

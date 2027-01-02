@@ -51,6 +51,7 @@ func (r Run) Markdown() string {
 		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
 	}
 
+	b.WriteString(r.appAndDatabase())
 	b.WriteString(r.questionSection())
 	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
@@ -70,6 +71,24 @@ func (r Run) Markdown() string {
 		fmt.Fprintf(&b, ", from database copy %s", codeSpan(r.Golden))
 	}
 	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
+	return b.String()
+}
+
+// A task and a rule belong to the same run, not necessarily to each
+// other. The database is read after all the tasks have finished.
+func (r Run) appAndDatabase() string {
+	tasks, rules := max(r.Declared, len(r.Workflows)), max(r.DeclaredRules, len(r.Invariants)+r.EffectsPassed+r.EffectsFailed+r.EffectsUnknown)
+	if rules == 0 || tasks == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("| Checked | Passed | Failed | No clear answer |\n| --- | --- | --- | --- |\n")
+	row := func(label string, total, passed, failed int) {
+		fmt.Fprintf(&b, "| %s | %d | %d | %d |\n", label, passed, failed, total-passed-failed)
+	}
+	row("App", tasks, len(r.workflowsWith(VerdictPass)), len(r.workflowsWith(VerdictFail)))
+	row("Database", rules, r.invariantsHeld()+r.EffectsPassed, r.InvariantsViolated()+r.EffectsFailed)
+	b.WriteString("\n")
 	return b.String()
 }
 
@@ -148,7 +167,7 @@ func (r Run) problemSection() string {
 	}
 	for _, i := range r.Invariants {
 		if i.Violated() {
-			b.WriteString(violated(i, r.sinceCheck(historyInvariant, i.Name)))
+			b.WriteString(r.violated(i, r.sinceCheck(historyInvariant, i.Name)))
 			fmt.Fprintf(&b, "- See it again: %s\n\n", r.rerun())
 		}
 	}
@@ -171,10 +190,14 @@ const ruleCheckFailed = "check_failed"
 
 // rerun is how to see a problem again when nothing more exact is known.
 func (r Run) rerun() string {
-	if r.Commit == "" {
-		return "run `af ci`."
+	cmd := "`af ci`"
+	if r.ReplayCommand != "" {
+		cmd = codeSpan(r.ReplayCommand)
 	}
-	return fmt.Sprintf("check out %s and run `af ci`.", codeSpan(short(r.Commit)))
+	if r.Commit == "" {
+		return "run " + cmd + "."
+	}
+	return fmt.Sprintf("check out %s and run %s.", codeSpan(short(r.Commit)), cmd)
 }
 
 // gapSection is what was not looked at, kept apart from what failed so the two
@@ -403,8 +426,9 @@ func (r Run) workflowSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
 	b.WriteString("\n")
+	showPassed := r.InvariantsViolated()+r.EffectsFailed > 0
 	for _, w := range r.Workflows {
-		if w.Verdict == VerdictPass || len(w.Steps) == 0 {
+		if len(w.Steps) == 0 || (w.Verdict == VerdictPass && !showPassed) {
 			continue
 		}
 		if read(w.Verdict) == VerdictFail && !cutShort(w.Detail) {
@@ -450,13 +474,15 @@ func traceLine(trace string) string {
 // violated is one invariant that does not hold, with the rows that break it. The
 // rows are the diagnosis, and a reader who has to run the query to get them has
 // been told there is a problem and not what it is.
-func violated(i Invariant, since string) string {
+func (r Run) violated(i Invariant, since string) string {
 	var b strings.Builder
 	if i.TimedOut {
 		// Says how long it was asked for and how often, so a reader can tell a
 		// check that was given a fair chance from one read once and found wrong.
 		fmt.Fprintf(&b, "**Data rule %s does not hold after %s (%d checks).**",
 			codeSpan(i.Name), FormatWait(i.Waited), i.Attempts)
+	} else if r.ReplaySummary != "" {
+		fmt.Fprintf(&b, "**Failed database check:** %s", codeSpan(i.Name))
 	} else {
 		fmt.Fprintf(&b, "**Data rule %s does not hold.**", codeSpan(i.Name))
 	}
@@ -472,7 +498,9 @@ func violated(i Invariant, since string) string {
 		fmt.Fprintf(&b, "The database said: %s\n\n", prose(i.WatchError))
 	}
 	if i.WithheldRows > 0 {
-		b.WriteString(i.RowSummary() + "\n\n")
+		if r.ReplayCommand == "" {
+			b.WriteString(i.RowSummary() + "\n\n")
+		}
 	} else {
 		b.WriteString(evidenceTable(i))
 	}
@@ -502,6 +530,16 @@ func (r Run) invariantSection() string {
 		fmt.Fprintf(&b, "%s of %d held.\n\n", held, len(r.Invariants))
 	}
 	b.WriteString(polledHeldSentences(r.Invariants))
+	if len(r.Workflows) > 0 {
+		for _, i := range r.Invariants {
+			if i.Held && i.Error == "" && !i.Polled() {
+				fmt.Fprintf(&b, "- %s passed.\n", codeSpan(i.Name))
+			}
+		}
+		if r.invariantsHeld() > 0 {
+			b.WriteString("\n")
+		}
+	}
 	return b.String()
 }
 

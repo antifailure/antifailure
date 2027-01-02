@@ -625,7 +625,7 @@ func findCycle(graph map[string][]string) []string {
 	for k := range graph {
 		keys = append(keys, k)
 	}
-	sortStrings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
 		if color[k] == white && visit(k) {
 			return result

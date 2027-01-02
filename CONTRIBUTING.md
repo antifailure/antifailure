@@ -1,16 +1,31 @@
 # Contributing to Antifailure
 
-Thank you for being here. This document is short on ceremony and long on the
-few things that actually matter for a project that touches production data.
+Start with [the repository map](AGENTS.md). Pick the closest of ten common jobs.
+Each gives you a result to aim for, files to edit and tests to run from the repository root.
 
-[AGENTS.md](AGENTS.md) is a map of the repository: the parts, the files that ten common jobs
-touch, and which files are generated. It is written for coding agents and works for people too.
+## How to tell when a change works
+
+1. Before editing, describe one action and what the person should see. Check the
+   current behavior against that expectation. If they differ, save a failing example.
+2. Run the example after the change. Try a case that already worked, too.
+   For instructions, follow them from scratch without relying on private notes.
+3. Write steps that a new contributor can repeat from the pull request alone.
+   Include the command, what actually happened and anything you couldn't verify.
+   A check that never ran is not a pass.
+
+Lead with the effect, not the name of the code. For example, instead of
+“Fixed gap classification,” write “When the database check can't connect,
+the report says it couldn't check the database. It doesn't say the database passed.”
+Keep exact error codes and commands alongside the explanation so readers can search for them.
+
+Reviewers: could you tell what changed and repeat the example without asking
+the author? If not, ask for the missing step or result before approving.
 
 ## How a change ships
 
 1. Push to `main`, or merge a pull request into it.
-2. The one check, CI's blocking lane, must pass on that commit. `just gate` runs the same gates before you push.
-3. The build is published and deployed: it is named `build-<id>`, promoted to latest, and the hosted control plane deploys from the same commit.
+2. The required GitHub check is called `blocking lane`. Run `just gate` before pushing.
+3. Unless publishing is paused, that commit becomes `build-<id>`, the latest release, and the hosted service deploys it.
 4. To pin a build, set `AF_VERSION=build-<id>`. To roll back, pin the previous id from `gh release list --exclude-pre-releases`.
 5. To pause live publishing, add a line starting `hold:` with a reason to `.github/publish-hold.txt`. Remove that line to resume.
 
@@ -20,14 +35,9 @@ touch, and which files are generated. It is written for coding agents and works 
 just gate
 ```
 
-`just gate` is the fast lane, and it is the one that matters before a push. It
-runs every gate that CI's blocking lane runs on a pull request, in the same
-order, with the same tool versions, and it targets a few minutes on a laptop.
-Go's test cache means a package you have not touched costs nothing on a second
-run. It never starts Docker, a browser or the desktop. If it is green locally,
-the blocking lane has nothing new to find. If it is red, it prints which gates
-failed and the last lines of each, and the full output of every gate is under
-`.gate-reports/`.
+Run `just gate` before pushing. It runs the checks below without starting
+Docker, a browser or a desktop app. If a check fails, read the last few lines
+in the terminal or open its full log in `.gate-reports/`.
 
 ```
 just gate-full
@@ -38,8 +48,7 @@ nightly and on demand. Some of its gates need Docker, a database or a browser,
 and the desktop tests drive real applications where they are allowed to. Run it
 when you change something those gates cover, or let the nightly run do it.
 
-What blocks a push is the blocking lane, a CI job named `blocking lane` that runs
-on every push and every pull request. It passes only when all of these pass:
+GitHub runs `blocking lane` on every push and pull request. It requires:
 the engine tests in shards, the same tests run by Antifailure itself, the engine static checks, the engine lint and gate
 tests, the engine live checks, the
 control plane, the runner, www, the check that no credentials are in the tree,
@@ -62,12 +71,9 @@ next green slow-lane run on main closes it with a comment that names that run.
 A red night that arrives while the issue is open is added to it as a comment, so
 there is only ever one.
 
-That promise is checked rather than trusted: `tools/gatecheck` compares the gates
-in the justfile against every workflow that runs on a pull request and fails the
-build when they disagree, because a promise like this rots silently. It also
-checks that the fast lane is a subset of `gate-full`, so `just gate` cannot run
-something the full lane does not. It has already caught two gates CI ran that
-the justfile did not.
+`tools/gatecheck` compares local checks with the GitHub workflows for pull
+requests. It also checks that `just gate-full` includes everything in
+`just gate`. The build fails if the lists disagree.
 
 **When a gate you did not touch goes red, check a clean copy of `main` before
 you look at your own diff.** Three people arrived at this independently in one
@@ -115,8 +121,7 @@ links, both `brew install`.
 it also checks the two things about your clone that CI enforces: that the
 hooks are on and that your commit identity is set.
 
-`af doctor` does the same for a machine that only runs Antifailure rather than
-developing it.
+If you only want to run Antifailure, check your machine with `af doctor`.
 
 ## The license of what you contribute
 
@@ -152,10 +157,53 @@ trailers at the very end of the message: `Written-by: Haiku`,
 drops the whole trailer block by its structure, and nothing refuses a commit
 for leaving them out.
 
-If you use an assistant that appends a footer, turn that off rather than
-stripping it by hand each time. The two shapes it usually takes, a
+Turn off automatic assistant footers. The two common forms, a
 `Co-Authored-By:` trailer and a `Generated with ...` line, are both refused, and
 so is the bare session URL that arrives with no key in front of it.
+
+## Sharing tasks
+
+Agents in one clone and its Git worktrees share a local task list. It lives
+in Git's common directory, not in a commit. For separate clones on the same
+machine, pass the same `--db /absolute/path/to/tasks.sqlite` before each
+command. Use a private local directory outside the checkout. Share only with
+people you trust: names identify owners but are not passwords.
+
+```sh
+python3 tools/tasks.py add orders-1 "Check the receipt total"
+python3 tools/tasks.py list
+python3 tools/tasks.py claim orders-1 ana
+python3 tools/tasks.py update orders-1 ana blocked "Waiting for a sample receipt"
+python3 tools/tasks.py list --since 2
+python3 tools/tasks.py update orders-1 ana done "Receipt matches the order"
+```
+
+Only one claim wins. Use a different name for each agent. Use `working`
+to post progress or `open` to hand the task back with a note. The next
+owner sees that note. Keep each field to one line of at most 240 characters.
+Save the largest `rev` from a list and pass it to `list --since` next time
+to read only changed tasks. Each task appears once, with its latest note.
+
+### Sync a local file
+
+This does not contact Axis. If you have tasks from Axis, first put them
+in this local JSON format, keeping the same ID each time:
+
+```json
+[{"id":"orders-1","title":"Check the receipt total"}]
+```
+
+Run `python3 tools/tasks.py sync tasks.json` with the path to that file.
+New tasks default to open. To edit existing tasks, save the output of
+`python3 tools/tasks.py list` to a private JSON file outside the repo.
+Edit the title, status, owner or note, keep the ID and revision, then
+sync the file back to **the same database**. A revision only has meaning
+there. A blocked or done task needs a note. Open tasks have an empty owner.
+
+Sync prints only the tasks it changed. Repeating the same edits does nothing.
+Missing tasks and omitted fields stay as they were. A stale edit, duplicate
+ID or invalid entry stops the whole import. Read the latest list and apply
+your edits there. Never put secrets or customer data in a task.
 
 ## Branches and pull requests
 
@@ -173,9 +221,7 @@ filled in:
 ### Read the diff, not the message
 
 Review the whole diff of a pull request, including the files the message does
-not mention. No gate catches a commit whose message describes one thing and
-whose diff does another, and it is worth knowing why rather than waiting for
-somebody to build one.
+not mention. Automated checks can't tell whether the description matches the code.
 
 `ff893073` is the case. Its subject and its entire message are about a Postgres
 test port. It also removed 317 lines across twelve unrelated files: a runbook
@@ -219,7 +265,7 @@ what landed. `just merge` checks first and reads back afterwards:
 
 * it requires all twelve of main's required contexts to report the literal word
   `success` on the pull request's exact head sha, and confirms that list
-  against branch protection rather than trusting the copy in its own source;
+  against GitHub's branch protection rules;
 * it reads `mergeStateStatus` and never `mergeable`, which only says whether
   the branch conflicts;
 * one of the twelve is Antifailure's own run on the change, `dogfood / dogfood,
@@ -264,7 +310,7 @@ other side of the boundary: it runs the same argument lists the merge path
 runs, against a real pull request, and reports a name the API does not have or
 a key a real response does not carry. It runs on every pull request in
 `.github/workflows/ci.yml` as "the merge command still fits the API", and it
-names what it could not check rather than passing over it.
+names what it could not check.
 
 ## The changelog
 
@@ -337,18 +383,13 @@ from the subtest names, so it can never drift from what actually runs.
 
 ## Style
 
-Go is `gofmt` and `goimports` clean. `just lint` runs the linter set in
-`.golangci.yml`, which is chosen for signal rather than length: every rule in
-it catches a bug that has actually shipped somewhere, and `unused` in
-particular catches the failure this repository keeps producing, where something
-is declared, documented, and never called, and reads as a working feature.
+Format Go code with `gofmt` and `goimports`. Run `just lint` to check the
+rules in `.golangci.yml`. For example, `unused` catches code that looks
+complete but nothing calls. Check that new features actually run, too.
+TypeScript uses `strict`. Watch for unnecessary uses of `any` in review.
 
-It is not a merge gate yet, and saying so is the point of this sentence. There
-are 31 findings that predate the config, spread across packages several people
-are editing at once, and turning the gate on before they are cleared would fail
-every branch for something none of them did. `gofmt` and `go vet` are gates
-today. If you are clearing findings in a package you own, that is welcome, and
-the gate goes on when the count reaches zero. TypeScript compiles with `strict` on, and that is the only check on it: no linter or formatter runs over TypeScript here, so keeping out `any` is a review convention rather than a gate. Prose in
+Run `just prosecheck` to catch unfamiliar terms in the repository map,
+this guide and the pull request template. Prose in
 comments, docs, commit messages, and user-facing strings does not use em dashes
 or double hyphens as punctuation. Error messages are written in the second
 person, name the thing that failed, and say what to do next.
@@ -362,8 +403,7 @@ api's and runner's TypeScript. A defect in a Go comment or a Terraform comment
 is yours to catch, and the engine carries four `require.NotContains` assertions
 of its own because nothing else checks the strings the CLI prints.
 
-The double hyphen half of the rule cannot be widened past those trees, and that
-is a limit rather than something nobody has got to yet. `--` is the SQL line
+We limit the punctuation check to those folders because `--` is the SQL line
 comment and the POSIX end of options marker, so outside prose it is syntax far
 more often than punctuation: of the 1242 lines outside the gate that match the
 rule, 1120 are SQL comments. An em dash collides with no language here, which

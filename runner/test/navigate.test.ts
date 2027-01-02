@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   NETWORK_CHANGED_RETRIES,
   isNetworkChanged,
+  joinURL,
   retryNetworkChange,
 } from '../src/navigate.ts';
 
@@ -95,4 +96,12 @@ test('retryNetworkChange succeeds on the first try with one call and no pause', 
   assert.equal(value, 'done');
   assert.equal(calls, 1);
   assert.deepEqual(pauses, []);
+});
+
+test('joinURL preserves base paths and absolute web addresses', () => {
+  const base = 'https://example.test/app///';
+  assert.equal(joinURL(base, '///orders?q=a#b'), 'https://example.test/app/orders?q=a#b');
+  assert.equal(joinURL(base, ''), 'https://example.test/app/');
+  assert.equal(joinURL('https://example.test/app', 'orders'), 'https://example.test/app/orders');
+  for (const url of ['http://other.test/p', 'https://other.test/p']) assert.equal(joinURL(base, url), url);
 });

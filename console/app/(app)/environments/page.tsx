@@ -1,6 +1,7 @@
 "use client";
 
 import { wordFor } from "@/lib/tone";
+import { saidWrong } from "@/lib/action-error";
 import { Suspense, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ago, when } from "@/lib/format";
@@ -69,7 +70,6 @@ interface Environment {
   expires_at: string | null;
   repository: string;
 }
-
 
 /** One heading and its value, in the grid the environment's facts are set in. */
 function Fact({ name, children }: { name: string; children: ReactNode }) {
@@ -155,7 +155,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
       setConfirming(false);
       state.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That did not work.");
+      setError(saidWrong(e));
     } finally {
       setBusy(false);
     }
@@ -438,7 +438,7 @@ function Create({ onRequested }: { onRequested: () => void }) {
                   setAsked(`Asked GitHub to run the workflow on ${answer.ref}.`);
                   onRequested();
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "That did not work.");
+                  setError(saidWrong(err));
                 } finally {
                   setBusy(false);
                 }
@@ -527,7 +527,7 @@ function Runtimes() {
       await run();
       state.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That did not work.");
+      setError(saidWrong(e));
     } finally {
       setBusy(null);
     }

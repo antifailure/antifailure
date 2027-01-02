@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { askAll, lookTwice, moved, present, question, same, says, shows, type Ask, type AskRun, type Met, type Origin, type Twice } from '../src/ui/asked.ts';
-import { standing, undone } from '../src/ui/inspect.ts';
+import { undone } from '../src/ui/inspect.ts';
 import { NotOpened } from '../src/ui/limit.ts';
 import { walkAgain } from '../src/ui/walks.ts';
 import { placeOf } from '../src/ui/watch.ts';
 import type { FlowState } from '../src/ui/map.ts';
 import type { UIKind, UIObservation } from '../src/ui/types.ts';
-import { app, ask, check, met, name, o, state } from './ui_asked_app.ts';
+import { check, met, o } from './ui_asked_app.ts';
 
 const asked = (...all: Met[]): Ask => question(all, 'http://127.0.0.1:1', 's')!;
 const there = (a: Ask, ...all: Met[]) => a.sights.every((s) => shows(a, s, all, 's'));

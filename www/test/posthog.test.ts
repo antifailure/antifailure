@@ -72,7 +72,7 @@ function install(options: BrowserOptions = {}) {
       enumerable: true,
     })
 
-  const browser = { previewMounted: false, listeners: new Map<string, Array<() => void>>() }
+  const browser = { previewMounted: false, previewQueries: 0, listeners: new Map<string, Array<() => void>>() }
   const pathname = options.pathname ?? '/'
   const here = { search: '', pathname, href: `${origin}${pathname}`, hostname: 'www.antifailure.dev', origin }
   const navigate = (_data: unknown, _unused: string, destination?: string | URL | null) => {
@@ -83,7 +83,11 @@ function install(options: BrowserOptions = {}) {
   define('location', here)
   define('document', {
     referrer: '', visibilityState: 'visible', addEventListener() {},
-    querySelector: () => browser.previewMounted ? {} : null,
+    querySelector: (selector: string) => {
+      if (selector !== '.af-cms-preview') return null
+      browser.previewQueries++
+      return browser.previewMounted ? {} : null
+    },
   })
   define('window', {
     addEventListener(name: string, callback: () => void) {
@@ -497,6 +501,14 @@ describe('private preview capture boundary', () => {
     const posthog = await load()
     return { browser, beacon, posthog }
   }
+
+  it('checks mounted draft content once before refusing to load on a live URL', async () => {
+    const { posthog, browser } = await ready()
+    browser.previewMounted = true
+    await posthog.startProductAnalytics()
+    assert.equal(vendorLoads, 0)
+    assert.equal(browser.previewQueries, 1)
+  })
 
   it('does not load the vendor on a direct preview entry', async () => {
     const { posthog, beacon } = await ready({ pathname: '/cms-preview/' })

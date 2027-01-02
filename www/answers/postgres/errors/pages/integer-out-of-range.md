@@ -1,6 +1,6 @@
 ---
 title: integer out of range
-description: A result or a new value is bigger than 2147483647, the most that an integer can hold. How to calculate with bigint and when the column has to change.
+description: An integer must be between -2147483648 and 2147483647. Cast before multiplying if the result might not fit.
 message: integer out of range | bigint out of range | smallint out of range
 kind: data
 related: value-is-out-of-range-for-type-integer, numeric-field-overflow, value-out-of-range-overflow

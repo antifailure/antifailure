@@ -117,6 +117,7 @@ class Provider {
   /** Set to drop the connection for customer creation before it reaches
    *  Stripe, which is what an egress policy refusing api.stripe.com does. */
   unreachableCustomers = false
+  afterSubscriptionRead?: () => Promise<void>
   /** Single subscriptions by id, for the read that asks about the one a
    *  completed page created. Separate from the collection on purpose, so a cell
    *  can hold a listing that disagrees with the object. */
@@ -207,7 +208,11 @@ class Provider {
     }
     if (method === 'GET' && url.pathname.startsWith('/v1/subscriptions/')) {
       const held = this.objects.get(url.pathname.split('/').at(-1)!)
-      if (held) return answer(held)
+      if (held) {
+        const snapshot = answer(held)
+        await this.afterSubscriptionRead?.()
+        return snapshot
+      }
     }
     if (method === 'GET' && url.pathname.startsWith('/v1/checkout/sessions/')) {
       const id = url.pathname.split('/').at(-1)!
@@ -370,6 +375,7 @@ describe('one payable checkout per organization', {
   async function freshOrg(label: string): Promise<{ org: Org; owner: SignedIn }> {
     const org = await seedOrg(h.admin, `${label}-${randomUUID().slice(0, 6)}`)
     created.push(org.orgId)
+    provider.afterSubscriptionRead = undefined
     provider.listed = null
     provider.objects.clear()
     provider.sessionReads.clear()
@@ -444,11 +450,12 @@ describe('one payable checkout per organization', {
     type: string,
     object: Record<string, unknown>,
     id = `evt_${randomUUID().replaceAll('-', '')}`,
+    created = Math.floor(h.clock.now().getTime() / 1000),
   ): Promise<void> {
     const body = JSON.stringify({
       id,
       type,
-      created: Math.floor(h.clock.now().getTime() / 1000),
+      created,
       data: { object },
     })
     const timestamp = Math.floor(h.clock.now().getTime() / 1000)
@@ -601,12 +608,13 @@ describe('one payable checkout per organization', {
     assert.deepEqual(await payable(customerId), [])
   })
 
-  it('a creation whose response was lost is adopted rather than repeated', async () => {
+  it('setup recovery: Stripe creates checkout but the response is lost', async () => {
     // Stripe committed and the answer never arrived, so a payable page exists
     // that no row names. The attempt marker in the session's metadata is how it
     // is found again, which is why the recovery needs no assumption about how
     // long an idempotency key lives.
     const { org, owner } = await freshOrg('lost')
+    const mark = provider.creations()
     provider.loseResponse = true
     const lost = await checkout(owner)
     assert.equal(lost.status, 502, `a lost response was not reported: ${JSON.stringify(lost.body)}`)
@@ -621,6 +629,8 @@ describe('one payable checkout per organization', {
     const retry = await checkout(owner)
     assert.equal(retry.status, 200, JSON.stringify(retry.body))
     assert.equal(sessionIdOf(retry.body), orphan[0], 'the retry did not adopt the page already open')
+    assert.equal((await attemptOf(org.orgId))!.stripe_session_id, orphan[0])
+    assert.equal(provider.creations() - mark, 1)
     assert.deepEqual(await payable(customer!.stripe_customer_id), orphan)
   })
 
@@ -716,7 +726,7 @@ describe('one payable checkout per organization', {
   // Paying, and the webhook that says so
   // -------------------------------------------------------------------------
 
-  it('a completed page refuses another purchase even before its webhook arrives', async () => {
+  it('setup recovery: the payment confirmation never arrives', async () => {
     // The buyer is back from Stripe and the delivery carrying the subscription
     // has not landed, so the local tables know nothing. The page itself is the
     // record, and it is asked directly.
@@ -740,15 +750,237 @@ describe('one payable checkout per organization', {
     assert.equal(provider.creations() - mark, 0)
     assert.deepEqual(await payable(customerId), [], 'a payable page was left behind the refusal')
 
+    assert.equal(await planOf(org), 'team')
+
     // AND IT NEVER ARRIVES. A day on, past the twenty four hours a checkout page
     // lives and past every window this route has ever keyed on, the delivery is
-    // still missing and the completed page is still the record. A fresh sign in,
+    // still missing but the subscription is now local. A fresh sign in,
     // because the first one does not last a day.
     h.clock.advance(25 * 60 * 60 * 1000)
     const tomorrow = await checkout(await signInAs(h, org, 'owner', 'tomorrow'))
     assert.equal(tomorrow.status, 412, `a purchase was allowed a day later: ${JSON.stringify(tomorrow.body)}`)
-    assert.match(messageOf(tomorrow.body), /already completed a checkout/)
+    assert.match(messageOf(tomorrow.body), /active subscription/)
+    assert.equal(await planOf(org), 'team')
     assert.equal(provider.creations() - mark, 0)
+    assert.deepEqual(await payable(customerId), [])
+  })
+
+  async function planOf(org: Org) {
+    const [row] = await h.admin`SELECT plan FROM organizations WHERE id = ${org.orgId}`
+    return row!.plan
+  }
+
+  it('Refresh from Stripe recovers one missing subscription before a delayed delivery', async () => {
+    const other = await freshOrg('untouched')
+    const { org, owner, customerId } = await returningBuyer('refresh-paid')
+    const page = sessionIdOf((await checkout(owner)).body)!
+    const mark = provider.creations()
+    const id = 'sub_refresh_paid'
+    const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+    provider.listed = []
+    provider.paid(page, id)
+    provider.objects.set(id, active)
+
+    h.clock.advance(25 * 60 * 60 * 1000)
+    const signedIn = await signInAs(h, org, 'owner', 'returning')
+    const refresh = () => callProcedure(h, signedIn, 'subscriptions.reconcile', 'mutation', {})
+    assert.equal(await planOf(org), 'free')
+    for (const result of await Promise.all([refresh(), refresh()])) assert.equal(result.status, 200)
+    assert.equal(await planOf(org), 'team')
+    const beforeRead = Math.floor(h.clock.now().getTime() / 1000) - 1
+    h.clock.advance(2000)
+    await deliver('customer.subscription.updated', { ...active, status: 'paused' }, undefined, beforeRead)
+    assert.equal(await planOf(org), 'team')
+    await deliver('customer.subscription.created', active, 'evt_delayed')
+    await deliver('customer.subscription.created', active, 'evt_delayed')
+    assert.equal(await planOf(other.org), 'free')
+    assert.equal(await planOf(org), 'team')
+    const rows = await h.admin`SELECT stripe_subscription_id FROM subscriptions WHERE org_id = ${org.orgId}`
+    assert.deepEqual(rows.map((r) => r.stripe_subscription_id), [id])
+    const changes = await h.admin`SELECT name FROM analytics_events
+      WHERE org_surrogate = ${h.analytics.surrogate(org.orgId)} AND name = 'revenue.plan_changed'`
+    assert.equal(changes.length, 1)
+    assert.equal(provider.creations(), mark)
+  })
+
+  for (const path of ['retry', 'refresh'] as const) {
+    it(`${path}: a late incomplete event during the lookup cannot revoke confirmed access`, async () => {
+      const { org, owner, customerId } = await returningBuyer('delayed-payment')
+      const page = sessionIdOf((await checkout(owner)).body)!
+      const id = `sub_${randomUUID()}`
+      const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+      provider.listed = []
+      provider.paid(page, id)
+      provider.objects.set(id, active)
+      const incompleteAt = Math.floor(h.clock.now().getTime() / 1000) + 1
+      provider.afterSubscriptionRead = async () => { h.clock.advance(3000) }
+      if (path === 'retry') assert.equal((await checkout(owner)).status, 412)
+      else assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+      assert.equal(await planOf(org), 'team')
+      await deliver('customer.subscription.created', { ...active, status: 'incomplete' }, undefined, incompleteAt)
+      assert.equal(await planOf(org), 'team')
+    })
+
+    it(`${path}: rechecks a delayed upgrade without trusting an older notice or a racing read`, async () => {
+      const { org, owner, customerId } = await returningBuyer('late-upgrade')
+      const page = sessionIdOf((await checkout(owner)).body)!
+      const mark = provider.creations()
+      const id = `sub_${randomUUID()}`
+      const team = subscriptionObject({ id, customer: customerId, status: 'active' })
+      const upgrade = { ...team, items: { data: [{ price: { id: 'price_enterprise_afmock' } }] } }
+      provider.listed = []
+      provider.paid(page, id)
+      provider.objects.set(id, team)
+      const at = Math.floor(h.clock.now().getTime() / 1000) + 1
+      provider.afterSubscriptionRead = async () => {
+        h.clock.advance(3000)
+        provider.afterSubscriptionRead = undefined
+      }
+      if (path === 'retry') assert.equal((await checkout(owner)).status, 412)
+      else assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+      assert.equal(await planOf(org), 'team')
+      const update = (object: Record<string, unknown>) =>
+        deliver('customer.subscription.updated', object, undefined, at)
+      provider.objects.delete(id)
+      await update(upgrade)
+      assert.equal(await planOf(org), 'team')
+      for (const invalid of [team, { ...upgrade, customer: 'cus_other' }, { ...upgrade, id: 'sub_wrong' }]) {
+        provider.objects.set(id, invalid)
+        await update(upgrade)
+        assert.equal(await planOf(org), 'team')
+      }
+      provider.objects.set(id, upgrade)
+      await update(upgrade)
+      assert.equal(await planOf(org), 'enterprise')
+      const scheduled = { ...upgrade, cancel_at_period_end: true }
+      const cancellationPending = async () => {
+        const [row] = await h.admin`SELECT cancel_at_period_end FROM subscriptions
+          WHERE org_id = ${org.orgId} AND stripe_subscription_id = ${id}`
+        return row?.cancel_at_period_end
+      }
+      provider.objects.set(id, scheduled)
+      await update(scheduled)
+      assert.equal(await cancellationPending(), true)
+      await update(upgrade)
+      assert.equal(await cancellationPending(), true)
+      provider.objects.set(id, upgrade)
+      await update(upgrade)
+      assert.equal(await cancellationPending(), false)
+      await update({ ...team, status: 'paused' })
+      assert.equal(await planOf(org), 'enterprise')
+      provider.objects.set(id, team)
+      provider.afterSubscriptionRead = async () => {
+        await deliver('customer.subscription.deleted', { ...team, status: 'canceled' })
+      }
+      await update(team)
+      assert.equal(await planOf(org), 'free')
+      assert.equal(provider.creations(), mark)
+    })
+
+    for (const timing of ['during read', 'after write', 'same second'] as const) {
+      it(`${path}: cancellation during recovery wins when delivered ${timing}`, async () => {
+        const { org, owner, customerId } = await returningBuyer('cancel-race')
+        const page = sessionIdOf((await checkout(owner)).body)!
+        const mark = provider.creations()
+        const id = `sub_${randomUUID()}`
+        const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+        const canceled = { ...active, status: 'canceled' }
+        provider.listed = []
+        provider.paid(page, id)
+        provider.objects.set(id, active)
+        let canceledAt = 0
+        const notify = () => deliver('customer.subscription.deleted', canceled, undefined, canceledAt)
+        provider.afterSubscriptionRead = async () => {
+          if (timing !== 'same second') h.clock.advance(2000)
+          canceledAt = Math.floor(h.clock.now().getTime() / 1000)
+          provider.objects.set(id, canceled)
+          if (timing === 'during read') await notify()
+          h.clock.advance(2000)
+        }
+        if (path === 'retry') assert.equal((await checkout(owner)).status, 412)
+        else assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+        assert.ok(canceledAt)
+        if (timing !== 'during read') {
+          assert.equal(await planOf(org), 'team')
+          await notify()
+        }
+        assert.equal(await planOf(org), 'free')
+        await deliver('customer.subscription.created', active, undefined, canceledAt - 1)
+        assert.equal(await planOf(org), 'free')
+        assert.equal(provider.creations(), mark)
+      })
+    }
+  }
+
+  it('late events for the old checkout cannot replace a newer active subscription', async () => {
+    const { org, owner, customerId } = await returningBuyer('replacement')
+    const page = sessionIdOf((await checkout(owner)).body)!
+    const id = 'sub_old_checkout'
+    const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+    const earlier = Math.floor(h.clock.now().getTime() / 1000)
+    provider.listed = []
+    provider.paid(page, id)
+    provider.objects.set(id, active)
+    assert.equal((await checkout(owner)).status, 412)
+    h.clock.advance(5000)
+    const replacement = {
+      ...active, id: 'sub_replacement', created: earlier + 5,
+      items: { data: [{ price: { id: 'price_enterprise_afmock' } }] },
+    }
+    await deliver('customer.subscription.created', replacement)
+    assert.equal(await planOf(org), 'enterprise')
+    await deliver('customer.subscription.deleted', { ...active, status: 'canceled' }, undefined, earlier + 1)
+    await deliver('customer.subscription.created', active, undefined, earlier)
+    await deliver('customer.subscription.updated', { ...replacement, status: 'paused' }, undefined, earlier + 3)
+    assert.equal(await planOf(org), 'enterprise')
+  })
+
+  it('a stale checkout read cannot restore a subscription already canceled by webhook', async () => {
+    const { org, owner, customerId } = await returningBuyer('cancel-before-refresh')
+    const page = sessionIdOf((await checkout(owner)).body)!
+    const id = 'sub_canceled_before_refresh'
+    provider.paid(page, id)
+    provider.listed = []
+    provider.objects.set(id, subscriptionObject({ id, customer: customerId, status: 'active' }))
+    await deliver('customer.subscription.deleted', subscriptionObject({
+      id, customer: customerId, status: 'canceled',
+    }))
+    h.clock.advance(2000)
+    assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+    assert.equal(await planOf(org), 'free')
+    const [row] = await h.admin`SELECT status FROM subscriptions WHERE org_id = ${org.orgId}`
+    assert.equal(row!.status, 'canceled')
+    // A later refresh may still see the old active snapshot in the listing.
+    provider.listed = [provider.objects.get(id)!]
+    assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+    assert.equal(await planOf(org), 'free')
+  })
+
+  it('a completed checkout alone or a mismatched subscription never grants access', async () => {
+    const { org, owner, customerId } = await returningBuyer('unconfirmed')
+    const page = sessionIdOf((await checkout(owner)).body)!
+    const mark = provider.creations()
+    const id = 'sub_unconfirmed'
+    provider.listed = []
+    const refresh = () => callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})
+    provider.paid(page, null)
+    assert.equal((await refresh()).status, 200)
+    assert.equal(await planOf(org), 'free')
+    provider.paid(page, id)
+    assert.equal((await refresh()).status, 200)
+    assert.equal(await planOf(org), 'free')
+    const active = subscriptionObject({ id, customer: customerId, status: 'active' })
+    for (const change of [
+      { customer: 'cus_other' }, { id: 'sub_other' }, { status: 'incomplete' },
+      { status: 'paused' }, { items: { data: [] } },
+      { items: { data: [{ price: { id: 'price_enterprise_afmock' } }] } },
+    ]) {
+      provider.objects.set(id, { ...active, ...change })
+      assert.equal((await refresh()).status, 200)
+      assert.equal((await checkout(owner)).status, 412)
+      assert.equal(await planOf(org), 'free')
+    }
+    assert.equal(provider.creations(), mark)
   })
 
   it('a subscription webhook arriving after a second press leaves one page and one purchase', async () => {

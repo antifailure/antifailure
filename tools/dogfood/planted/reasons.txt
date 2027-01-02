@@ -18,7 +18,7 @@ engine-dead-run-passes TestChecks_DeclaredIsTheGate
 engine-audit-reaches-no-sink AuditSink.*NOT CONSULTED
 engine-golden-is-cut-short TestLocalStore/an_upload_that_breaks_off_is_refused
 engine-copy-opens-a-closed-function TestRequiredGrants_ReadsEveryShape
-engine-events-read-while-written race detected during execution of test
+engine-events-read-while-written race detected during execution of test|TestBus_ConcurrentEmittersAreSafe
 engine-half-built-copy-stays af-candidate-[0-9]+ candidate
 enterprise-one-masked-column-is-enough TestAWildcardRequirementIsNotSatisfiedByMaskingOneOfTheColumnsItNames
 enterprise-old-approval-still-counts keeps approvals given after an amendment

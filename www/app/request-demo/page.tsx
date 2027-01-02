@@ -64,9 +64,9 @@ export default function RequestDemoPage() {
       <div className="hm in">
         <section className="demo">
           <div className="demo-words">
-            <h1>See it catch a bug in your app.</h1>
+            <h1>See Antifailure test your change.</h1>
             <p className="lead">
-              Bring a recent code change. We try it on a copy of your app, and you watch what breaks.
+              Bring a recent code change. We’ll test it together on a copy of your app.
             </p>
             <ol>
               <li>
@@ -76,7 +76,7 @@ export default function RequestDemoPage() {
                 <b>We find a time.</b> You talk to the person who builds Antifailure.
               </li>
               <li>
-                <b>We run it with you.</b> You leave knowing what it would catch for your team.
+                <b>Review the results.</b> See which checks passed, failed or could not finish.
               </li>
             </ol>
           </div>

@@ -1,5 +1,5 @@
 import {
-  resolveOrder, stableStringify, type WebsiteDocument, type WebsiteManifest,
+  resolveOrder, type WebsiteDocument, type WebsiteManifest,
   type CustomSectionKind, type CustomSectionGroup, type SectionDefinition, type FieldValue,
 } from "@antifailure/website";
 
@@ -135,5 +135,3 @@ export function resetSection(document: WebsiteDocument, sectionId: string, manif
   }
   return { ...document, fields, styles, collections, sections: { ...document.sections, hidden: document.sections.hidden.filter((id) => id !== sectionId) } };
 }
-
-export function changedDocument(a: WebsiteDocument, b: WebsiteDocument): boolean { return stableStringify(a) !== stableStringify(b); }

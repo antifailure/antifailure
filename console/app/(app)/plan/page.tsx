@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { mutate, query, useApi } from "@/lib/api";
 import { when } from "@/lib/format";
 import { currentSubscription, planPriceNote } from "@/lib/subscription";
@@ -228,7 +229,7 @@ function Billing() {
       await action();
       state.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That did not work.");
+      setError(saidWrong(e));
     } finally {
       setBusy(null);
     }
@@ -774,6 +775,7 @@ function label(key: string): string {
     perDayHours: "App copy time per day",
     seats: "Seats",
     apiRateMultiplier: "API rate",
+    merge_rule: "Approval before merge",
     change_record: "Change records",
     // The capabilities, which are entitlements the same way a limit is and
     // read as raw keys without these. A table of named limits with "sso" in

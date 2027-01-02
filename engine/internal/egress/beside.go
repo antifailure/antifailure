@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,6 +67,11 @@ func Findings(e *report.Egress, p report.Policy, b *Beside) []report.Finding {
 
 	var out []report.Finding
 	rest := *e
+	// That the pages saw a host on the base branch excuses it only where the calls could
+	// not be compared, and never one that was let out here.
+	rest.SurprisesBefore = slices.DeleteFunc(slices.Clone(e.SurprisesBefore), func(h string) bool {
+		return !slices.Contains(quiet, h) || letOut[hostKey(h)]
+	})
 	if rest.Surprises = stays; len(stays) > 0 {
 		f = Finding(&rest, p)
 		f.FromPage = true
@@ -89,6 +95,8 @@ func Findings(e *report.Egress, p report.Policy, b *Beside) []report.Finding {
 		rest.BrowserSurprises = nil
 	}
 	if rest.Surprises = before; len(before) > 0 {
+		// The calls themselves were compared, which says more than that the host was seen.
+		rest.SurprisesBefore = nil
 		f = Finding(&rest, p)
 		f.FromPage, f.Level = true, report.LevelWarn
 		f.Title = strings.TrimSuffix(f.Title, ".") + ", as it does on the base branch."

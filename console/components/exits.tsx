@@ -25,6 +25,7 @@
  */
 
 import { useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { mutate, query, useApi } from "@/lib/api";
 import {
   Badge,
@@ -100,10 +101,6 @@ export interface SessionRow {
   revokedAt: string | null;
   expired: boolean;
   isYou: boolean;
-}
-
-export function saidWrong(err: unknown): string {
-  return err instanceof Error ? err.message : "That did not work.";
 }
 
 /** One outcome line beside a control. Never a raw status code, never silence. */

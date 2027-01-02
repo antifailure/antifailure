@@ -56,6 +56,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 	"gopkg.in/yaml.v3"
 )
 
@@ -140,7 +141,7 @@ func run(root string, out *os.File) error {
 				// known from the block alone, so this passes rather than
 				// guessing at a parent and reporting the guess.
 			case foreign:
-				for _, key := range sortedKeys(mapping) {
+				for _, key := range mapkeys.Sorted(mapping) {
 					if anywhere[key] {
 						continue
 					}
@@ -343,7 +344,7 @@ func walk(value any, node, root map[string]any, path string, report func(string)
 	switch v := value.(type) {
 	case map[string]any:
 		all := branches(node, root)
-		for _, key := range sortedKeys(v) {
+		for _, key := range mapkeys.Sorted(v) {
 			child, allowed := propertyFor(all, key)
 			if !allowed {
 				report(fmt.Sprintf("%s is not a key the manifest has", join(path, key)))
@@ -457,15 +458,6 @@ func propertyFor(all []map[string]any, key string) (map[string]any, bool) {
 		}
 	}
 	return nil, permissive
-}
-
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func join(path, key string) string {

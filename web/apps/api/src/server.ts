@@ -29,7 +29,6 @@ import { trpcServer } from '@hono/trpc-server'
 import type { Pool, AdminPool } from '@antifailure/db'
 import {
   ADMIN_CSRF_HEADER,
-  ADMIN_SESSION_COOKIE,
   AdminSignInError,
   adminCsrfMatches,
   adminCsrfTokenFor,
@@ -119,7 +118,7 @@ import {
 import { readHeldExport } from './enterprise/deletion.ts'
 import { mountConsole } from './console/index.ts'
 import type { ConsoleBuild } from './console/static.ts'
-import { MissingSealingKeyError, PROVIDERS, type Keyring, type Provider } from './providers/seal.ts'
+import { PROVIDERS, type Keyring, type Provider } from './providers/seal.ts'
 import { verifySignature } from './github/app.ts'
 import { forward, ProxyError } from './providers/proxy.ts'
 import { PricingError, type Price } from './providers/pricing.ts'
@@ -141,6 +140,7 @@ import {
   type LifecycleDeps,
 } from './github/lifecycle.ts'
 import type { RepositoryApi } from './github/api.ts'
+export type { Pushers } from './github/api.ts'
 import {
   ActionsKeys,
   CALLBACK_AUDIENCE,
@@ -165,7 +165,7 @@ import {
   setBudget,
 } from './providers/store.ts'
 import { openApiDocument } from './openapi.ts'
-import { createAnalytics, type Analytics } from './analytics/record.ts'
+import { createAnalytics } from './analytics/record.ts'
 import { beaconCors, siteBeacon } from './analytics/beacon.ts'
 import {
   POSTHOG_MOUNT,
@@ -1165,7 +1165,7 @@ export function createServer(options: ServerOptions) {
       const refused = await refusedFor({ orgId, userId, role, permission }, plan, hostedRequiredPlan)
       if (refused === 'plan') return refuse(402, HOSTED_ACCESS_MESSAGE)
       if (refused) return refuse(403, `This needs the ${permission} permission, which your role does not have.`)
-      return handler(c, { sessionId, userId, label, orgId, role, plan })
+      return handler(c, { sessionId, userId, label, orgId, role, plan, impersonating: !!session.impersonation }, lifecycleDeps())
     })
   }
 
@@ -3141,7 +3141,7 @@ export function createServer(options: ServerOptions) {
     // claim on a Stripe event is its billing_events row, written in the same
     // transaction as the work, so a failure rolls it back with the rest and
     // the retry is handled as though it were the first attempt.
-    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
+    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics, billing.client)
     return c.json(outcome, 200)
   })
 
@@ -4075,6 +4075,8 @@ export {
   registeredExtensions,
   extensionRoutes,
   clearExtensions,
+  setMergeRule,
+  type MergeRule,
   setSignInPolicy,
   hasSignInPolicy,
   decideSignIn,
@@ -4087,6 +4089,8 @@ export {
   type RouteCaller,
   type ExtensionMethod,
 } from './extensions.ts'
+
+export { recheckCommit, republishCurrent, type LifecycleDeps } from './github/lifecycle.ts'
 
 export { type EndpointLimit, type LimitKey } from './limits.ts'
 

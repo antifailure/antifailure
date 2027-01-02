@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
+import { run } from '../src/execute.ts';
 import {
-  explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
+  Explorer, explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
   type Goal, type Kind, type Move, type Surface,
 } from '../src/explore.ts';
 import type { Snapshot } from '../src/workflow.ts';
@@ -926,7 +927,40 @@ test('the browser half never reads an outside page, so its text is not kept as e
   assert.ok(read.length > 0 && read.every((u) => u.startsWith(BASE)), read.join(' '));
   assert.deepEqual(x!.visited, ['/']);
   assert.ok(x!.missing.some((m) => m.includes(' leads to github.com, which is not part of ')), x!.missing.join(' | '));
-  assert.match(x!.outcome.detail, /did not judge whether the goal was reached/);
+  assert.match(x!.outcome.detail, /did not confirm the goal/);
+});
+
+test('a completed exploration is not a receipt check', async () => {
+  const action = 'Apply coupon';
+  const expected = 'Total: 18';
+  for (const receipt of [expected, 'Total: 20']) {
+    const pages = {
+      start: { url: `${BASE}/`, controls: [action], transitions: { [action]: 'receipt' } },
+      receipt: { url: `${BASE}/receipt`, text: receipt },
+    };
+    const job = {
+      baseURL: BASE, artifacts: '/nowhere', personas: [],
+      open: async () => new SiteSession({ pages }).asSession(),
+    };
+    const [visit] = await explore({
+      ...job, goals: [goal({ goal: expected, focus: action })],
+    });
+    assert.ok(visit);
+    assert.ok(visit.visited.includes('/receipt'));
+    assert.equal(visit.outcome.verdict, 'pass');
+    assert.equal(visit.outcome.cause, 'explored');
+    assert.equal(visit.reached, receipt === expected);
+    assert.match(visit.outcome.detail, receipt === expected
+      ? /matched the goal/ : /did not confirm the goal/);
+    assert.match(visit.outcome.detail, /A pass means exploration finished/);
+
+    const [check] = await run({
+      ...job, attempts: 1,
+      workflows: [{ name: 'discount', description: action, expect: [`"${expected}"`] }],
+    });
+    assert.equal(check?.outcome.verdict, receipt === expected ? 'pass' : 'fail');
+    assert.equal(check?.outcome.cause, receipt === expected ? 'succeeded' : 'expectation-not-met');
+  }
 });
 
 test('a focus decides which control is pressed first', async () => {
@@ -1088,4 +1122,27 @@ test('an exploration does not reach a different order count', async () => {
   assert.match(note ?? '', /Seen on no page: 3\.$/); assert.deepEqual(more, []);
   assert.match(goalNote((await shows('Show 30 orders and 3.5 stars')).missing)[0] ?? '', /Seen on no page: 3\.$/);
   assert.equal((await shows('Show 3 orders')).reached, true);
+});
+
+test('revisits keep the first visit order and offer each control once', async () => {
+  const explorer = new Explorer(goal());
+  const site = new Site({
+    '/': { title: 'Home', text: '', controls: ['First', 'First'] },
+    '/other': { title: 'Other', text: '', controls: ['Other'] },
+    '/empty': { title: 'Empty', text: '' },
+  }, new FakeClock());
+  const home = await site.snapshot();
+  explorer.observe(home, 1);
+  await site.goto('/other');
+  explorer.observe(await site.snapshot(), 2);
+  const again = { ...home, controls: ['Second'] };
+  explorer.observe(again, 3);
+  await site.goto('/empty');
+  const empty = await site.snapshot();
+  explorer.observe(empty, 4);
+  assert.deepEqual(explorer.visited, ['/', '/other', '/empty']);
+  assert.deepEqual(explorer.decide(empty, 4), { kind: 'goto', url: '/' });
+  const moves = [explorer.decide(again, 5), explorer.decide(again, 6)];
+  assert.deepEqual(moves.map((m) => m?.kind === 'click' && m.control).sort(), ['First', 'Second']);
+  assert.deepEqual(explorer.decide(again, 7), { kind: 'goto', url: '/other' });
 });

@@ -12,6 +12,14 @@
 // So this is an interface with two implementations and no third: one that
 // speaks to the API, and one that keeps what it was given, for tests.
 
+export function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
 export interface Message {
   readonly to: string
   readonly subject: string

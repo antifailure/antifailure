@@ -19,16 +19,13 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import postgres from 'postgres'
-import { sql } from '@antifailure/db'
+import { randomUUID } from 'node:crypto'
 import { adminRouter } from '../src/admin/router.ts'
 import { declaredAdminPermissions } from '../src/trpc.ts'
 import { ADMIN_PERMISSIONS } from '../src/admin/permissions.ts'
-import { hashPassword } from '../src/admin/session.ts'
 import type { AdminContext } from '../src/admin/trpc.ts'
 import type { AdminRole } from '../src/admin/permissions.ts'
-import { adminUrl, available, dropOrg, seedOrg, startApi, stripeAgainstMockPack, type ApiHarness, type Org } from './harness.ts'
+import { available, dropOrg, seedOrg, startApi, stripeAgainstMockPack, type ApiHarness, type Org } from './harness.ts'
 
 
 /** Asked once, at module scope, rather than inside each describe.

@@ -2002,7 +2002,7 @@ describe('checkout asks Stripe before it opens a session', {
   }
 
   it('an active subscription Stripe holds and this database does not: refused, named, and written down', async () => {
-    const { org, customerId, owner } = await returningBuyer('guard-active', (customerId) => [
+    const { org, owner } = await returningBuyer('guard-active', (customerId) => [
       subscriptionObject({ id: 'sub_guard_active', customer: customerId, status: 'active' }),
     ])
     const mark = posted.length
@@ -2026,7 +2026,7 @@ describe('checkout asks Stripe before it opens a session', {
   })
 
   it('a trialing subscription refuses too', async () => {
-    const { customerId, owner } = await returningBuyer('guard-trial', (customerId) => [
+    const { owner } = await returningBuyer('guard-trial', (customerId) => [
       subscriptionObject({ id: 'sub_guard_trial', customer: customerId, status: 'trialing' }),
     ])
     const mark = posted.length
@@ -2037,7 +2037,7 @@ describe('checkout asks Stripe before it opens a session', {
   })
 
   it('a past_due subscription refuses and sends the buyer to the card, not to a second plan', async () => {
-    const { customerId, owner } = await returningBuyer('guard-pastdue', (customerId) => [
+    const { owner } = await returningBuyer('guard-pastdue', (customerId) => [
       subscriptionObject({ id: 'sub_guard_pastdue', customer: customerId, status: 'past_due' }),
     ])
     const mark = posted.length
@@ -2048,7 +2048,7 @@ describe('checkout asks Stripe before it opens a session', {
   })
 
   it('an unpaid subscription refuses', async () => {
-    const { customerId, owner } = await returningBuyer('guard-unpaid', (customerId) => [
+    const { owner } = await returningBuyer('guard-unpaid', (customerId) => [
       subscriptionObject({ id: 'sub_guard_unpaid', customer: customerId, status: 'unpaid' }),
     ])
     const mark = posted.length
@@ -2060,7 +2060,7 @@ describe('checkout asks Stripe before it opens a session', {
 
   it('an incomplete subscription from ten minutes ago is a checkout still being confirmed', async () => {
     const tenMinutesAgo = Math.floor((h.clock.now().getTime() - 10 * 60 * 1000) / 1000)
-    const { customerId, owner } = await returningBuyer('guard-inflight', (customerId) => [
+    const { owner } = await returningBuyer('guard-inflight', (customerId) => [
       subscriptionObject({
         id: 'sub_guard_inflight', customer: customerId, status: 'incomplete', created: tenMinutesAgo,
       }),
@@ -2074,7 +2074,7 @@ describe('checkout asks Stripe before it opens a session', {
 
   it('an incomplete subscription from two hours ago was abandoned, and the buyer may try again', async () => {
     const twoHoursAgo = Math.floor((h.clock.now().getTime() - 2 * 60 * 60 * 1000) / 1000)
-    const { customerId, owner } = await returningBuyer('guard-stale', (customerId) => [
+    const { owner } = await returningBuyer('guard-stale', (customerId) => [
       subscriptionObject({
         id: 'sub_guard_stale', customer: customerId, status: 'incomplete', created: twoHoursAgo,
       }),
@@ -2086,7 +2086,7 @@ describe('checkout asks Stripe before it opens a session', {
   })
 
   it('a canceled subscription lets the organization buy again', async () => {
-    const { customerId, owner } = await returningBuyer('guard-canceled', (customerId) => [
+    const { owner } = await returningBuyer('guard-canceled', (customerId) => [
       subscriptionObject({
         id: 'sub_guard_canceled', customer: customerId, status: 'canceled', canceledAt: 1767225600,
       }),
@@ -2098,7 +2098,7 @@ describe('checkout asks Stripe before it opens a session', {
   })
 
   it('no subscription at Stripe: the ordinary first purchase proceeds', async () => {
-    const { owner } = await returningBuyer('guard-none', (customerId) => [])
+    const { owner } = await returningBuyer('guard-none', () => [])
     const mark = posted.length
     const { status, body } = await callProcedure(h, owner, 'subscriptions.checkout', 'mutation', buy)
     assert.equal(status, 200, JSON.stringify(body))
@@ -2125,7 +2125,7 @@ describe('checkout asks Stripe before it opens a session', {
     // owners a payable page each. What has to be true is about pages rather
     // than keys: however many times Subscribe is pressed and however far apart,
     // this organization has one page that can take a card.
-    const { org, owner } = await returningBuyer('guard-key', (customerId) => [])
+    const { org, owner } = await returningBuyer('guard-key', () => [])
     const mark = posted.length
     const first = await callProcedure(h, owner, 'subscriptions.checkout', 'mutation', buy)
     assert.equal(first.status, 200, JSON.stringify(first.body))

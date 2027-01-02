@@ -181,15 +181,6 @@ export interface SetupDeps {
   holder?: string
 }
 
-export type SetupState =
-  | 'queued'
-  | 'leased'
-  | 'opened'
-  | 'present'
-  | 'needs_permission'
-  | 'failed'
-  | 'skipped'
-
 // ---------------------------------------------------------------------------
 // Enqueueing, from the webhook
 // ---------------------------------------------------------------------------

@@ -72,3 +72,9 @@ export async function retryNetworkChange<T>(
     }
   }
 }
+
+/** Keep the application's base path even when the route starts with a slash. */
+export function joinURL(base: string, path: string): string {
+  if (/^https?:\/\//.test(path)) return path;
+  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
+}

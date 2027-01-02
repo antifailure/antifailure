@@ -20,6 +20,7 @@
 // does not ask whether the name looks like a scratch database, because a name
 // is a claim; it asks the database what it contains.
 
+import { flag } from './operator-input.ts'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import postgres from 'postgres'
@@ -36,17 +37,6 @@ rows, so that a drill run against it has two tenants to keep apart.
 It refuses a database with anything in its public schema. Exit codes: 0 ready,
 1 the work failed, 2 the arguments are wrong or the database is not empty.`)
   process.exit(2)
-}
-
-function flag(argv: string[], name: string): string | undefined {
-  const i = argv.indexOf(`--${name}`)
-  if (i === -1) return undefined
-  const value = argv[i + 1]
-  if (value === undefined || value.startsWith('--')) {
-    console.error(`--${name} needs a value.`)
-    process.exit(2)
-  }
-  return value
 }
 
 /**

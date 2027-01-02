@@ -84,8 +84,10 @@ describe('the entitlement catalogue', () => {
 
   it('change history starts on Team', () => {
     for (const plan of ['free', 'team', 'enterprise']) {
+      assert.equal(applyOverrides(plan, []).boolean('merge_rule'), plan !== 'free')
       assert.equal(applyOverrides(plan, []).boolean('change_record'), plan !== 'free')
     }
+    assert.equal(ENTITLEMENTS.merge_rule?.enforcedInTheEditionThatHasIt, true)
     assert.equal(ENTITLEMENTS.change_record?.enforcedInTheEditionThatHasIt, true)
   })
 
@@ -109,12 +111,8 @@ describe('the entitlement catalogue', () => {
       )
     }
     assert.ok(
-      seen >= 4,
-      `only ${seen} entitlements are marked as living in another edition, and single sign-on, ` +
-        `SCIM, the audit stream and custom roles are all of them. Custom roles joined on ` +
-        `2026-09-11, when the enterprise edition gained somewhere to store a model and an ` +
-        `installed resolver that asks this entitlement. A count that has dropped means one ` +
-        `stopped being enforced rather than that it moved.`,
+      seen >= 6,
+      `Expected change records, merge approvals, single sign-on, SCIM, audit streaming and custom roles. Found ${seen}.`,
     )
   })
 

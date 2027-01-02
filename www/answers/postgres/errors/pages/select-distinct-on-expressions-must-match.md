@@ -19,14 +19,13 @@ The newest order of each customer, newest first:
 SELECT DISTINCT ON (customer) * FROM orders ORDER BY ordered_on DESC;
 ```
 
-There are two orders in this wish. One decides which row stays, the other how the list looks. `ORDER BY` next to
-`DISTINCT ON` is for the first one:
+First choose which order to keep for each customer. Sort by customer, then by date with the newest first:
 
 ```sql works
 SELECT DISTINCT ON (customer) * FROM orders ORDER BY customer, ordered_on DESC;
 ```
 
-And the second one goes outside:
+Ada comes first by name, but Alan placed the most recent order. Sort the remaining rows by date in the outer query:
 
 ```sql works
 SELECT * FROM (

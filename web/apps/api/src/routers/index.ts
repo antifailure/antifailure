@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
+import { asIso } from '../dates.ts'
 import { verifyAuditChain, type Db } from '@antifailure/db'
 import {
   baseFor, comparisonOf, describeRun, findCheckRun, historyOf, isBad, leftOutRuns, recentCheckRuns,
@@ -1742,10 +1743,6 @@ function asNumber(value: string | number | null | undefined): number | string | 
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed)) return value
   return parsed
-}
-
-function asIso(v: Date | string): string {
-  return (v instanceof Date ? v : new Date(v)).toISOString()
 }
 
 type MemberRow = {

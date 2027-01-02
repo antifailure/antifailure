@@ -7,7 +7,7 @@
 // case. main.ts is the process; this is the decision, and the decision is what
 // is worth proving.
 
-import { registerExtension, setPermissionResolver, setSignInPolicy, type Clock, type Keyring } from '@antifailure/api'
+import { registerExtension, setMergeRule, setPermissionResolver, setSignInPolicy, type Clock, type Keyring } from '@antifailure/api'
 import type { Pool } from '@antifailure/db'
 import { ssoExtension, signInPolicy, keyFromEnv, trustedProxyHopsFrom } from '@antifailure-ee/sso'
 import { scimExtension } from '@antifailure-ee/scim'
@@ -28,7 +28,7 @@ import {
   type Fetcher,
   type ForwarderHandle,
 } from '@antifailure-ee/audit'
-import { recordExtension } from '@antifailure-ee/record'
+import { mergeRuleFor, recordExtension } from '@antifailure-ee/record'
 import { gated, gatedByLicence, statusNow } from './gate.ts'
 import { licenseFromEnv, LicenseRefused, ALL_FEATURES, type Claims, type Status } from './license.ts'
 
@@ -240,6 +240,7 @@ export function registerEnterprise(options: RegisterOptions): Registered {
   registerExtension(rbac)
   const record = gatedByLicence(recordExtension(options), gate)
   registerExtension(record)
+  setMergeRule(mergeRuleFor(options.clock, () => statusNow(gate).honoured()))
   setSignInPolicy(signInPolicy(options.pool))
   installCustomRoles(options, gate)
 

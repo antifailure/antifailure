@@ -17,14 +17,14 @@ export const QUESTIONS = [
       'No, not by default. The copies of your database, your passwords and keys, and recorded traffic stay on your own machines. Our hosted service stores your organization, settings, report summaries and billing.',
   },
   {
-    question: 'How do I know the personal details are really gone?',
+    question: 'Can personal details remain in the copy?',
     answer:
-      'After replacing them, Antifailure scans a sample of the copy. It looks for emails, card numbers, phone numbers and keys, and saves a signed report of what it checked. A copy that fails the scan cannot be used.',
+      'Yes. Replacement rules and sample checks can miss personal details. For example, a name in a category column can look like a label. Add a rule for that column. Antifailure blocks use of a copy that fails the scan, but a passing scan does not prove every row is safe.',
   },
   {
     question: 'Could a test email a real customer or charge a real card?',
     answer:
-      'Not unless you allow it. Every call to another company is blocked until you list that company. For the ones you list, you can use a stand-in or a test account. Emails can be caught so you can read them.',
+      'Only if you allow requests to reach a live service. Use a test account for payments. Choose which messages to save in the test inbox instead of sending them. Blocking a request alone doesn’t save its contents.',
   },
   {
     question: 'Does it work without internet access?',

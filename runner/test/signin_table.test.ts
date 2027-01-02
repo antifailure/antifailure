@@ -185,6 +185,19 @@ before(async () => {
   }));
 });
 
+function leaksPageText(detail: string): boolean {
+  // The random test server port can contain the phone fixture's area code.
+  const withoutPort = detail.replace(/http:\/\/127\.0\.0\.1:\d+(?=\/)/g, 'http://127.0.0.1');
+  return /555|locked|gesperrt|Bad details|couldn't find|Those details|off\./i.test(withoutPort);
+}
+
+test('refusal privacy ignores the loopback port but catches leaked page text', () => {
+  const address = 'The last address was http://127.0.0.1:45551/login.';
+  assert.equal(leaksPageText(address), false);
+  assert.equal(leaksPageText(address + ' Wrong code for +1 (555) 010-0123'), true);
+  assert.equal(leaksPageText(address + ' Ihr Konto wurde gesperrt.'), true);
+});
+
 for (const [id, c] of Object.entries(cases)) {
   test(`${c.want ? 'signed in' : 'refused'}: ${id}`, () => {
     const result = results.get(id)!;
@@ -192,6 +205,6 @@ for (const [id, c] of Object.entries(cases)) {
     assert.equal(result.ok, c.want, result.detail);
     if (c.says) assert.match(result.detail, c.says);
     // What stood on the page can be about anybody, so none of it is repeated.
-    if (!c.want) assert.doesNotMatch(result.detail, /555|locked|gesperrt|Bad details|couldn't find|Those details|off\./i);
+    if (!c.want) assert.equal(leaksPageText(result.detail), false, result.detail);
   });
 }

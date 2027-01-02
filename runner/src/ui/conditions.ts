@@ -364,7 +364,7 @@ export async function ready(pw: PWPage, want: Pick<Control, 'name'> & Partial<Pi
   for (const c of await changeable(pw, want)) {
     const f = pw.locator(`[data-af-change="${c.at}"]`);
     try {
-      if (c.how === 'choose') await f.selectOption(c.value, { timeout: 1_500 }); else if (c.how === 'tick') await f.click({ timeout: 1_500 }); else await f.fill(c.value, { timeout: 1_500 });
+      if (c.how === 'choose') await f.selectOption(c.value, { timeout: 1_500 }); else if (c.how === 'tick') await f.click({ timeout: 1_500 }); else await f.fill(c.value, { timeout: SLOW });
     } catch (e) { if (e instanceof PageSilent) throw e; continue; }
     if (await on(300)) return { on: true, late };
   }

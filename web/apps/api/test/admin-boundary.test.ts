@@ -16,7 +16,6 @@ import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import nodeCrypto, { randomUUID } from 'node:crypto'
 import { syncBuiltinESMExports } from 'node:module'
-import { sql } from 'drizzle-orm'
 import { appendAdminAudit } from '@antifailure/db'
 import {
   adminSignIn,

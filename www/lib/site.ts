@@ -127,7 +127,6 @@ export const SITE_DESCRIPTION_LONG =
 export const SITE_CATEGORY = "Testing code changes on a copy of your app before customers see them";
 
 export const REPO_URL = "https://github.com/antifailure/antifailure";
-export const REPO_SLUG = "antifailure/antifailure";
 export const DOCS_URL = `${SITE_URL}/docs`;
 
 /** Public support routes. Direct business contact uses CONTACT_EMAIL above. */

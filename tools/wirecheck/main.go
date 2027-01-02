@@ -147,8 +147,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 const (
@@ -282,8 +283,9 @@ func main() {
 		}
 		return
 	}
+	names := mapkeys.Sorted(documented)
 	if *list {
-		for _, n := range sortedKeys(documented) {
+		for _, n := range names {
 			for _, r := range routes {
 				switch {
 				case r.sets[n] != "":
@@ -305,13 +307,13 @@ func main() {
 	undeliverable := map[string][]site{}
 	var undocumented []site
 	for _, r := range routes {
-		for _, n := range sortedKeys(documented) {
+		for _, n := range names {
 			if r.sets[n] != "" || exempt[r.key][n] != "" {
 				continue
 			}
 			undeliverable[r.key] = append(undeliverable[r.key], site{n, documented[n]})
 		}
-		for _, n := range sortedKeys(r.sets) {
+		for _, n := range mapkeys.Sorted(r.sets) {
 			if _, ok := documented[n]; ok {
 				continue
 			}
@@ -395,15 +397,6 @@ func countReachable(documented, settable map[string]string) int {
 		}
 	}
 	return n
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // documentedVariables maps each variable the reference documents as settable on

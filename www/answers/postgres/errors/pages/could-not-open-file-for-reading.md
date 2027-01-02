@@ -5,7 +5,8 @@ message: could not open file "%s" for reading: %s
 kind: data
 related: invalid-byte-sequence-for-encoding-utf8, invalid-input-syntax-for-type-integer, permission-denied-for-table
 ---
-**`COPY ... FROM 'file'` is run by the server, so it looks for the file on the server's disk. Your file is on your computer.** In psql, use `\copy` with the same words. It reads the file on your side and sends it.
+**With `COPY ... FROM 'file'`, the database server opens the file.** Check the path on that machine. If the CSV is on
+the machine running psql instead, use `\copy` so psql reads the file and sends the rows to Postgres.
 
 ```sql setup
 CREATE TABLE users (id integer, name text);

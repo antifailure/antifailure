@@ -1507,7 +1507,6 @@ describe('the timer and the alerts', {
 
   it('the address goes in and never comes out', async () => {
     const added = await webhook()
-    const address = `https://${RECEIVER_HOST}:${receiver.port}/hook-abcd`
     const seen = await get()
     assert.deepEqual(
       [seen.channels[0].host, seen.channels[0].last4], [RECEIVER_HOST, 'abcd'])

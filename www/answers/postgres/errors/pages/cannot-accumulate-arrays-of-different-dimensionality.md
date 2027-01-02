@@ -5,8 +5,8 @@ message: cannot accumulate arrays of different dimensionality | cannot accumulat
 kind: query
 related: malformed-array-literal, searching-for-elements-in-multidimensional-arrays, cannot-extract-elements-from-a-scalar
 ---
-**`array_agg` over a column of arrays builds a table with rows and columns, so every row must have the same length.**
-Yours do not. You most likely want one flat list. Unpack the arrays with `unnest` and collect the elements.
+**When you pass arrays to `array_agg`, Postgres adds a dimension. The inputs must be nonempty arrays with matching dimensions
+and bounds.** For one flat list of tags, use `unnest` first and collect the individual tags.
 
 ```sql setup
 CREATE TABLE posts (id integer PRIMARY KEY, tags text[]);
