@@ -357,8 +357,8 @@ crash. To see what is running first, use 'af status'.
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
 
-Another checkout with the same project name and branch has the same app copy
-name. This command leaves that checkout's app copy alone.
+On local Docker, two checkouts can run the same branch side by side. This
+command leaves the other checkout's app copy alone.
 
 ```
 af down [flags]

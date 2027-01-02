@@ -52,7 +52,6 @@ RecordVolume	cli-only	Measures the environment's data volume and produces the pr
 # does work, so a tool that called one would be reading back its own argument or
 # a fact about the checkout that an agent with a filesystem can read for itself.
 AddSink	accessor	Takes an events.Sink the caller constructed. It configures an orchestrator rather than doing anything with one, and the MCP server's sinks are the ones its own Serve builds.
-Branch	accessor	Reports the branch its caller passed into env.Options, so a tool asking for it would be reading back its own argument.
 MaskingRulesPath	accessor	Reports where masking.yaml sits on disk, which is a fact about the checkout rather than about the change.
 SendableRoutes	accessor	Reports the routes the recorded traffic profile holds. run_load_test reports the routes it actually sent and the ones it refused, which is the same fact measured rather than predicted.
 TrafficMaxAge	accessor	Reports the manifest's load.traffic.max_age. explain_effective_configuration is how this surface answers a question about a manifest value.

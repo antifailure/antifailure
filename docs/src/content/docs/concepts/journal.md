@@ -99,8 +99,17 @@ An environment's name comes from the project name and the branch. A CI job for a
 request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses `pr:` and the number, such
 as `pr:42`, in place of the branch. No branch can have that name, because git allows no
 colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
-the branch. `AF_BRANCH` sets another name for every command. Two clones of one
-project, or two projects with the same name, get the same name on the same branch.
+the branch. `AF_BRANCH` sets another name for every command.
+
+On local Docker, the name also depends on the folder that holds `antifailure.yaml`.
+Two clones on the same branch can run side by side. A link to the same folder still
+opens the same copy. GitHub Actions, GitLab CI and clusters keep names that work
+across checkouts.
+
+After an upgrade, run `af status` or `af down` in the original folder. With the local
+state still there, `af` uses the old name while Docker shows that every resource
+under it belongs to this checkout. Once you remove that copy, the next one gets
+the new name. The last check remains available in the original checkout.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
 ClickHouse or MySQL datastore carries a label for the checkout that made it. `af up` and

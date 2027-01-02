@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -104,7 +105,9 @@ func TestLastCheck_ReadsTheRecordOfThisUserAndNeverOneFromTheRepository(t *testi
 
 	project, err := BindProject(root)
 	require.NoError(t, err)
-	o, err := (&orchestratorFactory{project: project, cfg: Config{Getenv: func(string) string { return "" }, RefuseFork: noFork}}).build()
+	cfg := Config{WorkDir: root, Getenv: func(string) string { return "" }, RefuseFork: noFork}
+	project.Getenv = cfg.Getenv
+	o, err := (&orchestratorFactory{project: project, cfg: cfg}).build()
 	require.NoError(t, err)
 	run := passingRun()
 	run.Environment = o.EnvID()
@@ -123,7 +126,7 @@ func TestLastCheck_ReadsTheRecordOfThisUserAndNeverOneFromTheRepository(t *testi
 	require.NoError(t, os.MkdirAll(filepath.Dir(planted), 0o755))
 	require.NoError(t, os.WriteFile(planted, body, 0o644))
 
-	s := connect(t, "tester", Config{WorkDir: root})
+	s := connect(t, "tester", cfg)
 	got, isError := s.call("get_rehearsal_run", map[string]any{})
 	require.False(t, isError, "%v", got)
 	require.Equal(t, string(VerdictPass), got["verdict"])
@@ -138,4 +141,34 @@ func TestLastCheck_ReadsTheRecordOfThisUserAndNeverOneFromTheRepository(t *testi
 	got, isError = s.call("get_rehearsal_run", map[string]any{})
 	require.True(t, isError, "only the planted record is left: %v", got)
 	require.Contains(t, got["detail"], "No check has finished")
+}
+
+func TestLastCheck_UpgradeReadsOnlyThisCheckoutsPreviousResult(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	factory := func() *orchestratorFactory {
+		root := t.TempDir()
+		writeManifest(t, root, shopManifest)
+		project, err := BindProject(root)
+		require.NoError(t, err)
+		return &orchestratorFactory{project: project, cfg: Config{Getenv: func(string) string { return "" }, RefuseFork: noFork}}
+	}
+	a, b := factory(), factory()
+	o, err := a.build()
+	require.NoError(t, err)
+	rec := lastrun.Record{Run: passingRun()}
+	rec.Run.Environment = env.EnvID(a.project.Manifest.Name, o.Branch())
+	require.NotEqual(t, o.EnvID(), rec.Run.Environment)
+	require.NoError(t, lastrun.Save(a.project.Root, rec))
+	got, _, err := a.lastCheck(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, rec.Run.Environment, got.Run.Environment)
+	_, _, err = b.lastCheck(t.Context())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	rec.Run.Environment = o.EnvID()
+	require.NoError(t, lastrun.Save(a.project.Root, rec))
+	got, _, err = a.lastCheck(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, o.EnvID(), got.Run.Environment)
 }
