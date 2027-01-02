@@ -58,7 +58,7 @@ export const ROUTES: readonly Route[] = [
     path: "/product",
     title: pageTitle("Product"),
     description:
-      "How Antifailure copies your app for a pull request, tests your change safely, and reports what broke.",
+      "How Antifailure copies your app for a pull request, tests your change and reports what passed, failed or could not finish.",
     summary: "How a run works, from the copy of your app to the result on the pull request. Start here.",
     section: "product",
     indexable: true,
@@ -82,7 +82,7 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions/saas",
     title: pageTitle("Business software"),
     description:
-      "Try plan, seat and account changes on a copy of your app with real accounts and fake names, before a customer is locked out.",
+      "Test plan changes on copies of existing accounts and check that customers can still sign in.",
     summary: "How a business software team changes its app without breaking an account.",
     section: "solutions",
     indexable: true,
@@ -419,8 +419,8 @@ export const ROUTES: readonly Route[] = [
     path: "/security",
     title: pageTitle("Security policy"),
     description:
-      "How to report a vulnerability in Antifailure, what we commit to, what is in scope, and the controls you can check for yourself.",
-    summary: "Where to report a vulnerability, the response targets, the scope, and each control with the file that implements it.",
+      "How to report a security problem in Antifailure, when to expect a reply and how we check our software.",
+    summary: "How to report a security problem privately, what the policy covers and when to expect a reply.",
     section: "legal",
     indexable: true,
     priority: 0.3,
@@ -516,7 +516,7 @@ export const ROUTES: readonly Route[] = [
     path: "/request-demo",
     title: pageTitle("Book a demo"),
     description:
-      "Book thirty minutes with the person who builds Antifailure. Bring a change your team is nervous about and see what a copy of your app catches before it ships. Antifailure is open source and runs on your own machine without an account.",
+      "Book a demo with the person who builds Antifailure. Bring a recent code change, test it on a copy of your app and review the results together.",
     summary: "Book a demo with the person who builds Antifailure.",
     section: "utility",
     indexable: true,
@@ -623,9 +623,4 @@ export function breadcrumbTrail(path: string): Route[] {
     current = current.parent ? BY_PATH.get(current.parent) : undefined;
   }
   return trail;
-}
-
-/** Routes in a section, for the related-pages module and llms.txt grouping. */
-export function routesInSection(section: RouteSection): Route[] {
-  return INDEXABLE_ROUTES.filter((r) => r.section === section);
 }

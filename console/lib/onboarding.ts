@@ -80,6 +80,7 @@ export interface Tier {
     seats: number;
     /** Every plan records each change. This is which of them a person can open. */
     changeRecords: "Newest" | "All";
+    mergeRule: "Yes" | "No";
     perRunHours: number;
   };
 }
@@ -92,14 +93,14 @@ export const TIERS: readonly Tier[] = [
     label: "Free",
     tag: "No card",
     detail: "Every organization starts here. No card, and the limits apply from the first app copy.",
-    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, changeRecords: "Newest", perRunHours: 24 },
+    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, changeRecords: "Newest", mergeRule: "No", perRunHours: 24 },
   },
   {
     name: "team",
     label: "Team",
     tag: CHECKOUT_TAG,
     detail: "One price for the whole organization, up to 50 members.",
-    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, changeRecords: "All", perRunHours: 168 },
+    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, changeRecords: "All", mergeRule: "Yes", perRunHours: 168 },
   },
   {
     name: "enterprise",
@@ -111,7 +112,7 @@ export const TIERS: readonly Tier[] = [
       goldens: 100,
       artifactGigabytes: 1000,
       seats: 1000,
-      changeRecords: "All",
+      changeRecords: "All", mergeRule: "Yes",
       perRunHours: 720,
     },
   },
@@ -128,6 +129,7 @@ export const LIMIT_LABELS: readonly { key: keyof Tier["limits"]; label: string; 
   { key: "goldens", label: "Database copies", unit: "" },
   { key: "artifactGigabytes", label: "Space for recordings", unit: "GB" },
   { key: "seats", label: "Seats", unit: "" },
+  { key: "mergeRule", label: "Approval before merge", unit: "" },
   { key: "changeRecords", label: "Change records", unit: "" },
   { key: "perRunHours", label: "Longest single run", unit: "hours" },
 ];
@@ -368,7 +370,7 @@ export type Step = (typeof STEPS)[number];
 export const STEP_TITLES: Record<Step, string> = {
   uses: "Where will you use Antifailure?",
   tier: "Start on",
-  setup: "Setting up Antifailure for you",
+  setup: "Finish setup",
   benefits: "What you get with your account",
 };
 
@@ -406,8 +408,8 @@ export const COVER: Record<Step, CoverCopy> = {
     line: "These are the limits Antifailure enforces. You already have the Free plan.",
   },
   setup: {
-    headline: "Connected in the time it takes to read this.",
-    line: "One card for each place you chose, with the exact command and what it can do.",
+    headline: "Check what’s left to set up.",
+    line: "Follow the instructions for each tool you chose. You can return to these steps from Settings.",
   },
   benefits: {
     headline: "Antifailure runs without an account. Reporting here adds more.",

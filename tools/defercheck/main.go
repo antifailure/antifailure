@@ -99,11 +99,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/gitindex"
 )
 
 // The marker words are assembled from fragments rather than written whole, so
@@ -233,7 +234,7 @@ type exemption struct {
 }
 
 func run(root, exemptionsPath string, out io.Writer) error {
-	files, err := tracked(root)
+	files, err := gitindex.Files(root)
 	if err != nil {
 		return err
 	}
@@ -382,25 +383,6 @@ func excuse(excused []*exemption, rel, why, line string) bool {
 		hit = true
 	}
 	return hit
-}
-
-// tracked asks git for the index. The -z form is what survives a path with a
-// space or a newline in it.
-func tracked(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files in %s: %w: %s", root, err, strings.TrimSpace(stderr.String()))
-	}
-	var files []string
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" {
-			files = append(files, p)
-		}
-	}
-	return files, nil
 }
 
 // readExemptions parses the four column file. All four columns are required,

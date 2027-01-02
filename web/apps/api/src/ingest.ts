@@ -23,7 +23,9 @@
 // and must not silently accept the bad one either. Each event is reported on
 // individually.
 
+import { text } from './payload.ts'
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { asDate } from './dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from './clock.ts'
@@ -734,10 +736,6 @@ async function countEnvironment(db: Db, analytics: Analytics, c: Counted): Promi
   }
 }
 
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
-}
-
 interface Advance {
   state: string
   sequence: number
@@ -1366,15 +1364,6 @@ async function repositoryIdFor(db: Db, orgId: string, fullName: string): Promise
   // exists nor can be created means the tenant scoping is wrong, and that is a
   // bug to see rather than an event to skip.
   throw new Error(`the repository ${fullName} could not be created or read back`)
-}
-
-/** A payload string, bounded, or null. Anything else on this boundary is a
- *  sender saying something the column cannot hold. */
-function text(value: unknown, max: number): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  if (trimmed.length === 0 || trimmed.length > max) return null
-  return trimmed
 }
 
 /**

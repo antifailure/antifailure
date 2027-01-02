@@ -55,6 +55,7 @@ import { z } from 'zod'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 import { router } from '../trpc.ts'
+import { cursorTime, pageOf } from './pagination.ts'
 import { adminProcedure, type AdminContext } from './trpc.ts'
 import { RecordingMailer, ResendMailer } from '../auth/mail.ts'
 import { failureStoreConfig, statusOf } from '../failures.ts'
@@ -80,52 +81,6 @@ const GROUP_LIMIT = 60
 
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
-}
-
-/**
- * The timestamp half of a page cursor, exactly as the database printed it.
- *
- * NOT `iso()`, and the difference is rows nobody sees. A timestamp column
- * holds microseconds, and `iso()` goes through a JavaScript date, which holds
- * milliseconds. A cursor built that way names an instant slightly EARLIER
- * than the row it was taken from, so the next page asked for rows before that
- * earlier instant, and every row that shared the last row's millisecond and
- * had not been shown yet fell between the two pages. The tiebreak beside it
- * could not help: it only decides between rows whose timestamps are equal,
- * and the cursor's no longer equalled anything.
- *
- * It needs two rows inside one millisecond, which is what an engine's events
- * are and what the database's own clock produces for anything written
- * together. The page before the gap is full and the one after it looks
- * ordinary, so nothing says a row is missing.
- *
- * The database layer hands a timestamp over as the text Postgres printed,
- * offset included, and that text casts back to exactly the value it came
- * from. So the cursor carries it untouched.
- */
-function cursorTime(value: Date | string): string {
-  return typeof value === 'string' ? value : value.toISOString()
-}
-
-/**
- * Turns one extra row into a cursor.
- *
- * The same shape as `pageOf` in router.ts, and a deliberate second copy rather
- * than an import: router.ts imports this file to mount it, so importing back
- * would be a cycle. Ten lines of arithmetic is the cheaper of the two.
- */
-function pageOf<Row, Out>(
-  rows: Row[],
-  limit: number,
-  cursorOf: (row: Row) => string,
-  map: (row: Row) => Out,
-): { rows: Out[]; nextCursor: string | null } {
-  const more = rows.length > limit
-  const visible = more ? rows.slice(0, limit) : rows
-  return {
-    rows: visible.map(map),
-    nextCursor: more && visible.length > 0 ? cursorOf(visible[visible.length - 1]!) : null,
-  }
 }
 
 function since(now: Date, hours: number): Date {

@@ -46,13 +46,37 @@ services:
     # hash: the runner types that password, and the two agree only when one
     # process hands both out. This step went back to migrating and nothing
     # else once the operator persona needed a password.
-    migrate: node bootstrap.mjs
+    # Both Oracle images run this same command before the API starts. Reserve
+    # the idle lease so a minute tick still runs the lifecycle jobs but cannot
+    # poll blocked GitHub and write a random holder. Never overwrite a lease
+    # from the golden or a migration. The whole branch is disposable.
+    migrate: |
+      node bootstrap.mjs || exit $?
+      if [ "$AF_DOGFOOD_ORACLE" = "offline" ]; then
+        case "$AF_ENV_ID" in
+          *-dogfood-oracle-*) ;;
+          *) echo "Refusing an Oracle lease outside its disposable branch" >&2; exit 1 ;;
+        esac
+        node --input-type=module <<'JS'
+      import postgres from 'postgres'
+      const sql = postgres(process.env.DATABASE_URL)
+      try {
+        const rows = await sql`UPDATE github_redelivery_sweep
+          SET leased_until = 'infinity' WHERE leased_until IS NULL OR leased_until <= now() RETURNING only_row`
+        if (rows.length !== 1) throw new Error('Oracle needs one idle GitHub redelivery lease')
+      } finally {
+        await sql.end()
+      }
+      JS
+      fi
     build:
       strategy: dockerfile
       dockerfile: deploy/docker/control-plane.Dockerfile
       allow_hosts:
         - registry.npmjs.org
     env:
+      - name: AF_DOGFOOD_ORACLE
+        required: false
       # AF_DATABASE_URL is not declared here on purpose. The database block
       # below injects it, and declaring it as well makes the secret resolver
       # demand a value nobody has to supply.
@@ -499,9 +523,12 @@ workflows:
       be filtered by action.
     persona: owner
     start_path: /audit
+    # These words stand there before and after the page was reworded. A task that only
+    # one version can finish leaves the two without a comparison. The line with the
+    # latest entry is shown only when the log has one.
     expect:
-      - "Every action this organization has taken"
-      - "Actor"
+      - '"Newest first."'
+      - '"entries · latest"'
     tags: [smoke, audit]
 
   - name: a-viewer-cannot-edit-policy
@@ -620,7 +647,9 @@ workflows:
       # quoted form makes that a failure. A seed that wrote no row cannot pass
       # this vacuously: personas.mjs exits non zero when the application is not
       # waiting, and provisioning failing stops the run before any workflow.
-      - '"Nothing has come in through the careers page since the last one was reviewed or removed."'
+      # Only the words that the sentence had before it was reworded too, so that the
+      # version before a change finishes this task as well and the two can be compared.
+      - '"the careers page"'
     tags: [rbac, csrf, operator]
 
   # The launch day surfaces, which nothing above visited.

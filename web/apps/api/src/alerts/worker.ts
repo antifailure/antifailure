@@ -25,7 +25,7 @@
 
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
-import type { Db, Pool } from '@antifailure/db'
+import type { Pool } from '@antifailure/db'
 import { GitHubUnavailable, type GitHubClient } from '../auth/github.ts'
 import type { Mailer } from '../auth/mail.ts'
 import type { Clock } from '../clock.ts'

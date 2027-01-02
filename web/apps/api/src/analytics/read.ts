@@ -19,6 +19,7 @@
 // chart for both, and only one of those is a working system.
 
 import { sql } from 'drizzle-orm'
+import { asIso, asDay } from '../dates.ts'
 import type { Db } from '@antifailure/db'
 import {
   CATALOG,
@@ -139,7 +140,7 @@ export async function series(
   days: number,
   today: Date,
 ): Promise<DailyPoint[]> {
-  const from = dayString(new Date(today.getTime() - (days - 1) * 86_400_000))
+  const from = asDay(new Date(today.getTime() - (days - 1) * 86_400_000))
   const rows = await db.execute<{
     day: Date | string
     events: string | number
@@ -150,7 +151,7 @@ export async function series(
            COALESCE(sum(a.events), 0) AS events,
            COALESCE(sum(a.organizations), 0) AS organizations,
            COALESCE(sum(a.sessions), 0) AS sessions
-    FROM generate_series(${from}::date, ${dayString(today)}::date, interval '1 day') AS d(day)
+    FROM generate_series(${from}::date, ${asDay(today)}::date, interval '1 day') AS d(day)
     LEFT JOIN analytics_daily a ON a.day = d.day::date AND a.name = ${name}
     GROUP BY d.day
     ORDER BY d.day`)
@@ -180,7 +181,7 @@ export async function breakdown(
   days: number,
   today: Date,
 ): Promise<Breakdown[]> {
-  const from = dayString(new Date(today.getTime() - (days - 1) * 86_400_000))
+  const from = asDay(new Date(today.getTime() - (days - 1) * 86_400_000))
   const column = which === 'a' ? sql`dim_a` : sql`dim_b`
   const rows = await db.execute<{
     value: string
@@ -193,7 +194,7 @@ export async function breakdown(
            max(organizations) AS organizations,
            max(sessions) AS sessions
     FROM analytics_daily
-    WHERE name = ${name} AND day >= ${from}::date AND day <= ${dayString(today)}::date
+    WHERE name = ${name} AND day >= ${from}::date AND day <= ${asDay(today)}::date
     GROUP BY ${column}
     ORDER BY sum(events) DESC, ${column}`)
   return rows.map((r) => ({
@@ -241,7 +242,7 @@ export async function organizationFunnel(
   days: number,
   today: Date,
 ): Promise<FunnelStep[]> {
-  const from = dayString(new Date(today.getTime() - (days - 1) * 86_400_000))
+  const from = asDay(new Date(today.getTime() - (days - 1) * 86_400_000))
   const rows = await db.execute<{
     seen: string | number
     reported: string | number
@@ -264,7 +265,7 @@ export async function organizationFunnel(
                AND first_proven_run_on IS NOT NULL
                AND first_paid_on IS NOT NULL) AS paid
     FROM analytics_org_facts
-    WHERE first_seen_on >= ${from}::date AND first_seen_on <= ${dayString(today)}::date`)
+    WHERE first_seen_on >= ${from}::date AND first_seen_on <= ${asDay(today)}::date`)
   const r = rows[0]
   return [
     {
@@ -337,8 +338,8 @@ export async function retention(db: Db, today: Date): Promise<Retention> {
     a28: string | number
   }>(sql`
     SELECT count(*) AS total,
-           count(*) FILTER (WHERE last_active_on > ${dayString(new Date(today.getTime() - 7 * 86_400_000))}::date) AS a7,
-           count(*) FILTER (WHERE last_active_on > ${dayString(new Date(today.getTime() - 28 * 86_400_000))}::date) AS a28
+           count(*) FILTER (WHERE last_active_on > ${asDay(new Date(today.getTime() - 7 * 86_400_000))}::date) AS a7,
+           count(*) FILTER (WHERE last_active_on > ${asDay(new Date(today.getTime() - 28 * 86_400_000))}::date) AS a28
     FROM analytics_org_facts`)
   const r = rows[0]
   const total = Number(r?.total ?? 0)
@@ -391,10 +392,10 @@ export async function actives(
   days: number,
   today: Date,
 ): Promise<ActivePoint[]> {
-  const from = dayString(new Date(today.getTime() - (days - 1) * 86_400_000))
+  const from = asDay(new Date(today.getTime() - (days - 1) * 86_400_000))
   const rows = await db.execute<{ day: Date | string; subjects: string | number | null }>(sql`
     SELECT d.day::date AS day, COALESCE(a.subjects, 0) AS subjects
-    FROM generate_series(${from}::date, ${dayString(today)}::date, interval '1 day') AS d(day)
+    FROM generate_series(${from}::date, ${asDay(today)}::date, interval '1 day') AS d(day)
     LEFT JOIN analytics_actives a
       ON a.day = d.day::date
      AND a.window_days = ${windowDays}
@@ -460,8 +461,8 @@ export async function conversion(
     SELECT steps_completed, sum(subjects) AS subjects
     FROM analytics_funnel_weeks
     WHERE funnel = ${id}
-      AND entered_week >= ${dayString(fromWeek)}::date
-      AND entered_week <= ${dayString(toWeek)}::date
+      AND entered_week >= ${asDay(fromWeek)}::date
+      AND entered_week <= ${asDay(toWeek)}::date
     GROUP BY steps_completed`)
 
   const byDepth = new Map<number, number>()
@@ -488,8 +489,8 @@ export async function conversion(
     subject: definition.subject,
     windowDays: definition.windowDays,
     windowReason: definition.windowReason,
-    fromWeek: dayString(fromWeek),
-    toWeek: dayString(toWeek),
+    fromWeek: asDay(fromWeek),
+    toWeek: asDay(toWeek),
     steps,
     empty: (steps[0]?.subjects ?? 0) === 0,
   }
@@ -557,7 +558,7 @@ export interface RetentionGrid {
  * on have been deleted. The page says how far back the grid reaches rather than
  * drawing an empty corner that reads as no customers.
  */
-export async function retentionGrid(db: Db, today: Date): Promise<RetentionGrid> {
+export async function retentionGrid(db: Db): Promise<RetentionGrid> {
   const rows = await db.execute<{
     cohort_week: Date | string
     weeks_later: number | string
@@ -659,16 +660,4 @@ export async function catalogStatus(db: Db): Promise<CatalogRow[]> {
 /** The funnels, in the order the product happens in. */
 export function funnelOrder(): readonly Funnel[] {
   return FUNNELS
-}
-
-function dayString(at: Date): string {
-  return at.toISOString().slice(0, 10)
-}
-
-function asDay(v: Date | string): string {
-  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10)
-}
-
-function asIso(v: Date | string): string {
-  return (v instanceof Date ? v : new Date(v)).toISOString()
 }

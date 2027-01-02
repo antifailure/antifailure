@@ -81,7 +81,8 @@ const shop = () => runDesktop({
 });
 
 test('an Electron application that crashes under a press has failed', async (t) => {
-  electronThat(t, (child) => { child.send(7); });
+  // On a busy machine Pay is pressed again while the process is still ending.
+  electronThat(t, (child) => { if (child.connected) child.send(7); });
   const [r] = await shop();
   assert.equal(r!.outcome.verdict, 'fail', r!.outcome.detail);
   assert.equal(r!.outcome.cause, 'application-error');
@@ -96,7 +97,7 @@ test('an Electron window that crashes has failed, and does not hold the run', { 
 });
 
 for (const [what, end] of [
-  ['quits by itself', (c: ReturnType<typeof spawn>) => { c.send(0); }],
+  ['quits by itself', (c: ReturnType<typeof spawn>) => { if (c.connected) c.send(0); }],
   ['is stopped from outside', (c: ReturnType<typeof spawn>) => { c.kill('SIGKILL'); }],
 ] as const) test(`an Electron application that ${what} has not crashed`, async (t) => {
   electronThat(t, end);

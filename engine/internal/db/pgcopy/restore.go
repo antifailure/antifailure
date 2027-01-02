@@ -26,8 +26,8 @@ const transactionTimeoutMajor = 17
 
 var (
 	// unknownTimeout is the refusal of that one statement, as pg_restore prints it.
-	// The words before the name are the server's, and can be in any language.
-	unknownTimeout = regexp.MustCompile(`could not execute query: [^\n]*"transaction_timeout"[^\n]*\nCommand was: SET transaction_timeout = 0;\n`)
+	// The server translates the message, including the quotation marks.
+	unknownTimeout = regexp.MustCompile(`could not execute query: [^\n]*\btransaction_timeout\b[^\n]*\nCommand was: SET transaction_timeout = 0;\n`)
 	refusalLine    = regexp.MustCompile(`(?:pg_restore: error: )?` + unknownTimeout.String())
 	// stopsRestore is what a real error leaves behind once the refusals are gone. Every
 	// failed statement ends with its own "Command was", which nothing that the message

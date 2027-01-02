@@ -19,7 +19,6 @@ import {
   EmptyList,
   Facts,
   FilterBar,
-  MetricRow,
   StatusChip,
   type Column,
 } from "@/components/admin/primitives";

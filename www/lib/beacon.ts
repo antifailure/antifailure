@@ -556,6 +556,12 @@ export function isWebsitePreview(pathname?: string): boolean {
   return parsePreviewConnection(window.location.search, new URL(controlPlaneUrl("website.published")).origin, process.env.NODE_ENV !== "production") !== null;
 }
 
+/** A preview can mount before navigation updates the URL. */
+export function previewContentMounted(): boolean {
+  return typeof document !== "undefined" && typeof document.querySelector === "function" &&
+    document.querySelector(".af-cms-preview") !== null;
+}
+
 let previewSuppressed = false;
 let previewBoundaryWindow: Window | null = null;
 

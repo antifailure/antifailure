@@ -19,7 +19,6 @@ import {
   DataTable,
   EmptyList,
   FilterBar,
-  StatusChip,
   type Column,
 } from "@/components/admin/primitives";
 import { More } from "@/components/pagination";

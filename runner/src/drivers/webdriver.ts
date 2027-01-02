@@ -65,6 +65,7 @@ export interface SessionOptions {
   /** How long any one request may take. Session creation is given its own,
    *  longer budget by the caller, because a first run builds WebDriverAgent. */
   readonly timeoutMs?: number;
+  readonly redirect?: RequestRedirect;
 }
 
 /** WebDriverSession is one live automation session against one device. */
@@ -72,11 +73,13 @@ export class WebDriverSession {
   readonly #base: string;
   readonly #id: string;
   readonly #timeoutMs: number;
+  readonly #redirect: RequestRedirect;
 
-  private constructor(base: string, id: string, timeoutMs: number) {
+  private constructor(base: string, id: string, options: SessionOptions) {
     this.#base = base;
     this.#id = id;
-    this.#timeoutMs = timeoutMs;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.#redirect = options.redirect ?? 'follow';
   }
 
   get id(): string { return this.#id; }
@@ -96,7 +99,7 @@ export class WebDriverSession {
     const body = await request(
       base, 'POST', '/session',
       { capabilities: { alwaysMatch: capabilities, firstMatch: [{}] } },
-      createTimeoutMs,
+      createTimeoutMs, options.redirect,
     );
     const id = (body as { sessionId?: string }).sessionId;
     if (typeof id !== 'string' || !id) {
@@ -106,11 +109,11 @@ export class WebDriverSession {
         200,
       );
     }
-    return new WebDriverSession(base, id, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    return new WebDriverSession(base, id, options);
   }
 
   async #call(method: string, path: string, body?: unknown): Promise<unknown> {
-    return request(this.#base, method, `/session/${this.#id}${path}`, body, this.#timeoutMs);
+    return request(this.#base, method, `/session/${this.#id}${path}`, body, this.#timeoutMs, this.#redirect);
   }
 
   /** source returns the page source. Appium renders the accessibility tree as
@@ -176,7 +179,7 @@ export class WebDriverSession {
    *  teardown error. */
   async quit(): Promise<void> {
     try {
-      await request(this.#base, 'DELETE', `/session/${this.#id}`, undefined, 15_000);
+      await request(this.#base, 'DELETE', `/session/${this.#id}`, undefined, 15_000, this.#redirect);
     } catch {
       // Deliberately swallowed. See the docstring.
     }
@@ -200,11 +203,13 @@ export async function ping(serverURL: string, timeoutMs = 5_000): Promise<boolea
 
 async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
+  redirect: RequestRedirect = 'follow',
 ): Promise<unknown> {
   const url = `${base}${path}`;
   let response: Response;
   try {
     response = await fetch(url, {
+      redirect,
       method,
       headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

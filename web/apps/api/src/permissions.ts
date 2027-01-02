@@ -160,15 +160,6 @@ export function rolesWith(permission: Permission): Role[] {
   return ROLES.filter((r) => roleHas(r, permission))
 }
 
-/**
- * Roles ordered from most to least privileged, for display only.
- *
- * Never used to decide access. Ordering roles and comparing ranks is how a
- * permission model stops being a table and starts being an assumption, and the
- * assumption breaks the first time a custom role does not fit the line.
- */
-export const ROLE_ORDER: readonly Role[] = ['owner', 'admin', 'member', 'viewer']
-
 // ---------------------------------------------------------------------------
 // The extension point
 // ---------------------------------------------------------------------------

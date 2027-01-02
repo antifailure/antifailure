@@ -56,48 +56,86 @@ if the pinned image cannot run the steps below. `:latest` moves, and the
 so neither names anything checkable.
 
 
-Four steps, and the order is not optional. The first two stand the server up.
-The second two give it a tenant and an owner, and skipping them is the mistake
-that makes a fresh control plane look broken: a tenant normally begins when
-somebody installs the GitHub App, so before that every sign-in lands with no
-organization, no page in the console can be reached, and nothing explains why.
+### Before you start
+
+This example runs on one machine with Docker, OpenSSL, curl and port 8080
+free. Keep the same shell open. It creates a **disposable** Postgres database
+on a Docker network where the server can reach it as `db`. Only the server
+publishes a port, and only on this machine. For a permanent installation,
+use a persistent database, keep its credentials in a secret store and serve
+the public address over HTTPS.
+
+You also need a GitHub sign-in client. Export `AF_GITHUB_CLIENT_ID` and
+`AF_GITHUB_CLIENT_SECRET` in your shell and register this callback:
+`http://127.0.0.1:8080/auth/github/callback`. This is for signing in, not
+installing the GitHub App on a repository. Without a working provider or
+a local simulation of it, you can start the server but cannot finish step 4.
 
 ```sh
-# 1. Prepare the database. Applies the schema, creates the application role,
-#    and grants it the membership that makes the schema visible to it.
-docker run --rm \
-  -e AF_MIGRATION_DATABASE_URL=postgres://owner:...@db:5432/antifailure \
-  -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
+server=http://127.0.0.1:8080
+owner_password=$(openssl rand -hex 24)
+owner_url="postgres://owner:$owner_password@db:5432/antifailure"
+app_url="postgres://af_app:$(openssl rand -hex 24)@db:5432/antifailure"
+
+docker network create af-local
+docker run -d --rm --name af-db --network af-local --network-alias db \
+  -e POSTGRES_USER=owner -e POSTGRES_PASSWORD="$owner_password" \
+  -e POSTGRES_DB=antifailure postgres:17-alpine
+docker exec af-db pg_isready -h 127.0.0.1 -U owner -d antifailure
+```
+
+Repeat the last command until it says **accepting connections**. If it
+doesn't, check `docker logs af-db`. Stop if any of the next steps fails.
+
+### Start the server and create the first owner
+
+```sh
+# 1. Apply the schema and create the application role.
+docker run --rm --network af-local \
+  -e AF_MIGRATION_DATABASE_URL="$owner_url" -e AF_DATABASE_URL="$app_url" \
   ghcr.io/antifailure/control-plane:main-fa6c8aa node bootstrap.mjs
 
-# 2. Serve. Note what is absent: no migration credential, and no AF_MIGRATE.
-docker run \
-  -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
-  -e AF_GITHUB_CLIENT_ID=... \
-  -e AF_GITHUB_CLIENT_SECRET=... \
-  -e AF_GITHUB_REDIRECT_URI=https://cp.example.com/auth/github/callback \
-  -p 8080:8080 ghcr.io/antifailure/control-plane:main-fa6c8aa
+# 2. Serve without the migration credential or AF_MIGRATE.
+docker run -d --name af-server --network af-local \
+  -e AF_DATABASE_URL="$app_url" -e AF_APP_BASE_URL="$server" \
+  -e AF_GITHUB_CLIENT_ID -e AF_GITHUB_CLIENT_SECRET \
+  -e AF_GITHUB_REDIRECT_URI="$server/auth/github/callback" \
+  -p 127.0.0.1:8080:8080 ghcr.io/antifailure/control-plane:main-fa6c8aa
+
+curl -fsS "$server/readyz"
 ```
+
+Docker returns before the server is ready. The first request can return
+an empty reply or a connection reset. Repeat the curl command until it
+returns `"ready":true` before creating the organization or signing in.
+If it keeps failing, check `docker logs af-server` and the database address.
+Unlike `/health`, `/readyz` checks the database connection.
 
 ```sh
-# 3. Create the first organization. It creates no account and grants nobody
-#    anything, so it is not a way in on its own.
-node apps/api/src/backup-cli.ts create-org \
-  --url postgres://owner:...@db:5432/antifailure \
-  --org acme --name "Acme" --github-login acme
-
-# 4. Sign in at https://cp.example.com so your account exists, then make
-#    yourself the owner. It writes an audit entry saying a break-glass was used.
-node apps/api/src/backup-cli.ts break-glass \
-  --url postgres://owner:...@db:5432/antifailure \
-  --org acme --github-login you --role owner --reason "first owner"
+# 3. Create the organization. It has no members yet.
+docker exec af-server node apps/api/src/backup-cli.ts create-org \
+  --url "$owner_url" --org acme --name "Acme" --github-login acme
 ```
 
-Both run inside the image, from its working directory, so reach them with
-`docker exec` on the running container or `docker run --rm ... node
-apps/api/src/backup-cli.ts`. Installed on a host they are on the path as
-`af-control-plane-backup`, which is how the [operations
-page](/docs/self-hosting/operations#nobody-can-sign-in) writes break-glass.
+**4. Open http://127.0.0.1:8080 and sign in once** to create your account.
+Replace `you` below with the GitHub login you just used. This grants that
+account ownership and records the change in the audit log.
+
+```sh
+docker exec af-server node apps/api/src/backup-cli.ts break-glass \
+  --url "$owner_url" --org acme --github-login you --role owner --reason "first owner"
+```
+
+If the browser says GitHub refused sign-in even though the account exists,
+check `AF_APP_BASE_URL`. The server needs it to send the browser back after
+sign-in. Use the same origin for the GitHub callback as in step 2.
+
+After step 4, sign in again to enter the organization as its owner. Then
+[connect the engine](#connecting-an-engine) to record your first result.
+
+On a host without Docker, the equivalent command is
+`af-control-plane-backup`, as shown in the [operations
+page](/docs/self-hosting/operations#nobody-can-sign-in).
 
 Step 3 prints what it did:
 
@@ -234,11 +272,55 @@ repository and nothing has to be rotated. The rest of this section is for an
 engine running somewhere GitHub will not vouch for it: a developer's machine, a
 self-hosted runner outside Actions, or another CI system.
 
-Mint one from a terminal.
+### Record the first result
+
+On your machine, set the address **before** signing in. Use the public
+address you set as `AF_APP_BASE_URL` on the server. Approve the code in your
+browser. The login saves a credential for that address, but it does not
+select the address for later commands. Omit `--scope tokens.manage` if you
+only want to run tests here and won't create a token for another runner.
 
 ```sh
-af login --control-plane https://cp.example.com --scope tokens.manage
-af token create ci
+export AF_CONTROL_PLANE_URL=http://127.0.0.1:8080
+af login --control-plane "$AF_CONTROL_PLANE_URL" --scope tokens.manage
+```
+
+Keep the address set in every shell that runs tests. Without it, a saved
+self-hosted login alone leaves the result on your machine without warning.
+If you set `AF_CONTROL_PLANE_TOKEN` but omit the address, the engine tries
+the hosted service instead. Set the address and token together.
+
+In a [project with a runner](/docs/getting-started/quickstart) and at least
+one workflow, check that the Git remote `origin` identifies the repository.
+If the checkout has no remote, supply the owner and repository name yourself.
+Without that information the server can store events without showing a run.
+
+```sh
+# Only if origin is missing. Replace acme/orders with your repository.
+export GITHUB_REPOSITORY=acme/orders
+```
+
+Run this in the same shell. Your saved login is enough for this test.
+
+```sh
+af ci --report-json report.json
+```
+
+In the console, open **Runs** and refresh the page. Under **Recent runs**,
+open **workflows** for your repository and branch, not a comparison run.
+Compare **Verdicts**, or **Results** in newer versions, with the workflow name and verdict in `report.json`.
+**Complete** means the run finished, not that the check passed. A local
+report alone does not show that the server recorded the result.
+
+### Give a separate runner an engine token
+
+The local example only accepts connections from this machine. For a
+runner on another machine, use an HTTPS address it can reach instead of
+`127.0.0.1`. Sign in to that server with `--scope tokens.manage` and
+create the token in the same shell:
+
+```sh
+af token create ci --control-plane "$AF_CONTROL_PLANE_URL"
 ```
 
 The scope has to be asked for by name because minting produces a credential, and
@@ -247,7 +329,8 @@ the words appear on the screen where the login is approved. A token from a plain
 and neither is an engine token: only a person who is an owner or an admin right
 now can mint.
 
-`af token create` prints the token once and the export lines to put it in:
+`af token create` prints the token once. Set both variables on the runner.
+Store the token as a CI secret, not in the repository. For example:
 
 ```sh
 export AF_CONTROL_PLANE_URL=https://cp.example.com
@@ -287,6 +370,17 @@ env-pr-41.
 The second half is usually the answer: an engine with no token, or one pointed
 at a different control plane, creates environments the control plane never hears
 about.
+
+## Remove the local example
+
+When you finish with the disposable example, these commands **delete its
+database and results**:
+
+```sh
+docker rm -f af-server af-db
+docker network rm af-local
+unset owner_password owner_url app_url server AF_CONTROL_PLANE_URL
+```
 
 ## Health checks
 

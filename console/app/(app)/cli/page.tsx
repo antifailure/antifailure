@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useOrigin } from "@/lib/use-origin";
+import { INSTALL, loginCommand } from "@/lib/start";
 import { mutate, query, useApi } from "@/lib/api";
 import { useSessionContext } from "@/components/session";
 import { may } from "@/lib/roles";
@@ -63,27 +65,6 @@ import {
  * revoke.
  */
 
-/** The hosted instance, which is what `af login` uses when nothing says
- *  otherwise. The same string as controlplane.DefaultBaseURL in the engine. */
-const HOSTED = "https://app.antifailure.dev";
-
-const INSTALL = "curl -fsSL https://antifailure.dev/install.sh | sh";
-
-/**
- * The origin this console is served from, once there is a window to ask.
- *
- * In an effect rather than at first render, because the console is a static
- * export: the HTML is built with no window at all, and reading one during the
- * first client render would make the markup React hydrated disagree with the
- * markup it was given. The wait is one frame and the command's place is held
- * rather than left empty, so nothing moves when it arrives.
- */
-function useOrigin(): string | null {
-  const [origin, setOrigin] = useState<string | null>(null);
-  useEffect(() => setOrigin(window.location.origin), []);
-  return origin;
-}
-
 function Install() {
   return (
     <Card
@@ -108,19 +89,13 @@ function Install() {
 }
 
 function SignIn({ origin }: { origin: string | null }) {
-  // Null while the origin is still being read, and the plain command once it
-  // turns out to be the hosted instance. Both render the shortest command that
-  // is correct for the reader.
-  const command =
-    origin === null ? null : origin === HOSTED ? "af login" : `af login --control-plane ${origin}`;
-
   return (
     <Card
       title="Sign this terminal in"
       note="Connect your terminal to the account you are using here."
     >
       <div className="space-y-3 px-4 py-4">
-        {command === null ? (
+        {origin === null ? (
           // The shape of the command, held so the card does not resize under
           // somebody's eyes when the address arrives.
           <div className="flex items-center gap-3" aria-hidden>
@@ -129,7 +104,7 @@ function SignIn({ origin }: { origin: string | null }) {
             </div>
           </div>
         ) : (
-          <CommandBlock command={command} said="Sign-in command copied to the clipboard" />
+          <CommandBlock command={loginCommand(origin)} said="Sign-in command copied to the clipboard" />
         )}
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
           Your terminal opens an approval page. Check that the two codes match, then approve.
@@ -228,7 +203,6 @@ function FirstRun() {
  * either of them.
  */
 function ForCI({ origin }: { origin: string | null }) {
-  const plane = origin === null || origin === HOSTED ? "" : ` --control-plane ${origin}`;
   return (
     <Card
       title="Wire it into CI"
@@ -241,7 +215,7 @@ function ForCI({ origin }: { origin: string | null }) {
           rotate. Use the steps below for another CI system or a shared machine.
         </p>
         <div className="space-y-2">
-          {plane === "" && origin === null ? (
+          {origin === null ? (
             <div className="flex items-center gap-3" aria-hidden>
               <div className="min-w-0 flex-1 rounded-md border border-rule bg-[rgba(16,16,16,0.03)] px-3 py-2.5">
                 <Bar className="h-4 w-[28ch] max-w-full" />
@@ -249,7 +223,7 @@ function ForCI({ origin }: { origin: string | null }) {
             </div>
           ) : (
             <CommandBlock
-              command={`af login --scope tokens.manage${plane}`}
+              command={loginCommand(origin, "tokens.manage")}
               said="Scoped sign-in command copied to the clipboard"
             />
           )}

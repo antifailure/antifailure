@@ -64,7 +64,7 @@ export default function Page() {
         <Ask
           first
           id="enterprise"
-          title="Talk to us."
+          title="Send us a message."
           lead="Tell us about your team and what you need. A person reads it and answers."
           form={<ContactForm />}
         >
@@ -99,7 +99,7 @@ export default function Page() {
         >
           <CalBooking />
         </Section>
-        <Section tint id="routes" title="Or go straight to the right place." lead="Most technical questions are answered fastest in public.">
+        <Section tint id="routes" title="Where to ask questions or report a problem." lead="Most technical questions are answered fastest in public.">
           <Board>
             {[[DISCUSSIONS, ISSUES], [SIGNUP, SECURITY]].map((row) => (
               <div className="two" key={row[0].id}>

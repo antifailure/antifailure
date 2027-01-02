@@ -16,6 +16,31 @@ test('the engine supplies the answer, even when a check passed beside a failure'
   assert.equal(factsOf({ conclusion: { answer: 'new' } }).answer, 'could_not_tell')
 })
 
+for (const level of ['fail', 'warn']) {
+  test(`a failed check appears once at its policy level: ${level}`, async () => {
+    const cases = JSON.parse(await readFile(new URL('./fixtures/engine-reports/conclusions.json', import.meta.url), 'utf8'))
+    const { report } = cases.find(({ name }: { name: string }) => name === `${level}, checks: only a failed one`)
+    const facts = factsOf(report)
+    assert.deepEqual(facts.broke, [{ rule: 'check', title: 'lint', level, count: 1 }])
+    assert.deepEqual(facts.ran, [{ kind: 'check', name: 'lint', result: 'fail' }])
+    assert.equal(facts.answer, level === 'fail' ? 'not_ready' : 'ready')
+  })
+}
+
+test('one summary covers multiple failed checks and survives missing details', () => {
+  const Findings = [{ Rule: 'check_failed', Level: 'warn', Count: 2, Title: '2 checks failed.' }]
+  const Checks = ['lint', 'unit'].map(Name => ({ Name, Verdict: 'fail' }))
+  assert.deepEqual(factsOf({ Findings, Checks }).broke, [
+    { rule: 'check', title: 'lint', level: 'warn', count: 1 },
+    { rule: 'check', title: 'unit', level: 'warn', count: 1 },
+  ])
+  for (const partial of [[], Checks.slice(0, 1)]) {
+    assert.deepEqual(factsOf({ Findings, Checks: partial }).broke, [
+      { rule: 'check_failed', title: '2 checks failed.', level: 'warn', count: 2 },
+    ])
+  }
+})
+
 test('bad elements leave the rest visible and private evidence stays out', () => {
   const facts = factsOf({
     Golden: 'copy-1', drafted: true, old_database: 'Earlier version',
@@ -60,6 +85,20 @@ test('unknown data stays unknown and summaries are bounded', () => {
   }
 })
 
+test('warnings cannot crowd a failed check out of what broke', () => {
+  for (const length of [199, 200]) {
+    const facts = factsOf({
+      Findings: Array.from({ length }, (_, i) => ({ Title: 'Warning ' + i, Level: 'warn' })),
+      Checks: [{ Name: 'Unit', Verdict: 'fail' }],
+    })
+    assert.equal(facts.ran[0]?.result, 'fail')
+    assert.equal(facts.broke[0]?.title, 'Unit')
+    assert.equal(facts.broke.length, 200)
+    assert.equal(facts.broke.at(-1)?.title, 'Warning 198')
+    assert.equal(facts.cut, length === 200)
+  }
+})
+
 test('a rehearsal or an inspection can finish without passing', () => {
   const facts = factsOf({
     Migration: { Tool: 'SQL', Pending: 1 }, InterfaceInspected: true,
@@ -95,6 +134,12 @@ test('every Go Run field has a reader or a reason to stay out', async () => {
     Compared: 'Branch comparisons belong to check history.',
     Since: 'Historical explanations belong to check history.',
     DocsBase: 'Link configuration is not a result.',
+    DeclaredRules: 'Unfinished identifies each missing database check and why it stopped.',
+    EffectsPassed: 'The table total does not identify individual checks.',
+    EffectsFailed: 'Findings carry missing effects at the configured level.',
+    EffectsUnknown: 'The table total cannot distinguish a skipped check from an error.',
+    ReplayCommand: 'Local commands do not belong in stored facts.',
+    ReplaySummary: 'Replay instructions and free text stay in the rendered report.',
   }
   const fields = new Map<string, string>()
   for (const line of body.split('\n')) {

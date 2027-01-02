@@ -464,7 +464,7 @@ func TestLeadsBack_ThePythonOfTheMachine(t *testing.T) {
 
 // Yarn 1 and pnpm copy a package of the project into node_modules, where it looks like
 // any other. The one that is there was made from the change.
-func TestLeadsBack_ACopiedPackage(t *testing.T) {
+func TestOldPackages_ACopiedPackage(t *testing.T) {
 	for name, c := range map[string]struct {
 		file, body string
 		copied     bool
@@ -488,9 +488,14 @@ func TestLeadsBack_ACopiedPackage(t *testing.T) {
 			p := pullRequest(t)
 			p.write(c.file, c.body)
 			p.commit()
-			got := p.orchestrator().leadsBack(t.Context(), "HEAD", t.TempDir(), "node a.js")
-			require.Equal(t, c.copied, strings.Contains(got, "a package comes from a folder of this project"), got)
-			require.Empty(t, p.orchestrator().leadsBack(t.Context(), "HEAD", t.TempDir(), "psql -f a.sql"), "psql needs no package")
+			o := p.orchestrator()
+			err := o.oldPackages(t.Context(), "HEAD", t.TempDir(), "node a.js", "")
+			if c.copied {
+				require.ErrorContains(t, err, "a package comes from a folder of this project")
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, o.oldPackages(t.Context(), "HEAD", t.TempDir(), "psql -f a.sql", ""), "psql needs no package")
 		})
 	}
 }

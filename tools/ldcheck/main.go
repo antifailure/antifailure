@@ -46,6 +46,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 // -X importpath.name=value, in whatever quoting a shell line happens to use.
@@ -137,7 +139,7 @@ func main() {
 		}
 		for _, name := range found {
 			gaps = append(gaps, fmt.Sprintf("%s, declared beside %s in %s",
-				name, strings.Join(sorted(stamped[dir]), ", "), dir))
+				name, strings.Join(mapkeys.Sorted(stamped[dir]), ", "), dir))
 		}
 	}
 
@@ -321,15 +323,6 @@ func anyStamped(names []string, stamped map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-func sorted(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func fail(format string, args ...any) {

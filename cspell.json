@@ -39,6 +39,7 @@
     "/AF-[A-Z]+-[0-9]+/"
   ],
   "words": [
+    "XCUI",
     "pipenv",
     "tfsec",
     "netem",

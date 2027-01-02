@@ -46,12 +46,6 @@ import type postgres from 'postgres'
 const here = path.dirname(fileURLToPath(import.meta.url))
 export const migrationsDir = path.join(here, '..', 'migrations')
 
-export interface AppliedMigration {
-  name: string
-  digest: string
-  appliedAt: Date
-}
-
 export interface MigrateResult {
   applied: string[]
   alreadyApplied: string[]

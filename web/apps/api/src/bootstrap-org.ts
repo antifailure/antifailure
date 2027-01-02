@@ -30,6 +30,7 @@
 // everything when they add one. --github-login is what makes that deliberate
 // rather than a coincidence.
 
+import { reasonFor } from './operator-input.ts'
 import { createPool, appendAudit, sql, type Pool } from '@antifailure/db'
 
 export class BootstrapRefused extends Error {}
@@ -186,12 +187,4 @@ async function assertUnrestricted(pool: Pool): Promise<void> {
         'the application serves requests with.',
     )
   }
-}
-
-/** The database's own words, not the driver's. drizzle wraps a failure as
- *  "Failed query: <sql>" and hangs the server's message off `cause`. */
-function reasonFor(error: unknown): string {
-  const cause = (error as { cause?: unknown }).cause
-  if (cause instanceof Error && cause.message) return cause.message
-  return error instanceof Error ? error.message : String(error)
 }

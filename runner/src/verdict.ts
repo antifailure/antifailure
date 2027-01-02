@@ -25,6 +25,8 @@ export type Cause =
    *  browser itself, a page that never loaded. Never the application's fault. An
    *  application that was there and has gone is an application-error. */
   | 'runner-failure'
+  /** The last action needed a browser question answered. */
+  | 'dialog-blocked'
   /** Something the environment owed the workflow was missing: a persona that
    *  could not sign in, a fixture with no route, a message that never arrived. */
   | 'environment-incomplete'
@@ -78,6 +80,7 @@ const VERDICT_FOR_CAUSE: Record<Cause, Verdict> = {
   'expectation-not-met': 'fail',
   'application-error': 'fail',
   'runner-failure': 'blocked',
+  'dialog-blocked': 'blocked',
   'environment-incomplete': 'blocked',
   'synthesized-response': 'unverified',
   'page-unreadable': 'unverified',
@@ -144,7 +147,7 @@ export function classify(attempts: readonly Attempt[]): Outcome {
 
   // A blocked or unverified attempt is about the environment rather than the
   // application, and it does not become a pass because a retry got luckier.
-  const blocking = attempts.find(
+  const blocking = attempts.find((a) => a.cause === 'dialog-blocked') ?? attempts.find(
     (a) => a.cause === 'runner-failure' || a.cause === 'environment-incomplete'
       || a.cause === 'budget-exhausted',
   );

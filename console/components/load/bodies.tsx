@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Button, CopyButton, Empty, Field, inputClass } from "@/components/ui";
+import { CopyButton, Empty, Field, inputClass } from "@/components/ui";
 import { Fact, Facts, KindMark } from "@/components/load/primitives";
 import {
   KIND_FACTS,

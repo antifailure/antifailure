@@ -39,6 +39,25 @@ func TestPeopleAreSentToTheMap(t *testing.T) {
 	require.Contains(t, readRepo(t, "CONTRIBUTING.md"), "(AGENTS.md)")
 }
 
+// TestTheMapIsTrue checks each reference, but cannot tell when one is missing.
+func TestEachJobExplainsWhatToChangeAndHowToCheckIt(t *testing.T) {
+	body := readRepo(t, mapFile)
+	section, _, _ := strings.Cut(body, "\n## Generated files")
+	jobs := strings.Split(section, "\n### ")[1:]
+	require.Len(t, jobs, 10, "the contributor guide promises ten jobs")
+	for _, job := range jobs {
+		title, steps, _ := strings.Cut(job, "\n")
+		t.Run(title, func(t *testing.T) {
+			require.Regexp(t, `(?m)^\*\*Expected result:\*\* \S`, steps)
+			edit, proof, found := strings.Cut(steps, "\n- Prove it")
+			require.True(t, found, "show how to check the result")
+			require.Regexp(t, "`[a-z]+/[^` ]+`", edit, "name a file or directory to edit")
+			command, _, _ := strings.Cut(proof, "\n")
+			require.Regexp(t, "`(just |cd |npm |go test |node --test )[^`]+`", command, "give a command to run")
+		})
+	}
+}
+
 // One wrong thing at a time in the real AGENTS.md, so that each rule is seen
 // to refuse something.
 func TestAWrongClaimIsFound(t *testing.T) {

@@ -1,12 +1,12 @@
 ---
 title: row is too big: size 9632, maximum size 8160
-description: One row has to fit into a page of 8 kB. Long texts are moved out of the way, but many columns with numbers are not. What helps and what does not.
+description: Why 1,200 bigint readings can be too wide for one row even when a much longer text value fits.
 message: row is too big: size %zu, maximum size %zu
 kind: data
 related: tables-can-have-at-most-1600-columns, index-row-size-exceeds-maximum
 ---
-**A row must fit into one page of 8 kB. One long text is no problem, because Postgres stores it elsewhere. Too many columns
-are.** Move groups of columns into another table, or into one `jsonb` column.
+**The row must fit on one database page, usually 8 kB.** Postgres can move long text out of the row, but not these
+fixed-size sensor readings. Store readings in a separate table with one row per sensor and measurement.
 
 Postgres lets you make such a table. The error comes with the data:
 
@@ -40,7 +40,7 @@ pointers alone fill the page, and you are back at the same error.
 
 ## One row for each reading
 
-This is nearly always the better shape for measurements, and it has no limit:
+With a row per sensor, all 1,200 readings fit. Adding a sensor no longer means adding a column:
 
 ```sql works
 CREATE TABLE sensor_readings (reading_id integer, sensor integer, value bigint, PRIMARY KEY (reading_id, sensor));
@@ -68,5 +68,5 @@ SELECT format('INSERT INTO small_readings VALUES (%s)', string_agg('7', ', '))
 FROM generate_series(1, 1600) n \gexec
 ```
 
-So if no value is larger than 2147483647, `integer` in place of `bigint` is enough. Changing the type writes the whole table
+So if every reading is between -2147483648 and 2147483647, `integer` in place of `bigint` is enough. Changing the type writes the whole table
 again.

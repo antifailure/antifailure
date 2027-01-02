@@ -8,7 +8,7 @@
 // the same code, and what was listed can be found.
 
 import { destructive } from '../explore.ts';
-import type { BrowserContext, Locator, Page as PWPage, Request } from 'playwright';
+import type { BrowserContext, ElementHandle, Locator, Page as PWPage, Request } from 'playwright';
 import { DESTRUCTIVE } from '../explore.ts';
 import { naming, SIGNS_OUT, type Naming } from '../names.ts';
 import { answerWithin, PageSilent } from './limit.ts';
@@ -341,6 +341,17 @@ function blocked(all: Element[], by: 'hand' | 'keyboard'): boolean {
 }
 
 let marks = 0;
+/** A submit button can stand outside its form. Check its owner and mark that
+ *  exact button together, without falling back to another with the same name. */
+export async function saveFor(pw: PWPage, form: ElementHandle): Promise<Judged | undefined> {
+  await help(pw);
+  return form.evaluate((owner, mark) => {
+    const af = (window as unknown as WithHelper).__af!;
+    const hit = af.list().find(({ e, c }) => c.form && !c.waits && !c.alone && (e as HTMLButtonElement).form === owner && /\b(?:save|update|apply|keep|done)\b/i.test(c.name));
+    return hit && af.judge(hit.e, mark);
+  }, `h${++marks}`);
+}
+
 /** judged reads one control and marks it, in a single step in the page. No mark is
  *  used twice, on this page or on any other. */
 export async function judged(pw: PWPage, one: Locator): Promise<Judged> {

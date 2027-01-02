@@ -93,8 +93,9 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. One blocked task beside one that passed normally exits zero.
+A browser dialog that stops the last step counts under policy.unevaluated,
+which defaults to fail.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -453,7 +454,7 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // Only fail is non zero. A blocked workflow exits zero and that is deliberate:
 // it means the runner or the environment could not carry a workflow through,
 // and a gap in the workflow tooling does not by itself fail somebody's build.
-// An invariant that could not be evaluated and a check that could not run are
+// A last-step dialog, an unevaluated invariant and a check that could not run are
 // different. Nobody looked at the data or ran the command, so they are a
 // finding at policy.unevaluated, which defaults to fail; only a project that
 // sets it to warn or ignore exits zero on them. Warn exits zero because that

@@ -101,7 +101,7 @@ function refusing(
     name: extension.name,
     routes: extension.routes.map((route): ExtensionRoute => route.permission === null
       ? { ...route, handler: (c: Context) => refuse(c, route) ?? route.handler(c) }
-      : { ...route, handler: (c, caller) => refuse(c, route) ?? route.handler(c, caller) }),
+      : { ...route, handler: (c, caller, lifecycle) => refuse(c, route) ?? route.handler(c, caller, lifecycle) }),
   }
 }
 

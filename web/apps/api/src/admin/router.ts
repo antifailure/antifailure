@@ -31,6 +31,7 @@ import { z } from 'zod'
 import { sql } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router } from '../trpc.ts'
+import { pageOf } from './pagination.ts'
 import { emergencyRouter, infraRouter } from './infra.ts'
 import { administrationRouter } from './administration.ts'
 import { customersRouter } from './customers.ts'
@@ -72,7 +73,7 @@ const page = z.object({
 })
 
 /**
- * The columns an operator read may name, per table.
+ * SAFE_COLUMNS: the columns an operator read may name, per table.
  *
  * RLS is row level and cannot restrict a column, and a GRANT cannot help either
  * when the operator path and the tenant path share one database role. So column
@@ -84,13 +85,12 @@ const page = z.object({
  * engine_tokens' hashes, admin_users.password_hash and password_salt. An
  * operator answering a support question never needs a credential, and a portal
  * that can display one is a portal that can leak one.
+ *
+ * organizations: id, slug, name, plan, created_at, suspended_at, suspended_reason
+ * users: id, github_login, email, name, created_at, suspended_at, suspended_reason
+ * sessions: id, user_id, org_id, created_at, last_seen_at, expires_at, revoked_at, ip, user_agent
+ * admin_users: id, email, name, role, is_root, suspended_at, last_signed_in_at, created_at
  */
-const SAFE_COLUMNS = {
-  organizations: ['id', 'slug', 'name', 'plan', 'created_at', 'suspended_at', 'suspended_reason'],
-  users: ['id', 'github_login', 'email', 'name', 'created_at', 'suspended_at', 'suspended_reason'],
-  sessions: ['id', 'user_id', 'org_id', 'created_at', 'last_seen_at', 'expires_at', 'revoked_at', 'ip', 'user_agent'],
-  admin_users: ['id', 'email', 'name', 'role', 'is_root', 'suspended_at', 'last_signed_in_at', 'created_at'],
-} as const
 
 /**
  * THE ONE `admin:` KEY, and why the lanes compose here rather than mounting
@@ -1109,27 +1109,6 @@ async function mustFindOrg(
   const row = rows[0]
   if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'No organization with that id.' })
   return row
-}
-
-/**
- * Turns one extra row into a cursor.
- *
- * Asking for limit + 1 and returning limit is how "is there more" is answered
- * without a second count query, which on a cross-tenant table is the expensive
- * one.
- */
-function pageOf<Row, Out>(
-  rows: Row[],
-  limit: number,
-  cursorOf: (row: Row) => string,
-  map: (row: Row) => Out,
-): { rows: Out[]; nextCursor: string | null } {
-  const more = rows.length > limit
-  const visible = more ? rows.slice(0, limit) : rows
-  return {
-    rows: visible.map(map),
-    nextCursor: more && visible.length > 0 ? cursorOf(visible[visible.length - 1]!) : null,
-  }
 }
 
 function iso(value: Date | string): string {

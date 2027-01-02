@@ -7,7 +7,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { ago, bytes, until, usd } from "./format.ts";
+import { ago, bytes, formatCurrency, until, usd, when } from "./format.ts";
 
 describe("how far away a time is", () => {
   const now = Date.now();
@@ -49,7 +49,29 @@ describe("how far away a time is", () => {
   });
 });
 
+test("timestamps keep the local date and time for each row", () => {
+  for (const iso of ["2026-01-02T00:01:00Z", "2026-07-04T23:59:00Z"]) {
+    const date = new Date(iso);
+    const expected = date.toLocaleString(undefined, {
+      year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+    assert.equal(when(iso), expected);
+    assert.equal(when(date), expected);
+  }
+  assert.equal(when("invalid"), "--");
+  assert.equal(when(null), "--");
+});
+
 describe("money", () => {
+  test("the currency follows each row, even after an invalid code", () => {
+    for (const currency of ["USD", "JPY", "JPY", "EUR", "USD"]) {
+      const expected = (-12.345).toLocaleString(undefined, { style: "currency", currency });
+      assert.equal(formatCurrency(-12.345, currency), expected);
+    }
+    assert.throws(() => formatCurrency(1, "invalid"), RangeError);
+    assert.equal(usd(1), (1).toLocaleString(undefined, { style: "currency", currency: "USD" }));
+  });
+
   test("a whole number of dollars keeps its cents", () => {
     assert.equal(usd(7500), "$7,500.00");
   });

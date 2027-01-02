@@ -28,6 +28,7 @@
 // with a reason rather than a caught exception with a SQLSTATE.
 
 import { createHmac, randomUUID } from 'node:crypto'
+import { asDay } from '../dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
@@ -189,13 +190,6 @@ function provenRun(name: EventName, payload: Record<string, unknown>): boolean {
   return verdict === 'pass' || verdict === 'fail' || verdict === 'flaky'
 }
 
-/** The day an event belongs to, in UTC. Dates rather than timestamps in the
- *  facts table, because the question is which week an organization activated
- *  and a timestamp answers a question nobody asked more identifiably. */
-function dayOf(at: Date): string {
-  return at.toISOString().slice(0, 10)
-}
-
 export function createAnalytics(options: AnalyticsOptions): Analytics {
   const { secret, clock, counters } = options
   const enabled = secret !== null
@@ -280,7 +274,7 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
         // engine retried a batch, which is the number a bill gets checked
         // against.
         if (orgSurrogate) {
-          await moveFacts(tx as unknown as Db, orgSurrogate, name, validated.payload, dayOf(event.occurredAt))
+          await moveFacts(tx as unknown as Db, orgSurrogate, name, validated.payload, asDay(event.occurredAt))
         }
 
         counters.events.inc({ name, outcome: 'recorded' })

@@ -20,11 +20,10 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import postgres from 'postgres'
 import { sql, type Db } from '@antifailure/db'
 import { RealStripeClient } from '../src/billing/stripe.ts'
 import type { StripeConfig } from '../src/billing/plans.ts'
@@ -41,7 +40,7 @@ import {
   retryPayment,
 } from '../src/admin/money.ts'
 import { IN_FLIGHT_GRACE_MS, MAX_ATTEMPTS, fingerprint, keyFor } from '../src/admin/ledger.ts'
-import { adminUrl, available, dropOrg, seedOrg, startApi, type ApiHarness, type Org } from './harness.ts'
+import { available, dropOrg, seedOrg, startApi, type ApiHarness, type Org } from './harness.ts'
 
 
 /** This file's own source, so the check below can ask whether an operation is

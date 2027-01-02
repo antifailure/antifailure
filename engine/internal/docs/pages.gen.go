@@ -2786,6 +2786,12 @@ It is removed afterwards.
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
 
+An error that nothing caught can show on many pages. It is one problem in the report when it has
+the same words and comes from the same place in the script, and the report names every page.
+Numbers and ids in the words do not count, so "Order 12 is not there" and "Order 7 is not there"
+are one error. Each page is still compared with the target branch by itself: an error that is new
+on one page fails the check, also when other pages had it before.
+
 A check on the target branch can leave something out, such as a button whose two quick
 presses could not be compared, or a menu on a phone that could not be opened. Then nobody
 knows whether the defect is old, and it counts as one that could not be asked about. It is
@@ -6921,6 +6927,59 @@ different ways. And a third test compares the table
 above against the guard's own source in both directions, so a site added without
 a row here, or a row here naming a refusal that does not happen, is a failure
 rather than a slow drift.
+`,
+	"enterprise/approval-before-merge.md": `---
+title: Approval before merge
+description: Require a second person to approve a commit before the Antifailure check passes on GitHub.
+sidebar:
+  order: 13
+---
+
+On Team and Enterprise, open **Settings** and find **Approval before merge**.
+Choose the lowest role that can approve and save the rule. It starts off.
+An owner can approve for an admin, and either can approve for a member.
+Viewers cannot approve. Only an owner can lower a rule that asks for an owner,
+or turn it off. The audit log keeps every change of the rule.
+
+Whoever opened the pull request cannot approve it. Neither can anybody who
+pushed to it after it was opened, or who pushed its newest commit. A later push
+by someone else, or by a bot, changes nothing about that. GitHub account IDs
+identify people, so a changed username makes no difference. Antifailure sees who
+pushed, and cannot see who wrote. If a colleague pushes your commits for you,
+they count as the author and you do not. The same goes for a bot that commits
+what you asked it to.
+
+In GitHub, open the repository's **Settings**, then **Rules** and **Rulesets**.
+Edit an active ruleset for the target branch. Under **Require status checks
+to pass**, add **Antifailure** from the GitHub App and save. The installation
+needs [permission to write checks](/docs/self-hosting/production). Without a
+required check, GitHub can still allow a merge.
+
+The rule applies the next time Antifailure publishes a check. Once the checks
+pass, follow **Waiting for approval** to the [change record](/docs/enterprise/change-record).
+Choose **Approve** and confirm the commit, run and target branch. Approval
+covers just that combination. A new commit, another run or a different target
+needs its own approval. Antifailure notices a change of target when GitHub
+reports it, usually moments later. Switching back to an approved target restores
+approval for the same commit and run.
+
+An approval counts while the person who gave it still has the role the rule asks
+for. When you raise the rule, Antifailure checks open pull requests again right
+away. When somebody leaves or gets a lower role, their approvals stop counting
+and the check waits again within about five minutes.
+
+GitHub checks belong to commits. If two open pull requests in the same
+repository share a commit, both need approval. Closing one leaves only the
+other to approve. A draft counts too. If it has no passing run yet, mark it
+ready for review and get approval, close it, or move it to another commit.
+
+If GitHub cannot identify both authors, approval waits. If GitHub has no
+record of who pushed the commit, push again before asking for approval.
+Permission to run a fork is separate.
+
+Turning the rule off releases held checks on open pull requests. If the plan
+or license stops covering the rule, the next update releases them. The control
+plane also revisits held checks in the background.
 `,
 	"enterprise/audit-stream.md": `---
 title: Audit stream
@@ -22462,8 +22521,9 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. One blocked task beside one that passed normally exits zero.
+A browser dialog that stops the last step counts under policy.unevaluated,
+which defaults to fail.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
@@ -29730,7 +29790,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
 | ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
-| ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
+| ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, a check that could not run, or a task whose last step was blocked by a browser dialog counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
@@ -34104,48 +34164,86 @@ if the pinned image cannot run the steps below. ` + "`" + `:latest` + "`" + ` mo
 so neither names anything checkable.
 
 
-Four steps, and the order is not optional. The first two stand the server up.
-The second two give it a tenant and an owner, and skipping them is the mistake
-that makes a fresh control plane look broken: a tenant normally begins when
-somebody installs the GitHub App, so before that every sign-in lands with no
-organization, no page in the console can be reached, and nothing explains why.
+### Before you start
+
+This example runs on one machine with Docker, OpenSSL, curl and port 8080
+free. Keep the same shell open. It creates a **disposable** Postgres database
+on a Docker network where the server can reach it as ` + "`" + `db` + "`" + `. Only the server
+publishes a port, and only on this machine. For a permanent installation,
+use a persistent database, keep its credentials in a secret store and serve
+the public address over HTTPS.
+
+You also need a GitHub sign-in client. Export ` + "`" + `AF_GITHUB_CLIENT_ID` + "`" + ` and
+` + "`" + `AF_GITHUB_CLIENT_SECRET` + "`" + ` in your shell and register this callback:
+` + "`" + `http://127.0.0.1:8080/auth/github/callback` + "`" + `. This is for signing in, not
+installing the GitHub App on a repository. Without a working provider or
+a local simulation of it, you can start the server but cannot finish step 4.
 
 ` + "`" + "`" + "`" + `sh
-# 1. Prepare the database. Applies the schema, creates the application role,
-#    and grants it the membership that makes the schema visible to it.
-docker run --rm \
-  -e AF_MIGRATION_DATABASE_URL=postgres://owner:...@db:5432/antifailure \
-  -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
+server=http://127.0.0.1:8080
+owner_password=$(openssl rand -hex 24)
+owner_url="postgres://owner:$owner_password@db:5432/antifailure"
+app_url="postgres://af_app:$(openssl rand -hex 24)@db:5432/antifailure"
+
+docker network create af-local
+docker run -d --rm --name af-db --network af-local --network-alias db \
+  -e POSTGRES_USER=owner -e POSTGRES_PASSWORD="$owner_password" \
+  -e POSTGRES_DB=antifailure postgres:17-alpine
+docker exec af-db pg_isready -h 127.0.0.1 -U owner -d antifailure
+` + "`" + "`" + "`" + `
+
+Repeat the last command until it says **accepting connections**. If it
+doesn't, check ` + "`" + `docker logs af-db` + "`" + `. Stop if any of the next steps fails.
+
+### Start the server and create the first owner
+
+` + "`" + "`" + "`" + `sh
+# 1. Apply the schema and create the application role.
+docker run --rm --network af-local \
+  -e AF_MIGRATION_DATABASE_URL="$owner_url" -e AF_DATABASE_URL="$app_url" \
   ghcr.io/antifailure/control-plane:main-fa6c8aa node bootstrap.mjs
 
-# 2. Serve. Note what is absent: no migration credential, and no AF_MIGRATE.
-docker run \
-  -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
-  -e AF_GITHUB_CLIENT_ID=... \
-  -e AF_GITHUB_CLIENT_SECRET=... \
-  -e AF_GITHUB_REDIRECT_URI=https://cp.example.com/auth/github/callback \
-  -p 8080:8080 ghcr.io/antifailure/control-plane:main-fa6c8aa
+# 2. Serve without the migration credential or AF_MIGRATE.
+docker run -d --name af-server --network af-local \
+  -e AF_DATABASE_URL="$app_url" -e AF_APP_BASE_URL="$server" \
+  -e AF_GITHUB_CLIENT_ID -e AF_GITHUB_CLIENT_SECRET \
+  -e AF_GITHUB_REDIRECT_URI="$server/auth/github/callback" \
+  -p 127.0.0.1:8080:8080 ghcr.io/antifailure/control-plane:main-fa6c8aa
+
+curl -fsS "$server/readyz"
 ` + "`" + "`" + "`" + `
+
+Docker returns before the server is ready. The first request can return
+an empty reply or a connection reset. Repeat the curl command until it
+returns ` + "`" + `"ready":true` + "`" + ` before creating the organization or signing in.
+If it keeps failing, check ` + "`" + `docker logs af-server` + "`" + ` and the database address.
+Unlike ` + "`" + `/health` + "`" + `, ` + "`" + `/readyz` + "`" + ` checks the database connection.
 
 ` + "`" + "`" + "`" + `sh
-# 3. Create the first organization. It creates no account and grants nobody
-#    anything, so it is not a way in on its own.
-node apps/api/src/backup-cli.ts create-org \
-  --url postgres://owner:...@db:5432/antifailure \
-  --org acme --name "Acme" --github-login acme
-
-# 4. Sign in at https://cp.example.com so your account exists, then make
-#    yourself the owner. It writes an audit entry saying a break-glass was used.
-node apps/api/src/backup-cli.ts break-glass \
-  --url postgres://owner:...@db:5432/antifailure \
-  --org acme --github-login you --role owner --reason "first owner"
+# 3. Create the organization. It has no members yet.
+docker exec af-server node apps/api/src/backup-cli.ts create-org \
+  --url "$owner_url" --org acme --name "Acme" --github-login acme
 ` + "`" + "`" + "`" + `
 
-Both run inside the image, from its working directory, so reach them with
-` + "`" + `docker exec` + "`" + ` on the running container or ` + "`" + `docker run --rm ... node
-apps/api/src/backup-cli.ts` + "`" + `. Installed on a host they are on the path as
-` + "`" + `af-control-plane-backup` + "`" + `, which is how the [operations
-page](/docs/self-hosting/operations#nobody-can-sign-in) writes break-glass.
+**4. Open http://127.0.0.1:8080 and sign in once** to create your account.
+Replace ` + "`" + `you` + "`" + ` below with the GitHub login you just used. This grants that
+account ownership and records the change in the audit log.
+
+` + "`" + "`" + "`" + `sh
+docker exec af-server node apps/api/src/backup-cli.ts break-glass \
+  --url "$owner_url" --org acme --github-login you --role owner --reason "first owner"
+` + "`" + "`" + "`" + `
+
+If the browser says GitHub refused sign-in even though the account exists,
+check ` + "`" + `AF_APP_BASE_URL` + "`" + `. The server needs it to send the browser back after
+sign-in. Use the same origin for the GitHub callback as in step 2.
+
+After step 4, sign in again to enter the organization as its owner. Then
+[connect the engine](#connecting-an-engine) to record your first result.
+
+On a host without Docker, the equivalent command is
+` + "`" + `af-control-plane-backup` + "`" + `, as shown in the [operations
+page](/docs/self-hosting/operations#nobody-can-sign-in).
 
 Step 3 prints what it did:
 
@@ -34282,11 +34380,55 @@ repository and nothing has to be rotated. The rest of this section is for an
 engine running somewhere GitHub will not vouch for it: a developer's machine, a
 self-hosted runner outside Actions, or another CI system.
 
-Mint one from a terminal.
+### Record the first result
+
+On your machine, set the address **before** signing in. Use the public
+address you set as ` + "`" + `AF_APP_BASE_URL` + "`" + ` on the server. Approve the code in your
+browser. The login saves a credential for that address, but it does not
+select the address for later commands. Omit ` + "`" + `--scope tokens.manage` + "`" + ` if you
+only want to run tests here and won't create a token for another runner.
 
 ` + "`" + "`" + "`" + `sh
-af login --control-plane https://cp.example.com --scope tokens.manage
-af token create ci
+export AF_CONTROL_PLANE_URL=http://127.0.0.1:8080
+af login --control-plane "$AF_CONTROL_PLANE_URL" --scope tokens.manage
+` + "`" + "`" + "`" + `
+
+Keep the address set in every shell that runs tests. Without it, a saved
+self-hosted login alone leaves the result on your machine without warning.
+If you set ` + "`" + `AF_CONTROL_PLANE_TOKEN` + "`" + ` but omit the address, the engine tries
+the hosted service instead. Set the address and token together.
+
+In a [project with a runner](/docs/getting-started/quickstart) and at least
+one workflow, check that the Git remote ` + "`" + `origin` + "`" + ` identifies the repository.
+If the checkout has no remote, supply the owner and repository name yourself.
+Without that information the server can store events without showing a run.
+
+` + "`" + "`" + "`" + `sh
+# Only if origin is missing. Replace acme/orders with your repository.
+export GITHUB_REPOSITORY=acme/orders
+` + "`" + "`" + "`" + `
+
+Run this in the same shell. Your saved login is enough for this test.
+
+` + "`" + "`" + "`" + `sh
+af ci --report-json report.json
+` + "`" + "`" + "`" + `
+
+In the console, open **Runs** and refresh the page. Under **Recent runs**,
+open **workflows** for your repository and branch, not a comparison run.
+Compare **Verdicts**, or **Results** in newer versions, with the workflow name and verdict in ` + "`" + `report.json` + "`" + `.
+**Complete** means the run finished, not that the check passed. A local
+report alone does not show that the server recorded the result.
+
+### Give a separate runner an engine token
+
+The local example only accepts connections from this machine. For a
+runner on another machine, use an HTTPS address it can reach instead of
+` + "`" + `127.0.0.1` + "`" + `. Sign in to that server with ` + "`" + `--scope tokens.manage` + "`" + ` and
+create the token in the same shell:
+
+` + "`" + "`" + "`" + `sh
+af token create ci --control-plane "$AF_CONTROL_PLANE_URL"
 ` + "`" + "`" + "`" + `
 
 The scope has to be asked for by name because minting produces a credential, and
@@ -34295,7 +34437,8 @@ the words appear on the screen where the login is approved. A token from a plain
 and neither is an engine token: only a person who is an owner or an admin right
 now can mint.
 
-` + "`" + `af token create` + "`" + ` prints the token once and the export lines to put it in:
+` + "`" + `af token create` + "`" + ` prints the token once. Set both variables on the runner.
+Store the token as a CI secret, not in the repository. For example:
 
 ` + "`" + "`" + "`" + `sh
 export AF_CONTROL_PLANE_URL=https://cp.example.com
@@ -34335,6 +34478,17 @@ env-pr-41.
 The second half is usually the answer: an engine with no token, or one pointed
 at a different control plane, creates environments the control plane never hears
 about.
+
+## Remove the local example
+
+When you finish with the disposable example, these commands **delete its
+database and results**:
+
+` + "`" + "`" + "`" + `sh
+docker rm -f af-server af-db
+docker network rm af-local
+unset owner_password owner_url app_url server AF_CONTROL_PLANE_URL
+` + "`" + "`" + "`" + `
 
 ## Health checks
 

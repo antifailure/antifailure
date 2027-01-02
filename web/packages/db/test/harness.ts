@@ -454,6 +454,9 @@ export async function seedTenant(admin: postgres.Sql, label: string): Promise<Fi
       org_id, repository_id, number, head_sha, head_ref, base_ref, head_repository)
     VALUES (${orgId}, ${repoId}, 1, ${headSha}, 'feature', 'main', ${`${slug}/app`})
     RETURNING id`
+  await admin`INSERT INTO merge_rules (org_id, required_role, updated_by) VALUES (${orgId}, 'admin', ${userId})`
+  await admin`INSERT INTO change_approvals (org_id, pull_request_id, head_sha, base_ref, attempt, approved_by, label)
+    VALUES (${orgId}, ${pullRequest!.id}, ${headSha}, 'main', 1, ${userId}, 'test-reviewer')`
   // OVERDUE, deliberately. The sweeper policies admit a row only when it is
   // already past its deadline, so a fixture whose generation is not overdue
   // cannot see whether those policies leak across tenants: the row condition

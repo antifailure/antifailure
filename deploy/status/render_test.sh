@@ -85,7 +85,7 @@ expect_exit() { # expect_exit <description> <expected> <actual>
 scripts() { # scripts <name> -> prints the path
   local dir="$WORK/scripts-$1"
   mkdir -p "$dir/incidents"
-  cp "$HERE/page.jq" "$HERE/feed.jq" "$HERE/incidents.sh" "$dir/"
+  cp "$HERE/page.jq" "$HERE/feed.jq" "$HERE/status.jq" "$HERE/incidents.sh" "$dir/"
   cp "$HERE/targets.json" "$dir/targets.json"
   chmod +x "$dir/incidents.sh"
   echo "$dir"
@@ -237,6 +237,17 @@ expect "the feed names which failure it was" "$d/feed.xml" "HTTP 503"
 expect_exit "only the other probed component is operational; the five unprobed ones are not" 1 "$(grep -o '>Operational<' "$d/index.html" | wc -l | tr -d ' ')"
 
 # ---------------------------------------------------------------------------
+case_start "legacy failures and explicit false readings stay with their component"
+d="$WORK/mixed"; mkdir -p "$d"; s="$(scripts mixed)"
+{ reading console 600 true
+  reading control-plane-api 600 false | jq -c '.ready = true'
+  reading control-plane-api 900 false | jq -c 'del(.id, .ok) | .ready = false'
+} > "$d/readings.jsonl"
+run "$d" "$d/readings.jsonl" "$s"
+expect "the API is down" "$d/index.html" ">Major Outage<"
+expect "the feed combines both failures" "$d/feed.xml" "Control plane API: 2 failed checks, still failing"
+expect_exit "the rollup counts neither as passing" 0 "$(jq '.days[] | select(.id == "control-plane-api") | .ok' "$d/daily.json")"
+
 case_start "two components down at once"
 d="$WORK/down2"; mkdir -p "$d"; s="$(scripts down2)"
 { reading console 600 false; reading control-plane-api 600 false; } > "$d/readings.jsonl"

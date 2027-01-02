@@ -172,13 +172,14 @@ func OnThisMachine(host string) bool {
 const usualCause = "It is usually a dependency somebody added without noticing."
 
 // SeenBefore writes into e which of its hosts the target branch asked for too.
+// What is or can be the address of a cloud's own credentials is never one of them.
 func SeenBefore(e *report.Egress, before []string) {
 	if e == nil {
 		return
 	}
 	e.SurprisesBefore = nil
 	for _, h := range e.Surprises {
-		if slices.Contains(before, h) {
+		if slices.Contains(before, h) && isName(hostKey(h)) {
 			e.SurprisesBefore = append(e.SurprisesBefore, h)
 		}
 	}

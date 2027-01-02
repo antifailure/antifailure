@@ -224,7 +224,7 @@ export async function provisionPersonalOrganization(
 export const MOVES_WITH_IT = [
   'members', 'invitations', 'sessions', 'audit_entries',
   'billing_customers', 'billing_contacts', 'billing_checkout_attempts', 'billing_events',
-  'payment_methods', 'subscriptions', 'invoices',
+  'payment_methods', 'subscriptions', 'invoices', 'merge_rules',
   // What an operator set for it, and how far the usage job has counted.
   'admin_operations', 'entitlement_overrides', 'feature_flag_targets', 'usage_rollup_state',
 ]
@@ -233,7 +233,7 @@ export const MOVES_WITH_IT = [
  *  the schema, so a new table has to be put in one of them. */
 export const STAYS_WHERE_IT_IS = [
   'alert_channels', 'alert_messages', 'alert_states', 'artifact_chunks', 'artifacts',
-  'audit_stream_destinations', 'audit_stream_positions', 'check_results', 'check_runs',
+  'audit_stream_destinations', 'audit_stream_positions', 'change_approvals', 'check_results', 'check_runs',
   'check_schedules', 'custom_role_grants', 'custom_role_permissions', 'custom_roles',
   'engine_tokens', 'environment_usage', 'environment_usage_daily', 'environments', 'events',
   'github_deliveries', 'github_installations', 'golden_versions', 'masking_rules',

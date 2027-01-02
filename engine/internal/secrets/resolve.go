@@ -24,6 +24,7 @@ package secrets
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -222,7 +223,7 @@ func Resolve(ctx context.Context, chain *Chain, req Request) (*Resolved, error) 
 					g.spec.Sandbox = true
 				}
 			}
-			if !containsString(g.services, sv.Service) {
+			if !slices.Contains(g.services, sv.Service) {
 				g.services = append(g.services, sv.Service)
 			}
 		}
@@ -326,20 +327,11 @@ func Resolve(ctx context.Context, chain *Chain, req Request) (*Resolved, error) 
 	return out, nil
 }
 
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
 func servicesOf(gs []*group) []string {
 	var out []string
 	for _, g := range gs {
 		for _, s := range g.services {
-			if !containsString(out, s) {
+			if !slices.Contains(out, s) {
 				out = append(out, s)
 			}
 		}

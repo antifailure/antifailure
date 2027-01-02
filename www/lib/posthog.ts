@@ -111,7 +111,7 @@
  */
 
 import type { PostHog, PostHogConfig } from "posthog-js";
-import { isWebsitePreview, measurementStatus, onMeasurementChanged } from "./beacon";
+import { isWebsitePreview, measurementStatus, onMeasurementChanged, previewContentMounted } from "./beacon";
 
 /** The project API key. Public by design: it ships in browser JavaScript, it
  *  can only write events into one project, and it reads nothing back.
@@ -344,11 +344,6 @@ let previewPaused = false;
  *  and outlives the press, so switching back on has to undo it explicitly. */
 let optedOut = false;
 
-function previewContentMounted(): boolean {
-  return typeof document !== "undefined" && typeof document.querySelector === "function" &&
-    document.querySelector(".af-cms-preview") !== null;
-}
-
 /** Preview is a temporary page boundary, never a persistent consent change.
  * stopSessionRecording may flush a buffer; before_send refuses that flush
  * while paused. The permanent blockSelector keeps draft DOM out of the
@@ -382,10 +377,12 @@ function pausePreviewAnalytics(): void {
  */
 export async function startProductAnalytics(): Promise<void> {
   if (typeof window === "undefined") return;
-  if (!measurementStatus().measuring || previewContentMounted()) {
-    if (isWebsitePreview() || previewContentMounted()) pausePreviewAnalytics();
+  const { measuring } = measurementStatus();
+  if ((!measuring && isWebsitePreview()) || previewContentMounted()) {
+    pausePreviewAnalytics();
     return;
   }
+  if (!measuring) return;
   if (client) {
     if (optedOut) {
       optedOut = false;

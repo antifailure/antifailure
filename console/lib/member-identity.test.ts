@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { manageableLogin, memberKey, memberLabel } from "./member-identity.ts";
+import { manageableLogin, memberDetail, memberKey, memberLabel } from "./member-identity.ts";
+import { auditReason } from "./audit-reason.ts";
 
 const github = { github_login: "octocat", name: "The Octocat", user_id: "u-1" };
 const sso = { github_login: null, name: "Ada Lovelace", user_id: "u-2" };
@@ -15,6 +16,22 @@ test("a GitHub member is named, keyed and managed by their login", () => {
 test("a member from SSO or SCIM, with no login, is named by their own name", () => {
   assert.equal(memberLabel(sso), "Ada Lovelace");
   assert.equal(memberLabel(bare), "Directory account");
+});
+
+test("Members and support history identify the same person without adding names to Audit", () => {
+  assert.equal(memberDetail(github), "The Octocat");
+  assert.equal(memberDetail({ ...github, name: "octocat" }), null);
+  for (const action of ["impersonation.started", "impersonation.ended"]) {
+    const login = auditReason({ githubLogin: github.github_login }, "admin", action, github.user_id);
+    assert.ok(login && login.includes(memberLabel(github)));
+    assert.ok(!login.includes("The Octocat"));
+    for (const member of [sso, bare, { ...sso, github_login: " " }]) {
+      assert.equal(memberDetail(member), `Member ID: ${member.user_id}`);
+      const reason = auditReason({ githubLogin: member.github_login }, "admin", action, member.user_id);
+      assert.ok(reason && reason.includes(member.user_id));
+      assert.ok(!reason.includes(memberLabel(member)));
+    }
+  }
 });
 
 test("directory accounts have distinct row keys although they share a null login", () => {

@@ -23,6 +23,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
+import { asIso } from '../dates.ts'
 import { router, orgProcedure, audit, withinOwnRole, type OrgContext } from '../trpc.ts'
 import { ROLES, ROLE_PERMISSIONS, permits, type Role } from '../permissions.ts'
 import { hasHostedAccess } from '../hosted.ts'
@@ -1033,7 +1034,3 @@ export const accountRouter = router({
       })
     }),
 })
-
-function asIso(v: Date | string): string {
-  return (v instanceof Date ? v : new Date(v)).toISOString()
-}

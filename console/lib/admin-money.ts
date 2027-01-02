@@ -13,6 +13,7 @@
 
 import { query, useApi } from "@/lib/api";
 import { adminMutate } from "@/lib/admin";
+import { formatCurrency } from "@/lib/format";
 import { ZERO_DECIMAL } from "@/lib/minor-units";
 
 /** Minor units, as the provider counts them, beside their currency.
@@ -29,7 +30,7 @@ export function money(minor: number | null | undefined, currency: string | null 
   const code = (currency ?? "usd").toUpperCase();
   const value = ZERO_DECIMAL.has(code) ? minor : minor / 100;
   try {
-    return value.toLocaleString(undefined, { style: "currency", currency: code });
+    return formatCurrency(value, code);
   } catch {
     // A code Intl has never heard of. The number beside the code is worse
     // looking and still unambiguous, which is the property that matters on a

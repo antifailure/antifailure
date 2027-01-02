@@ -303,3 +303,18 @@ func TestWhatIsCommittedInTheStateDirectoryCounts(t *testing.T) {
 	c.commit()
 	require.Contains(t, setupOf(c, m), "the change touches the masking rules")
 }
+
+func TestSettingsFileBoundaries(t *testing.T) {
+	for _, p := range []string{"app/.envrc", ".github/workflows/test.yml", "app/.forgejo/workflows/test.yml"} {
+		require.True(t, settingsFile(p), p)
+	}
+	for _, p := range []string{"app/.github-old/test.yml", "app/prefix.github/test.yml", "app/.forgejo", "app/config.go"} {
+		require.False(t, settingsFile(p), p)
+	}
+}
+
+func BenchmarkSettingsFile(b *testing.B) {
+	for b.Loop() {
+		settingsFile("server/internal/orders/service.go")
+	}
+}

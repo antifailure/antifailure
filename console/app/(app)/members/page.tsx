@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { mutate, query, useApi } from "@/lib/api";
-import { manageableLogin, memberKey, memberLabel } from "@/lib/member-identity";
+import { manageableLogin, memberDetail, memberKey, memberLabel } from "@/lib/member-identity";
 import { withoutRemoved, type Removed } from "@/lib/members-view";
 import { useSessionContext } from "@/components/session";
 import { PlanLimit } from "@/components/PlanLimit";
@@ -65,11 +66,6 @@ interface SentInvitation {
   expiresAt: string;
   emailed: boolean;
   note: string | null;
-}
-
-
-function saidWrong(err: unknown): string {
-  return err instanceof Error ? err.message : "That did not work.";
 }
 
 /* -------------------------------------------------------------------------
@@ -606,9 +602,9 @@ function Members() {
                               )}
                               <span className="min-w-0">
                                 <span className="block truncate text-ink">{memberLabel(m)}</span>
-                                {m.name && m.name !== memberLabel(m) ? (
-                                  <span className="block truncate text-[12px] text-dim">
-                                    {m.name}
+                                {memberDetail(m) ? (
+                                  <span className="block whitespace-normal break-words text-[12px] text-dim">
+                                    {memberDetail(m)}
                                   </span>
                                 ) : null}
                                 {m.removal_refused ? (

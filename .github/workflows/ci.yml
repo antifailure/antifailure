@@ -931,7 +931,9 @@ jobs:
         # -count=1: the cache cannot see files these read outside tools/,
         # and tools/installsh runs install.sh through sh, so a broken installer
         # was reported ok from cache. See the justfile recipe.
-        run: cd tools && go test ./... -count=1 -timeout 5m
+        run: |
+          python3 -B -m unittest discover -s tools -p test_tasks.py
+          cd tools && go test ./... -count=1 -timeout 5m
 
       # Save Go build cache at the end of the job (only on main, only on cache miss)
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

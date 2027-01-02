@@ -49,6 +49,7 @@
 // same connection string break-glass and create-org take, and proves it can
 // write before it decides anything.
 
+import { reasonFor } from '../operator-input.ts'
 import { createPool, appendAdminAudit, sql, type Pool } from '@antifailure/db'
 import { couldBeOperatorAddress, hashPassword } from './session.ts'
 import { passwordRefusal } from './password.ts'
@@ -399,11 +400,4 @@ async function assertUnrestricted(pool: Pool): Promise<void> {
         'bootstrap job uses, not the one in AF_DATABASE_URL.',
     )
   }
-}
-
-/** The database's own words, not the driver's. */
-function reasonFor(error: unknown): string {
-  const cause = (error as { cause?: unknown }).cause
-  if (cause instanceof Error && cause.message) return cause.message
-  return error instanceof Error ? error.message : String(error)
 }

@@ -64,6 +64,7 @@ export function factsOf(report: unknown) {
   const run = object(report) ?? {}
   const ran: { kind: Kind; name: string; result: Result }[] = []
   const broke: { rule: string; title: string; level: 'fail' | 'warn'; count: number }[] = []
+  const warnings: typeof broke = []
   const older: { title: string; count: number }[] = []
   const notChecked: { what: string; reason: string }[] = []
   let cut = false
@@ -116,11 +117,39 @@ export function factsOf(report: unknown) {
     })
   }
 
+  let checksReported = false
+
+  // The engine emits a single finding for all failed checks. Expand it at
+  // its policy level, keeping the summary if any details are missing.
+  function* findings() {
+    for (const value of list(run.Findings)) {
+      const item = object(value)
+      if (item?.Rule !== 'check_failed' || item.not_checked === true ||
+          (item.Level !== 'fail' && item.Level !== 'warn')) {
+        yield item
+        continue
+      }
+      if (checksReported) continue
+      checksReported = true
+      const names: string[] = []
+      for (const row of list(run.Checks)) {
+        const check = object(row)
+        const name = check?.Verdict === 'fail' && text(check.Name)
+        if (name) add(names, name)
+      }
+      if (names.length < (count(item.Count) || 1)) {
+        yield item
+        continue
+      }
+      for (const name of names) yield { Rule: 'check', Level: item.Level, Title: name, older: item.older }
+    }
+  }
+
   function record(kind: Kind, name: string, word: unknown, reason: string | null = '') {
     const result = word === 'pass' || word === 'fail' || word === 'flaky' ? word : 'none'
     add(ran, { kind, name, result })
     if (result === 'none' && reason !== null) gap(name, reason)
-    if (result === 'fail' && (kind === 'workflow' || kind === 'check' || kind === 'invariant')) {
+    if (result === 'fail' && (kind === 'workflow' || (kind === 'check' && !checksReported) || kind === 'invariant')) {
       add(broke, { rule: kind, title: name, level: 'fail', count: 1 })
     }
   }
@@ -174,8 +203,7 @@ export function factsOf(report: unknown) {
   const summaries = new Map<string, string>()
   const failed = new Set<Kind>()
   const unchecked = new Set<Kind>()
-  for (const value of list(run.Findings)) {
-    const item = object(value)
+  for (const item of findings()) {
     const rule = text(item?.Rule)
     const title = text(item?.Title) || rule
     if (!item || !title) {
@@ -207,7 +235,7 @@ export function factsOf(report: unknown) {
     }
     if (kind && (item.Level === 'fail' || rule === 'migration_failed')) failed.add(kind)
     if (item.Level === 'fail' || item.Level === 'warn') {
-      add(broke, { rule, title, level: item.Level, count: count(item.Count) ?? 1 })
+      add(item.Level === 'fail' ? broke : warnings, { rule, title, level: item.Level, count: count(item.Count) ?? 1 })
     } else if (item.Level !== 'ignore') cut = true
   }
 
@@ -326,7 +354,7 @@ export function factsOf(report: unknown) {
   }
   if (!notChecked.length && answer === 'could_not_tell') gap('Run', 'The run could not give a definite answer.')
 
-  broke.sort((a, b) => Number(a.level === 'warn') - Number(b.level === 'warn'))
+  for (const warning of warnings) add(broke, warning)
   return {
     answer: run.conclusion == null ? null : answer === 'ready' || answer === 'not_ready' ? answer : 'could_not_tell',
     data, ran, broke, older, notChecked, cut,

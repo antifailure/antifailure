@@ -28,8 +28,6 @@ func runFor(sha, status, conclusion string) run {
 		Status:     status,
 		Conclusion: conclusion,
 		CreatedAt:  now.Add(-3 * time.Hour),
-		Event:      "push",
-		HeadBranch: "main",
 	}
 }
 

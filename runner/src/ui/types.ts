@@ -72,6 +72,9 @@ export interface UIObservation {
   /** place is where in the files of this build an error was thrown. It tells two of one
    *  text apart, says nothing about another build, and is not reported. */
   readonly place?: string;
+  /** spot is that place as it stands in this build, with nothing left out. It tells whether
+   *  two pages have one error or two, and is not reported. */
+  readonly spot?: string;
   /** many is how often the page shows this fault in the look that met it. It is not reported. */
   readonly many?: Many;
 }
@@ -93,7 +96,6 @@ export interface OpenOptions {
   /** timezone is where the person is, for a page that shows a day. */
   readonly timezone?: string;
 }
-export type OpenPage = (options: OpenOptions) => Promise<OpenedPage>;
 
 /** How often the simulated population met a finding. */
 export interface UserRate {
@@ -107,6 +109,9 @@ export interface UserRate {
 }
 
 export interface UIFinding extends UIObservation {
+  /** same is equal on two pages that have one error, and absent when nobody can say. The
+   *  engine takes it out, once each page has its own answer, to say the error once. */
+  readonly same?: string;
   /** ask is the finding as a question to another build. The engine takes it out
    *  before anything is written or shown. */
   readonly ask?: Ask;

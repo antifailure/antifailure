@@ -27,6 +27,7 @@
 // arithmetic stops mattering, which is why the limit is not optional.
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { asDate } from '../dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
 import { appendAudit } from '@antifailure/db'
@@ -566,8 +567,4 @@ export async function sweepDeviceAuthorizations(pool: Pool, clock: Clock): Promi
       RETURNING id`)
     return rows.length
   })
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }

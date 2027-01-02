@@ -93,10 +93,6 @@ describe('the home page', () => {
   it('moves nothing forever while nobody is there', () => {
     for (const file of readdirSync(here(STACK)).filter((f) => f.endsWith('.css')))
       assert.doesNotMatch(source(STACK + file), /\binfinite\b/, file)
-    // motion.js draws on a canvas, which motioncheck cannot see: every frame has to pass the rest timer
-    const motion = source(`${STACK}motion.js`)
-    assert.match(motion, /if \(quiet > REST\) return sleep\(\);/)
-    assert.match(motion, /prefers-reduced-motion: reduce/)
   })
 
   it('has its own section ids, so no saved edit of the page before it lands in it', () => {
@@ -135,8 +131,8 @@ describe('the home page', () => {
   })
 
   it('shows its drawings as images, so nobody waits for them to be drawn', () => {
-    // [data-pic] is what makes StackMotion download three.js
-    for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
+    for (const file of [STACK + 'sections.tsx', STACK + 'Shot.tsx', 'components/stack/kit.jsx', 'components/cms/HomePage.tsx'])
+      assert.doesNotMatch(source(file), /data-pic=|StackMotion/, file)
     const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
     assert.equal(names.length, 68)
     for (const name of names)

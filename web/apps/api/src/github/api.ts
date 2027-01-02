@@ -107,6 +107,12 @@ export interface CommitRun extends WorkflowRunStatus {
   event?: string
 }
 
+/** Numeric GitHub ids. `head` is null when GitHub does not say. */
+export interface Pushers {
+  head: number | null
+  all: number[]
+}
+
 /** A pull request as it is at this moment, for an event that arrived late. */
 export interface PullRequestNow {
   number: number
@@ -114,7 +120,9 @@ export interface PullRequestNow {
   draft: boolean
   state: 'open' | 'closed'
   merged: boolean
+  authorId?: number | null
   authorLogin?: string | null
+  createdAt?: string | null
   mergedAt?: string | null
   mergedBy?: string | null
   labels: string[]
@@ -216,6 +224,9 @@ export interface RepositoryApi {
    *  counted from its latest attempt. Null when every one has ended. */
   unfinishedSince(installationId: number, repository: string, headSha: string): Promise<Date | null>
 
+  /** Who pushed `sha`, and everybody who pushed to the branch since a time. */
+  pushers(installationId: number, repository: string, ref: string, sha: string, since: string | null): Promise<Pushers>
+
   // The five below exist for one job: the pull request that adds the workflow
   // file to a newly installed repository. See github/setup.ts. Together they
   // are the first thing this control plane WRITES into a customer's repository
@@ -280,7 +291,7 @@ export interface RepositoryApiConfig {
   /** Mints installation tokens. This is InstallationTokens; the interface is
    *  narrowed so a test can pass something simpler. */
   tokens: {
-    for(installationId: number): Promise<string>
+    for(installationId: number, signal?: AbortSignal): Promise<string>
     /** Asked as the App, because an installation's own token cannot say that the
      *  installation is gone. */
     now?(installationId: number): Promise<InstallationNow>
@@ -289,6 +300,10 @@ export interface RepositoryApiConfig {
   apiBase?: string
   fetchImpl?: typeof fetch
 }
+
+/** A call can be made while a pull request's row is locked, so GitHub standing
+ *  still may not hold the connection. */
+const CALL_TIMEOUT_MS = 10_000
 
 /** GitHub's own cap on the check output's long half. */
 const MAX_OUTPUT_TEXT = 65_535
@@ -321,9 +336,11 @@ export class RealRepositoryApi implements RepositoryApi {
     body: unknown,
     permission: string,
   ): Promise<Response> {
-    const token = await this.config.tokens.for(installationId)
+    const signal = AbortSignal.timeout(CALL_TIMEOUT_MS)
+    const token = await this.config.tokens.for(installationId, signal)
     const res = await this.fetchImpl(new URL(path, this.base), {
       method,
+      signal,
       headers: {
         authorization: `Bearer ${token}`,
         accept: 'application/vnd.github+json',
@@ -604,6 +621,40 @@ export class RealRepositoryApi implements RepositoryApi {
     return since === null ? null : new Date(since)
   }
 
+  async pushers(
+    installationId: number, repository: string, ref: string, sha: string, since: string | null,
+  ): Promise<Pushers> {
+    const branch = encodeURIComponent(`refs/heads/${ref}`)
+    const path = RealRepositoryApi.path(repository, `/activity?ref=${branch}&per_page=100`)
+    const entries = []
+    const from = since === null ? NaN : Date.parse(since)
+    let cursor = ''
+    for (let page = 0; ; page++) {
+      const res = await this.call(installationId, 'GET', path + cursor, undefined, 'contents: read')
+      if (!page && res.status === 404) return { head: null, all: [] }
+      if (!res.ok) await RealRepositoryApi.refuse(res, `read activity in ${repository}@${ref}`)
+      const batch: unknown = await res.json()
+      if (!Array.isArray(batch)) throw new GitHubApiError('GitHub returned invalid repository activity.', 502)
+      entries.push(...batch)
+      const next = res.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1]
+      if (!next || Date.parse(batch.at(-1)?.timestamp) < from) break
+      // Use only the cursor, never a URL supplied by a response. Fail closed on a partial history.
+      const after = new URL(next).searchParams.get('after')
+      if (!after || page >= 9) throw new GitHubApiError('Could not read all repository activity.', 502)
+      cursor = '&after=' + encodeURIComponent(after)
+    }
+    const idOf = (entry: { actor?: { id?: unknown } } | null) => {
+      const id = entry?.actor?.id
+      return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
+    }
+    // A push without a readable time counts: it may have happened since.
+    const all = entries.filter((entry) => !(Date.parse(entry?.timestamp) < from)).map(idOf)
+    return {
+      head: idOf(entries.find((entry) => entry?.after === sha)),
+      all: [...new Set(all.filter((id) => id !== null))],
+    }
+  }
+
   async pullRequestNow(
     installationId: number,
     repository: string,
@@ -616,7 +667,7 @@ export class RealRepositoryApi implements RepositoryApi {
     if (res.status === 404) return null
     if (!res.ok) await RealRepositoryApi.refuse(res, `read pull request ${number}`)
     const json = (await res.json()) as {
-      user?: { login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
+      user?: { id?: unknown; login?: unknown } | null; created_at?: unknown; merged_at?: unknown; merged_by?: { login?: unknown } | null
       title?: unknown; draft?: unknown; state?: unknown; merged?: unknown; labels?: unknown
       head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null }
       base?: { ref?: unknown; repo?: { id?: unknown; full_name?: unknown } | null }
@@ -633,7 +684,10 @@ export class RealRepositoryApi implements RepositoryApi {
       draft: json.draft === true,
       state: json.state,
       merged: json.merged === true,
+      authorId: typeof json.user?.id === 'number' && Number.isSafeInteger(json.user.id) && json.user.id > 0
+        ? json.user.id : null,
       authorLogin: text(json.user?.login),
+      createdAt: text(json.created_at),
       mergedAt: text(json.merged_at),
       mergedBy: text(json.merged_by?.login),
       labels: (Array.isArray(json.labels) ? json.labels : [])
@@ -809,6 +863,7 @@ export class RealRepositoryApi implements RepositoryApi {
   }
 
   async putFile(installationId: number, repository: string, input: PutFileInput): Promise<void> {
+    const content = Buffer.from(input.content, 'utf8').toString('base64')
     // The write needs the blob sha of what it replaces, so a file already on
     // the branch is read first. A 404 is the ordinary answer on a fresh branch.
     let sha: string | null = null
@@ -820,7 +875,10 @@ export class RealRepositoryApi implements RepositoryApi {
       'contents: read',
     )
     if (existing.ok) {
-      const json = (await existing.json()) as { sha?: unknown }
+      const json = (await existing.json()) as { sha?: unknown; encoding?: unknown; content?: unknown }
+      // A previous attempt may have pushed the workflow but lost the response.
+      if (json.encoding === 'base64' && typeof json.content === 'string' &&
+          json.content.replace(/\s/g, '') === content) return
       if (typeof json.sha === 'string') sha = json.sha
     } else if (existing.status !== 404) {
       await RealRepositoryApi.refuse(existing, `read ${input.path} in ${repository}@${input.branch}`)
@@ -832,7 +890,7 @@ export class RealRepositoryApi implements RepositoryApi {
       RealRepositoryApi.contentsPath(repository, input.path),
       {
         message: input.message,
-        content: Buffer.from(input.content, 'utf8').toString('base64'),
+        content,
         branch: input.branch,
         ...(sha ? { sha } : {}),
       },

@@ -550,18 +550,6 @@ export function adminRolesWith(permission: AdminPermission): AdminRole[] {
 }
 
 /**
- * Ordered most to least privileged, for DISPLAY only.
- *
- * Never used to decide access, for the reason the tenant catalog states:
- * ordering roles and comparing ranks is how a permission model stops being a
- * table and starts being an assumption, and the assumption breaks the first
- * time a role does not fit the line. `security` outranks `infrastructure` on
- * sessions and not on anything else, which is exactly the case a rank cannot
- * express.
- */
-export const ADMIN_ROLE_ORDER: readonly AdminRole[] = [...ADMIN_ROLES]
-
-/**
  * The root operator's role, which the database also enforces.
  *
  * A trigger in 0030 refuses to let the root row be demoted from owner, so this

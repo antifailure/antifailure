@@ -188,8 +188,9 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. One blocked task beside one that passed normally exits zero.
+A browser dialog that stops the last step counts under policy.unevaluated,
+which defaults to fail.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 

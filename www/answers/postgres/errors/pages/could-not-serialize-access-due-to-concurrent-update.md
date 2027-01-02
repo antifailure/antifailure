@@ -1,12 +1,12 @@
 ---
 title: could not serialize access due to concurrent update
-description: In REPEATABLE READ, another transaction changed the row after yours began. Run the whole transaction again, or let one UPDATE do the work.
+description: Another transaction changed a row after your first read. Retry the whole transaction, or let one UPDATE do the work.
 message: could not serialize access due to concurrent update | could not serialize access due to concurrent delete
 kind: query
 related: could-not-serialize-access-due-to-read-write-dependencies, deadlock-detected, current-transaction-is-aborted
 ---
-**Your transaction sees the data as it was at its start, and since then somebody else changed the row that you want to change.** Roll back and run the
-whole transaction again. This is normal with `REPEATABLE READ` and `SERIALIZABLE`, and your app has to expect it.
+**Another transaction changed the row after yours took its snapshot.** With `REPEATABLE READ`, the first query
+or data change sets that snapshot, not `BEGIN` itself. Roll back and retry the whole transaction using fresh values.
 
 ```sql setup
 CREATE TABLE accounts (id integer PRIMARY KEY, balance integer);

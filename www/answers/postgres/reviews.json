@@ -1,0 +1,1202 @@
+[
+  {
+    "slug": "add-check-constraint",
+    "question": "Did the quantity check cover old orders?",
+    "check": "Look for convalidated = true on quantity_positive.",
+    "hash": "96a340285afac250"
+  },
+  {
+    "slug": "add-column-with-default",
+    "question": "Which region did existing orders get?",
+    "check": "The first five regions are eu with the constant default.",
+    "hash": "640a7706225088e3"
+  },
+  {
+    "slug": "add-foreign-key",
+    "question": "Can an order have a null customer ID after foreign key validation?",
+    "check": "A validated key to customers checks only non-null IDs. Count null customer IDs separately and use NOT NULL to require an ID.",
+    "hash": "a82f5edbf7ee8afc"
+  },
+  {
+    "slug": "add-unique-constraint",
+    "question": "Did the unique index become a constraint?",
+    "check": "The constraint names orders_reference_key as its backing index.",
+    "hash": "913832235d82f7d5"
+  },
+  {
+    "slug": "add-uuid-column",
+    "question": "Did the batch update skip any orders?",
+    "check": "Look for null public IDs, including on order zero.",
+    "hash": "357e932ea2b2e33e"
+  },
+  {
+    "slug": "change-integer-to-bigint",
+    "question": "Can I switch to the wider key?",
+    "check": "No copied ID should differ from the old one, including nulls.",
+    "hash": "fe6cd570cfb429e5"
+  },
+  {
+    "slug": "change-timestamp-to-timestamptz",
+    "question": "Did conversion change the instant of purchase?",
+    "check": "Compare order 1 with the UTC receipt even in a Berlin session.",
+    "hash": "98c12d437ffbc1df"
+  },
+  {
+    "slug": "change-varchar-length",
+    "question": "Which values exceed the new limit?",
+    "check": "Find statuses over 20 characters before shortening the column.",
+    "hash": "c4eabbf5b8a2917d"
+  },
+  {
+    "slug": "create-index",
+    "question": "Can queries use the new index?",
+    "check": "After the build, both validity and readiness should be true.",
+    "hash": "afccda9a2126530f"
+  },
+  {
+    "slug": "set-not-null",
+    "question": "Will Postgres reject a missing email?",
+    "check": "Check attnotnull, not just the number of nulls today.",
+    "hash": "cd0646b5048bd44e"
+  },
+  {
+    "slug": "errors/aggregate-function-calls-cannot-be-nested",
+    "question": "What is the average spend per customer?",
+    "check": "Sum before averaging to get 60 per customer rather than 45 per order.",
+    "hash": "f7c26a9cf493fb55"
+  },
+  {
+    "slug": "errors/aggregate-function-calls-cannot-contain-window-function-calls",
+    "question": "How far apart are purchases?",
+    "check": "Compute gaps with lag first. Ada averages 15 days and Grace has no gap.",
+    "hash": "6157689cfb40fbbc"
+  },
+  {
+    "slug": "errors/aggregate-functions-are-not-allowed-in-where",
+    "question": "Which customers spent over 50 in total?",
+    "check": "HAVING keeps Ada at 65 and Grace at 90. Filtering orders first can drop Ada.",
+    "hash": "34ee072de6d4c0f5"
+  },
+  {
+    "slug": "errors/must-appear-in-the-group-by-clause",
+    "question": "Should I group by the amount to fix a missing GROUP BY column?",
+    "check": "Grouping by amount splits customer 1 into two rows instead of one sum of 65.",
+    "hash": "1f047872c9f22073"
+  },
+  {
+    "slug": "errors/select-distinct-on-expressions-must-match",
+    "question": "How do I show the latest order per customer, newest first?",
+    "check": "Choose by customer inside, then sort by date outside to put Alan first.",
+    "hash": "8a17d0233f35449a"
+  },
+  {
+    "slug": "errors/for-select-distinct-order-by-expressions",
+    "question": "How do I sort buyers without repeating their names for each purchase?",
+    "check": "Group by customer ID and sort by the latest date. Ada appears once, before Grace.",
+    "hash": "4a21b09339e45fe4"
+  },
+  {
+    "slug": "errors/distinct-is-not-implemented-for-window-functions",
+    "question": "How many different visitors have we seen so far?",
+    "check": "Count first visits across pages to get 1, 1, 2, 2.",
+    "hash": "65a1c1d13cabc0f9"
+  },
+  {
+    "slug": "errors/in-an-aggregate-with-distinct-order-by",
+    "question": "How do I list products once in order of last sale?",
+    "check": "Take the latest date per product before joining names to get Chair, Lamp.",
+    "hash": "fff58b5788896258"
+  },
+  {
+    "slug": "errors/window-function-requires-an-over-clause",
+    "question": "Why are row numbers out of order after sorting?",
+    "check": "Order inside OVER by points and name to give Grace place 1.",
+    "hash": "123876846f741321"
+  },
+  {
+    "slug": "errors/window-functions-are-not-allowed-in-where",
+    "question": "How do I keep the two largest orders per customer?",
+    "check": "Rank first and filter outside to keep orders 3 and 1 for Ada.",
+    "hash": "41f7913fd1b0cea1"
+  },
+  {
+    "slug": "errors/argument-list-must-have-even-number-of-elements",
+    "question": "How do I pair JSON keys with values?",
+    "check": "The name key holds Ada, not the numeric ID.",
+    "hash": "34ff3eecec646aae"
+  },
+  {
+    "slug": "errors/argument-of-limit-must-not-contain-variables",
+    "question": "Can each room set its own guest limit?",
+    "check": "Blue gets guests 1 and 2, red gets 4.",
+    "hash": "bbdced38910ea150"
+  },
+  {
+    "slug": "errors/argument-of-where-must-be-type-boolean",
+    "question": "How do I filter an integer flag?",
+    "check": "Only Lamp has active = 1.",
+    "hash": "0e48d78b615a6b02"
+  },
+  {
+    "slug": "errors/bind-message-supplies-parameters",
+    "question": "How many values should I bind for city and minimum ID?",
+    "check": "London and 1 return Alan.",
+    "hash": "99237093df931847"
+  },
+  {
+    "slug": "errors/can-only-be-used-in-transaction-blocks",
+    "question": "How can I undo just the last part of an import?",
+    "check": "Rolling back to the savepoint leaves two orders.",
+    "hash": "f69ca4c4076a80ac"
+  },
+  {
+    "slug": "errors/canceling-statement-due-to-user-request",
+    "question": "Did the other session receive my cancellation request?",
+    "check": "pg_cancel_backend returns t for the sleeping query and the query stops.",
+    "hash": "496acde499cdd9dd"
+  },
+  {
+    "slug": "errors/cannot-accumulate-arrays-of-different-dimensionality",
+    "question": "How do I combine tag arrays of unequal length?",
+    "check": "The sorted list contains news, sport and urgent once each.",
+    "hash": "82e58f054b7675a1"
+  },
+  {
+    "slug": "errors/cannot-call-jsonb-each-on-a-non-object",
+    "question": "Why does jsonb_each stop partway through an import?",
+    "check": "The type count shows one array alongside one object.",
+    "hash": "ba7406ef9d1f2191"
+  },
+  {
+    "slug": "errors/cannot-cast-jsonb-to-type",
+    "question": "How do I read a count stored as either a JSON string or number?",
+    "check": "Both of the first two events give integer 5.",
+    "hash": "301226d3f39b9398"
+  },
+  {
+    "slug": "errors/cannot-change-materialized-view",
+    "question": "Why did deleting a sale leave its daily total behind?",
+    "check": "March 1 disappears only after refresh, leaving March 2 with 4.",
+    "hash": "ffbd2648139080b2"
+  },
+  {
+    "slug": "errors/cannot-commit-while-a-subtransaction-is-active",
+    "question": "Where can a procedure commit if it catches individual job errors?",
+    "check": "The call finishes despite the notice that job 2 failed.",
+    "hash": "a7a2afdbb985d7c5"
+  },
+  {
+    "slug": "errors/cannot-copy-from-view",
+    "question": "How can I export a view as CSV?",
+    "check": "The paid orders file has 1,20 and 3,50 below the header.",
+    "hash": "7c0f5cc235801964"
+  },
+  {
+    "slug": "errors/cannot-determine-type-of-empty-array",
+    "question": "How do I pass an empty list to ANY?",
+    "check": "The typed empty array matches no titles.",
+    "hash": "a4cf5a329c16102e"
+  },
+  {
+    "slug": "errors/cannot-extract-elements-from-a-scalar",
+    "question": "How do I unpack order items without passing a scalar to jsonb_array_elements?",
+    "check": "Orders 1 and 2 together yield only pen and ink from order 1.",
+    "hash": "4ef79babf0bf4371"
+  },
+  {
+    "slug": "errors/cannot-get-array-length-of-a-scalar",
+    "question": "How do I count cart lines when some carts store objects?",
+    "check": "The four counts are 2, 0, 0 and 2.",
+    "hash": "357a2905b98e5777"
+  },
+  {
+    "slug": "errors/cannot-insert-a-non-default-value",
+    "question": "Which product fields can Postgres fill for me?",
+    "check": "Supplying only net 100 returns ID 1 and gross 120.",
+    "hash": "31543db780bf46ec"
+  },
+  {
+    "slug": "errors/cannot-insert-into-column-of-view",
+    "question": "Can I write to the calculated name in a view?",
+    "check": "full_name shows NO while last_name shows YES for is_updatable.",
+    "hash": "381cc0138a3c85fc"
+  },
+  {
+    "slug": "errors/cannot-insert-into-view",
+    "question": "How do I change a total in a grouped view?",
+    "check": "Adding 5 to order 2 raises Ada's total to 70.",
+    "hash": "ccab0352f0f5a94f"
+  },
+  {
+    "slug": "errors/cannot-insert-multiple-commands",
+    "question": "How do I run two prepared writes together?",
+    "check": "Both the order update and log insert affect one row before COMMIT.",
+    "hash": "4216a3c420b690dd"
+  },
+  {
+    "slug": "errors/cannot-refresh-materialized-view-concurrently",
+    "question": "What does a concurrent sales refresh need?",
+    "check": "The unique index on placed_on lets REFRESH MATERIALIZED VIEW finish.",
+    "hash": "305df6ea0ea0bbcd"
+  },
+  {
+    "slug": "errors/cannot-replace-existing-key",
+    "question": "How can I replace an existing JSON key without losing others?",
+    "check": "The theme becomes dark and beta stays true.",
+    "hash": "6312e225ff2fdc92"
+  },
+  {
+    "slug": "errors/cannot-set-path-in-scalar",
+    "question": "How do I set a theme when settings is null or a scalar?",
+    "check": "After repair all three users have a dark theme.",
+    "hash": "9a06508a677a0e26"
+  },
+  {
+    "slug": "errors/cannot-take-logarithm-of-zero",
+    "question": "How do I score posts with zero views?",
+    "check": "Post 2 has a null score between 6.91 and 3.91.",
+    "hash": "4d45137b2fdd6a96"
+  },
+  {
+    "slug": "errors/cannot-truncate-a-table-referenced-in-a-foreign-key",
+    "question": "How can I empty two tables connected by a foreign key?",
+    "check": "Naming users and orders together returns TRUNCATE TABLE.",
+    "hash": "fb99707ab588044f"
+  },
+  {
+    "slug": "errors/case-not-found",
+    "question": "Why does a missing PL/pgSQL CASE branch raise an error instead of returning null?",
+    "check": "The SQL expression gives null but the revised shipping function gives 9 days.",
+    "hash": "0140f63a5047f67c"
+  },
+  {
+    "slug": "errors/column-definition-list-is-required",
+    "question": "How do I tell json_to_recordset which columns to return?",
+    "check": "The declared record yields 1 with Ada and 2 with Grace.",
+    "hash": "52f64b1ba3eadd8a"
+  },
+  {
+    "slug": "errors/column-does-not-exist",
+    "question": "Why is Postgres treating paid as a column?",
+    "check": "Single quotes match order 1.",
+    "hash": "d47b1025bcb0138b"
+  },
+  {
+    "slug": "errors/column-is-of-type-but-expression-is-of-type",
+    "question": "How do I write text parameters into typed order columns?",
+    "check": "Order 1 shows paid with gift set to false.",
+    "hash": "508fbdba8d60839d"
+  },
+  {
+    "slug": "errors/column-name-mismatch-in-header-line",
+    "question": "How do I match CSV columns in a different order?",
+    "check": "Ada lands in first_name even though the surname comes first.",
+    "hash": "b7242a7ad99781bd"
+  },
+  {
+    "slug": "errors/column-notation-applied-to-a-type-that-is-not-composite",
+    "question": "How do I read a nested JSON field instead of using row notation?",
+    "check": "The size,width path returns 3 beside red.",
+    "hash": "c17d9ff3ea66a915"
+  },
+  {
+    "slug": "errors/column-of-relation-does-not-exist",
+    "question": "Why does UPDATE reject the table alias before the target column?",
+    "check": "The unqualified email assignment updates Ada's row.",
+    "hash": "dd3b611e90176c79"
+  },
+  {
+    "slug": "errors/column-reference-is-ambiguous",
+    "question": "Which id does a join return?",
+    "check": "Choosing orders.id shows 10 beside Ada rather than her customer ID.",
+    "hash": "863632e28d55a672"
+  },
+  {
+    "slug": "errors/column-specified-in-using-clause-does-not-exist",
+    "question": "How do I join differently named keys?",
+    "check": "Matching customer_id to customers.id pairs Ada with order 10.",
+    "hash": "a6749af11cd00eec"
+  },
+  {
+    "slug": "errors/column-specified-more-than-once",
+    "question": "How can I turn a join with duplicate column names into a view?",
+    "check": "The view has one id and a customer_name column.",
+    "hash": "3544722ccc167daa"
+  },
+  {
+    "slug": "errors/conflicting-key-value-violates-exclusion-constraint",
+    "question": "Can one booking end just as the next starts?",
+    "check": "The 9 to 10 booking inserts only with an exclusive upper bound.",
+    "hash": "348bca904c056e0b"
+  },
+  {
+    "slug": "errors/control-reached-end-of-function-without-return",
+    "question": "What should my function return when no discount applies?",
+    "check": "The fallback returns 0 instead of falling off the end.",
+    "hash": "c7e77041ca534edd"
+  },
+  {
+    "slug": "errors/copy-delimiter-must-be-a-single-one-byte-character",
+    "question": "How do I specify a tab in COPY?",
+    "check": "The escaped tab has length 1 instead of 2.",
+    "hash": "f1ad51b4f95d6b32"
+  },
+  {
+    "slug": "errors/could-not-determine-data-type-of-parameter",
+    "question": "How do I type an optional city parameter tested for null?",
+    "check": "The prepared query returns Ada alone or both Ada and Grace.",
+    "hash": "ba497117f9031a3f"
+  },
+  {
+    "slug": "errors/could-not-determine-polymorphic-type",
+    "question": "Why does to_jsonb need a cast for a quoted literal?",
+    "check": "Casting hello to text produces a quoted JSON string.",
+    "hash": "66def65fcff9bac9"
+  },
+  {
+    "slug": "errors/could-not-obtain-lock-on-row",
+    "question": "How can a worker move past a locked job?",
+    "check": "The second worker gets job 2, send reminder.",
+    "hash": "39dc02e40a697ec3"
+  },
+  {
+    "slug": "errors/could-not-open-file-for-reading",
+    "question": "How can I import a CSV that exists only on my laptop?",
+    "check": "Client copy loads Ada and Grace.",
+    "hash": "b011b8391f840b3f"
+  },
+  {
+    "slug": "errors/could-not-open-file-for-writing",
+    "question": "How can I export without a writable server folder?",
+    "check": "STDOUT gives the id,name header followed by Lamp and Chair.",
+    "hash": "6028be6e5a779a24"
+  },
+  {
+    "slug": "errors/could-not-serialize-access-due-to-concurrent-update",
+    "question": "What balance should I use after a concurrent update forces a retry?",
+    "check": "The new transaction reads 70 rather than 100.",
+    "hash": "203182d054427b6c"
+  },
+  {
+    "slug": "errors/could-not-serialize-access-due-to-read-write-dependencies",
+    "question": "How can two updates to different admins conflict?",
+    "check": "On retry only one active admin remains.",
+    "hash": "c92cf76067bdfb38"
+  },
+  {
+    "slug": "errors/cross-database-references-are-not-implemented",
+    "question": "Can I use a schema instead of a second database for shop tables?",
+    "check": "The new shop.users table can be counted locally and starts empty.",
+    "hash": "726bfba97afb1220"
+  },
+  {
+    "slug": "errors/current-transaction-is-aborted",
+    "question": "How do I get a connection working after a failed transaction?",
+    "check": "After ROLLBACK the tag count works again and returns 1.",
+    "hash": "e62fbc804fd7d05d"
+  },
+  {
+    "slug": "errors/currval-is-not-yet-defined-in-this-session",
+    "question": "How do I get an inserted ID without relying on connection history?",
+    "check": "RETURNING gives order ID 2 directly.",
+    "hash": "1543267c7c928932"
+  },
+  {
+    "slug": "errors/cursor-can-only-scan-forward",
+    "question": "How can I move back one row in a cursor?",
+    "check": "With SCROLL the previous row is ID 1 for user 2.",
+    "hash": "38c1a1ece46cc9ea"
+  },
+  {
+    "slug": "errors/date-time-field-value-out-of-range",
+    "question": "How can I tell whether my server reads month or day first?",
+    "check": "The example reads 05/06 as May 6, not June 5.",
+    "hash": "5f48cc0196471f36"
+  },
+  {
+    "slug": "errors/deadlock-detected",
+    "question": "How can I stop transfers locking accounts in opposite orders?",
+    "check": "The ordered lock reads account 1 before 2 and both updates commit.",
+    "hash": "d899282ac1fda6e0"
+  },
+  {
+    "slug": "errors/default-is-not-allowed-in-this-context",
+    "question": "How do I use a column default without putting DEFAULT in a function?",
+    "check": "Both the explicit default and omitted status give open.",
+    "hash": "d839fe4aa1abf9a8"
+  },
+  {
+    "slug": "errors/division-by-zero",
+    "question": "How should I handle campaigns with no views?",
+    "check": "Summer has no percentage while spring and autumn show 2.5 and 3.0.",
+    "hash": "63c3d33f81bb0608"
+  },
+  {
+    "slug": "errors/duplicate-key-value-violates-unique-constraint",
+    "question": "Why would an automatically assigned ID already exist?",
+    "check": "The highest user ID is 2 but the sequence last gave 1.",
+    "hash": "88323152a343a575"
+  },
+  {
+    "slug": "errors/each-union-query-must-have-the-same-number-of-columns",
+    "question": "How do I combine current and archived orders after adding a column?",
+    "check": "The aligned result keeps all three orders and adds a coupon column.",
+    "hash": "ea5041c9f2a1ef2a"
+  },
+  {
+    "slug": "errors/extra-data-after-last-expected-column",
+    "question": "How can I import a product name containing the CSV separator?",
+    "check": "Table, round stays in one field beside price 900.",
+    "hash": "14e4038728c3545c"
+  },
+  {
+    "slug": "errors/field-position-must-not-be-zero",
+    "question": "Which positions give the ends of a path in split_part?",
+    "check": "The first part is eu and the last is berlin.",
+    "hash": "1e3b15e96e246cba"
+  },
+  {
+    "slug": "errors/for-loop-bound-cannot-be-null",
+    "question": "How can a loop handle an empty array?",
+    "check": "The revised greeting finishes without printing any names for empty input.",
+    "hash": "21e04339db481a80"
+  },
+  {
+    "slug": "errors/for-update-cannot-be-applied-to-the-nullable-side",
+    "question": "Can I lock orders even when the joined customer is missing?",
+    "check": "The lock query keeps order 11 with a blank name alongside order 10.",
+    "hash": "c515d42326024af1"
+  },
+  {
+    "slug": "errors/for-update-is-not-allowed-with",
+    "question": "How can I count available seats and lock them too?",
+    "check": "Counting the locked rows gives 2 for section B.",
+    "hash": "c6dab79fb3e2f185"
+  },
+  {
+    "slug": "errors/full-join-is-only-supported-with",
+    "question": "How can I keep unmatched rows on both sides of a range join?",
+    "check": "Sale 11 and price 45 each appear without a match.",
+    "hash": "d34706d00d649e66"
+  },
+  {
+    "slug": "errors/function-does-not-exist",
+    "question": "Which number type lets round take a decimal place count?",
+    "check": "Only round(numeric,integer) has a second argument in the list.",
+    "hash": "2889838a6ccda9d6"
+  },
+  {
+    "slug": "errors/function-is-not-unique",
+    "question": "How do I choose between overloaded item lookups?",
+    "check": "Both the explicit integer and the bare number find Lamp.",
+    "hash": "5cea0be65098befc"
+  },
+  {
+    "slug": "errors/hour-is-invalid-for-the-12-hour-clock",
+    "question": "Which time format accepts 14:30?",
+    "check": "HH24 preserves 14:30 in the March 1 timestamp.",
+    "hash": "45542872dc35453c"
+  },
+  {
+    "slug": "errors/inconsistent-types-deduced-for-parameter",
+    "question": "Can one parameter supply an integer ID and text order number?",
+    "check": "Both columns show 11 on the order with total 90.",
+    "hash": "81572001de278d73"
+  },
+  {
+    "slug": "errors/index-row-size-exceeds-maximum",
+    "question": "Why can a longer value fit an index when a shorter one fails?",
+    "check": "The repeated text for page 3 fits even at length 21000.",
+    "hash": "56a1f0f11062f6fb"
+  },
+  {
+    "slug": "errors/insert-has-more-expressions-than-target-columns",
+    "question": "How do I line up an INSERT column list and its values?",
+    "check": "Naming id, name and email with three values inserts Ada once.",
+    "hash": "a63523ba4a406d51"
+  },
+  {
+    "slug": "errors/insert-or-update-violates-foreign-key-constraint",
+    "question": "When can I insert an order before its user?",
+    "check": "The deferred check lets both inserts commit with no unmatched user IDs.",
+    "hash": "ff747477118e9f10"
+  },
+  {
+    "slug": "errors/integer-out-of-range",
+    "question": "When should I cast a multiplication to avoid integer overflow?",
+    "check": "Casting blocks first gives 4915200000 bytes.",
+    "hash": "a373e9b7d99799e1"
+  },
+  {
+    "slug": "errors/invalid-base64-end-sequence",
+    "question": "How do I read base64 text missing its final padding?",
+    "check": "Restoring the padding reveals a sub value of 421.",
+    "hash": "35573e6e84490d70"
+  },
+  {
+    "slug": "errors/invalid-byte-sequence-for-encoding-utf8",
+    "question": "How do I import a Latin-1 file into a UTF-8 database?",
+    "check": "The city comes back as Orléans with its accent.",
+    "hash": "77f20218e4420b0b"
+  },
+  {
+    "slug": "errors/invalid-hexadecimal-digit",
+    "question": "How can I decode hexadecimal text starting with 0x?",
+    "check": "Removing the prefix gives the four bytes deadbeef.",
+    "hash": "2eefef174adf951f"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-boolean",
+    "question": "Which text values does a boolean column accept?",
+    "check": "The six example casts produce five true values followed by false.",
+    "hash": "26e683ced834d334"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-inet",
+    "question": "How can I store an IPv4 address supplied with a port?",
+    "check": "The saved address is 203.0.113.7 without port 51234.",
+    "hash": "896e327325f33eb6"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-integer",
+    "question": "How can I accept a blank form field in a nullable integer column?",
+    "check": "Converting the empty text to null before casting inserts product 1.",
+    "hash": "1745889d37a08dbc"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-interval",
+    "question": "How do I parameterize a number of days in an interval?",
+    "check": "Both expressions subtract a week from March 1 to give February 22.",
+    "hash": "9f2b92086dc26739"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-json",
+    "question": "How do I store a plain word as a JSON string?",
+    "check": "Both events show hello inside double quotes.",
+    "hash": "0d71f8da9c53afc1"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-timestamp",
+    "question": "How should I send a shipping timestamp and an empty due date?",
+    "check": "The row shows 14:30 UTC on March 1 with no due date.",
+    "hash": "1f4a186e236adf3d"
+  },
+  {
+    "slug": "errors/invalid-input-syntax-for-type-uuid",
+    "question": "Why not cast a UUID column to text to handle bad input?",
+    "check": "The sample plan scans users sequentially for the text comparison.",
+    "hash": "fb6fec789e2e367b"
+  },
+  {
+    "slug": "errors/invalid-input-value-for-enum",
+    "question": "How can I check the spelling and case of allowed order states?",
+    "check": "The list contains open, paid and shipped, not Paid.",
+    "hash": "78a27dcb4328e505"
+  },
+  {
+    "slug": "errors/invalid-reference-to-from-clause-entry",
+    "question": "Why does the original table name stop working after I add an alias?",
+    "check": "Selecting o.id finds order 10 for customer 1.",
+    "hash": "879cad9c8b469402"
+  },
+  {
+    "slug": "errors/invalid-regular-expression",
+    "question": "How can I search for C++ without interpreting it as a pattern?",
+    "check": "The literal search finds C++ developer.",
+    "hash": "3c9c6bd3c4b99720"
+  },
+  {
+    "slug": "errors/invalid-transaction-termination",
+    "question": "How can a cleanup routine commit its own work?",
+    "check": "Calling the procedure leaves zero log rows.",
+    "hash": "662a2479681fc313"
+  },
+  {
+    "slug": "errors/invalid-union-order-by-clause",
+    "question": "Why does ORDER BY 1 work after UNION but ORDER BY lower(name) fail?",
+    "check": "ORDER BY 1 returns all four names. Sorting by lower(name) fails with 0A000 until the sort moves outside the UNION.",
+    "hash": "7bb398021bd1f464"
+  },
+  {
+    "slug": "errors/invalid-value-for-date-format",
+    "question": "How do I read several date formats while skipping placeholders?",
+    "check": "Lines 1 and 2 give March 1 and 2 while 3 and 4 have no date.",
+    "hash": "3dbd90cef481be53"
+  },
+  {
+    "slug": "errors/is-a-procedure",
+    "question": "How do I run an archive procedure instead of selecting it?",
+    "check": "After CALL only orders 2 and 3 remain.",
+    "hash": "aad2708abe1f1df6"
+  },
+  {
+    "slug": "errors/is-not-a-known-variable",
+    "question": "Where do I declare a variable in an anonymous block?",
+    "check": "The block prints total is 5.",
+    "hash": "f4d5856beca21a96"
+  },
+  {
+    "slug": "errors/is-not-allowed-in-a-non-volatile-function",
+    "question": "Which function setting lets a page counter write data?",
+    "check": "After changing to VOLATILE the call returns 1.",
+    "hash": "8588b2f73f6a2142"
+  },
+  {
+    "slug": "errors/like-pattern-must-not-end-with-escape-character",
+    "question": "How can I search for a literal percent or backslash in a file path?",
+    "check": "The escaped percent matches 100%.txt but not 1000.txt.",
+    "hash": "115bd7f7cb1aa688"
+  },
+  {
+    "slug": "errors/limit-comma-syntax-is-not-supported",
+    "question": "How do I translate MySQL pagination to Postgres?",
+    "check": "Skipping 20 and taking 3 yields products 21 through 23.",
+    "hash": "8c0e4a65565b72ab"
+  },
+  {
+    "slug": "errors/malformed-array-literal",
+    "question": "How do I turn a JSON list into a Postgres text array?",
+    "check": "Posts 2 and 3 both show the array {news,urgent}.",
+    "hash": "48193a281a577cdc"
+  },
+  {
+    "slug": "errors/malformed-range-literal",
+    "question": "How do I include the last date in a date range?",
+    "check": "Including March 5 produces an exclusive endpoint of March 6.",
+    "hash": "15eb8312ceff06d2"
+  },
+  {
+    "slug": "errors/malformed-record-literal",
+    "question": "How do I write a street and city to one composite column?",
+    "check": "Reading the city from home gives Berlin.",
+    "hash": "fa4b6f595f0f39b9"
+  },
+  {
+    "slug": "errors/materialized-view-has-not-been-populated",
+    "question": "How do I make a view created without data readable?",
+    "check": "The first refresh returns daily totals of 12 and 4.",
+    "hash": "cc2b84de5427a272"
+  },
+  {
+    "slug": "errors/missing-data-for-column",
+    "question": "Why does COPY see only one field in a comma-separated row?",
+    "check": "CSV mode reads A1,Lamp,250 as one complete product.",
+    "hash": "84ee1b6dc2c83041"
+  },
+  {
+    "slug": "errors/missing-from-clause-entry-for-table",
+    "question": "How do I include customer names when only orders is in FROM?",
+    "check": "Adding the customer join gives Ada for 10 and Grace for 11.",
+    "hash": "ecde1fe69c3cc817"
+  },
+  {
+    "slug": "errors/more-than-one-row-returned-by-a-subquery",
+    "question": "How can I match every user found by a subquery?",
+    "check": "IN returns both Ada and Grace rather than demanding one user ID.",
+    "hash": "f950dfefd46bf5ad"
+  },
+  {
+    "slug": "errors/multiple-assignments-to-same-column",
+    "question": "How do I apply two stock changes in one UPDATE?",
+    "check": "Subtracting 2 and adding 5 in one assignment leaves 13.",
+    "hash": "93c99083c803c4c4"
+  },
+  {
+    "slug": "errors/multiple-limit-clauses-not-allowed",
+    "question": "How do I limit the results of an already limited query?",
+    "check": "The outer query returns just Desk at 250.",
+    "hash": "d625d9003f372061"
+  },
+  {
+    "slug": "errors/negative-substring-length-not-allowed",
+    "question": "How can I extract an email name when the separator might be missing?",
+    "check": "Both ada and grace come through without a negative length.",
+    "hash": "c1e79c9fdaa0a4a0"
+  },
+  {
+    "slug": "errors/nextval-reached-maximum-value-of-sequence",
+    "question": "What must I widen when a serial sequence runs out?",
+    "check": "After both changes the next event ID is 2147483648.",
+    "hash": "f622f36c01a91ab3"
+  },
+  {
+    "slug": "errors/no-partition-of-relation-found-for-row",
+    "question": "Why is the last day of January outside my partition?",
+    "check": "With February 1 as the upper bound January 31 lands in events_2026_01.",
+    "hash": "84cde035af40926b"
+  },
+  {
+    "slug": "errors/no-unique-constraint-matching-on-conflict",
+    "question": "Why does an existing email index not satisfy ON CONFLICT?",
+    "check": "The insert succeeds after creating a unique email index.",
+    "hash": "b3823daa14c9a76e"
+  },
+  {
+    "slug": "errors/non-integer-constant-in-order-by",
+    "question": "Why can't I sort by a single-quoted column name?",
+    "check": "Ordering by name gives Chair, Desk, Lamp.",
+    "hash": "0236de27fc3fdd3d"
+  },
+  {
+    "slug": "errors/nondeterministic-collations-are-not-supported-for-like",
+    "question": "How can I match a name pattern under a case-insensitive collation?",
+    "check": "The adjusted pattern query finds Ada just as the equality test does.",
+    "hash": "33b8ca7ed9b96dae"
+  },
+  {
+    "slug": "errors/null-value-not-allowed-for-object-key",
+    "question": "How do I omit missing keys when aggregating JSON?",
+    "check": "The object contains DE at 10 and FR at 7 without a null key.",
+    "hash": "91fe6f1987d3730c"
+  },
+  {
+    "slug": "errors/null-values-cannot-be-formatted-as-an-sql-identifier",
+    "question": "How do I avoid formatting a missing table name as an identifier?",
+    "check": "The revised count_rows takes a regclass and returns 0 for the empty table.",
+    "hash": "651e43e8789a7d2d"
+  },
+  {
+    "slug": "errors/numeric-field-overflow",
+    "question": "How many digits fit before the decimal in numeric(5,2)?",
+    "check": "1250 fails while 19.996 rounds to 20.00.",
+    "hash": "c83e95f291210ce1"
+  },
+  {
+    "slug": "errors/on-conflict-cannot-affect-row-a-second-time",
+    "question": "Why does a batch upsert try to update one price twice?",
+    "check": "The input groups two pen prices, 100 and 120, under one key.",
+    "hash": "80975ada35cf456d"
+  },
+  {
+    "slug": "errors/on-conflict-do-update-not-supported-with-exclusion",
+    "question": "How can I skip overlapping bookings instead of updating them?",
+    "check": "The conflicting booking inserts zero rows and returns no ID.",
+    "hash": "78ff5328ec9eba59"
+  },
+  {
+    "slug": "errors/on-conflict-do-update-requires-inference-specification",
+    "question": "Which key should decide whether an insert updates an existing user?",
+    "check": "Naming email as the conflict target lets the Ada update affect one row.",
+    "hash": "f1c9a16986a233e2"
+  },
+  {
+    "slug": "errors/on-conflict-does-not-support-deferrable-constraints",
+    "question": "Why can't my upsert use an initially immediate constraint?",
+    "check": "menu_place_key has condeferrable true even though condeferred is false.",
+    "hash": "66e956f884d3ed64"
+  },
+  {
+    "slug": "errors/op-any-all-requires-array-on-right-side",
+    "question": "Should I pass a scalar or a list to ANY?",
+    "check": "The two-value IN alternative matches Ada and Grace.",
+    "hash": "e87c1612d88411d0"
+  },
+  {
+    "slug": "errors/operator-does-not-exist",
+    "question": "How do I join a text event reference to a differently typed ID?",
+    "check": "The comparison with matching types links Ada to January 10 at 09:00 UTC.",
+    "hash": "4c02bb10eee854d9"
+  },
+  {
+    "slug": "errors/path-element-is-not-an-integer",
+    "question": "How do I change the quantity of the second item in a JSON array?",
+    "check": "Path 1,qty sets ink to 3 and leaves pen at 1.",
+    "hash": "2e3b8198097a8817"
+  },
+  {
+    "slug": "errors/position-is-not-in-select-list",
+    "question": "How can I sort by a column that is not in the result?",
+    "check": "Naming price instead of position 3 gives Desk, Lamp, Chair.",
+    "hash": "c46ab61134da8dbc"
+  },
+  {
+    "slug": "errors/prepared-statement-already-exists-or-does-not-exist",
+    "question": "Where can I see which prepared statement names my connection has used?",
+    "check": "The session lists s0 with its parameterized user lookup.",
+    "hash": "b2bc9d90bd79e103"
+  },
+  {
+    "slug": "errors/procedure-does-not-exist",
+    "question": "How do I call a procedure with an output argument?",
+    "check": "Passing NULL in the second slot gives new_id 1.",
+    "hash": "3b377bec7233844f"
+  },
+  {
+    "slug": "errors/query-has-no-destination-for-result-data",
+    "question": "How do I call a function in PL/pgSQL just for its side effect?",
+    "check": "PERFORM produces the hello notice and the block finishes.",
+    "hash": "4091ea9421c59d77"
+  },
+  {
+    "slug": "errors/query-returned-more-than-one-row",
+    "question": "Does LIMIT 1 make SELECT INTO STRICT accept a missing row?",
+    "check": "LIMIT 1 picks ID 1 for Ada, but Alan still raises P0002. Without STRICT the same lookup returns NULL.",
+    "hash": "945faad41107c7b5"
+  },
+  {
+    "slug": "errors/query-string-argument-of-execute-is-null",
+    "question": "How do I pass a null city to dynamic SQL?",
+    "check": "The revised call clears Ada's city and keeps her row.",
+    "hash": "eedc9e18a6de619f"
+  },
+  {
+    "slug": "errors/range-lower-bound-must-be-less-than-or-equal",
+    "question": "Which booking has reversed dates?",
+    "check": "Booking 2 starts March 20 but ends March 10.",
+    "hash": "c3dadc3ebacaffc1"
+  },
+  {
+    "slug": "errors/range-with-offset-is-not-supported",
+    "question": "How do I sum seven calendar days rather than seven rows?",
+    "check": "The January 9 window gives 40 and January 10 gives 45.",
+    "hash": "f30254936d8e2992"
+  },
+  {
+    "slug": "errors/record-is-not-assigned-yet",
+    "question": "What if a branch skips filling a record before I read it?",
+    "check": "The revised last_total null check reports no_error as true.",
+    "hash": "dcbfd05ead4a1242"
+  },
+  {
+    "slug": "errors/recursive-query-column-has-type",
+    "question": "How do I keep a growing path in a recursive query?",
+    "check": "Starting with text gives bike > wheel > tyre for part 3.",
+    "hash": "25426f52eee748c2"
+  },
+  {
+    "slug": "errors/recursive-query-does-not-have-the-form",
+    "question": "Where does a recursive team lookup start?",
+    "check": "The starting row and repeated step return Ada, Grace, Alan and Barbara.",
+    "hash": "94a765139dab8c73"
+  },
+  {
+    "slug": "errors/recursive-reference-must-not-appear-within",
+    "question": "How do I avoid referring to a recursive result twice?",
+    "check": "The rewritten traversal still finds bike, wheel, tyre and bell.",
+    "hash": "521c254f2dae4e0b"
+  },
+  {
+    "slug": "errors/relation-does-not-exist",
+    "question": "Which schema and spelling should I use for a missing table?",
+    "check": "The catalog shows Customers in public but orders in shop.",
+    "hash": "4bb8f73ad6b73f80"
+  },
+  {
+    "slug": "errors/return-cannot-have-a-parameter",
+    "question": "What return declaration lets my function return a sum?",
+    "check": "The integer version of add gives 5.",
+    "hash": "9cb5e0ec1afa223e"
+  },
+  {
+    "slug": "errors/return-type-mismatch-in-function",
+    "question": "How can an SQL function return the ID of the row it inserts?",
+    "check": "The revised add_user returns 1 from the insert.",
+    "hash": "8ea2f34a437b17ee"
+  },
+  {
+    "slug": "errors/row-is-too-big",
+    "question": "Why can a row be too wide even without long strings?",
+    "check": "Splitting the sensors into separate rows inserts all 1200 readings.",
+    "hash": "1a466448f3f41b31"
+  },
+  {
+    "slug": "errors/savepoint-does-not-exist",
+    "question": "Can I still roll back to a savepoint after releasing it?",
+    "check": "The successful retry commits only order 3 for 50.",
+    "hash": "4326e6458be65a1b"
+  },
+  {
+    "slug": "errors/searching-for-elements-in-multidimensional-arrays",
+    "question": "How can I test membership in a two-dimensional array?",
+    "check": "Both boards report true for the letter c.",
+    "hash": "64909be23e2db983"
+  },
+  {
+    "slug": "errors/set-returning-functions-are-not-allowed-in-where",
+    "question": "How do I filter posts by a tag without expanding rows in WHERE?",
+    "check": "Testing news against the tags array finds Hello.",
+    "hash": "f2037faf5a8b7970"
+  },
+  {
+    "slug": "errors/setval-value-is-out-of-bounds",
+    "question": "How do I reset an empty table's sequence without setting it to zero?",
+    "check": "The reset gives 1 and the next insert also uses 1.",
+    "hash": "8e0521e102aea453"
+  },
+  {
+    "slug": "errors/source-for-a-multiple-column-update",
+    "question": "What happens when a multi-column assignment finds no source row?",
+    "check": "User 2 loses both name and city in the unrestricted update.",
+    "hash": "8f647fc8af59bcb6"
+  },
+  {
+    "slug": "errors/stack-depth-limit-exceeded",
+    "question": "How do I stop a change counter triggering itself?",
+    "check": "Renaming Ada increments changed exactly once.",
+    "hash": "4f2ac72e0c149846"
+  },
+  {
+    "slug": "errors/step-size-cannot-equal-zero",
+    "question": "Why does my chart get a zero step from integer division?",
+    "check": "Decimal division gives 11 points from 0 through 7 for ten steps.",
+    "hash": "56bf672239116e65"
+  },
+  {
+    "slug": "errors/structure-of-query-does-not-match-function-result-type",
+    "question": "How do I match RETURN QUERY columns to RETURNS TABLE?",
+    "check": "The revised all_users returns user_id 1 and user_name Ada.",
+    "hash": "4b003c002ecdf266"
+  },
+  {
+    "slug": "errors/subquery-has-too-many-columns",
+    "question": "How do I match a customer and shipping city together with IN?",
+    "check": "Comparing both columns narrows Ada and Grace to Ada alone.",
+    "hash": "da726e05886b2e8d"
+  },
+  {
+    "slug": "errors/subquery-must-return-only-one-column",
+    "question": "Can I return several order fields without losing customers who never ordered?",
+    "check": "The lateral join gives Ada order 11 for 25 and keeps Grace with no order.",
+    "hash": "6c49629fc88ebdcb"
+  },
+  {
+    "slug": "errors/subquery-uses-ungrouped-column",
+    "question": "How do I sum item prices when grouping by customer rather than order?",
+    "check": "Joining before grouping gives 75 for customer 7 and 90 for 8.",
+    "hash": "1e5b710131414247"
+  },
+  {
+    "slug": "errors/syntax-error-at-end-of-input",
+    "question": "How do I avoid a statement ending with a bare equals sign?",
+    "check": "The prepared lookup returns Ada or no rows without incomplete SQL.",
+    "hash": "3e09fb9e2c400060"
+  },
+  {
+    "slug": "errors/syntax-error-at-or-near-parameter",
+    "question": "Where can I put a parameter in a query for recent users?",
+    "check": "The revised recent statement prepares and returns Ada and Grace.",
+    "hash": "8378a6ada572db0d"
+  },
+  {
+    "slug": "errors/syntax-error-at-or-near-user",
+    "question": "How do I refer to a table named user?",
+    "check": "The double-quoted table accepts and returns Ada with ID 1.",
+    "hash": "b4d21a4b65ba1792"
+  },
+  {
+    "slug": "errors/syntax-error-at-or-near",
+    "question": "Why does the parser point at FROM after my column list?",
+    "check": "Removing the last comma returns columns id and name for Ada.",
+    "hash": "727beb336a553e89"
+  },
+  {
+    "slug": "errors/syntax-error-in-tsquery",
+    "question": "How can I pass ordinary search terms to Postgres full-text search?",
+    "check": "The search matches Red running shoes.",
+    "hash": "272364061e207680"
+  },
+  {
+    "slug": "errors/table-has-columns-available-but-columns-specified",
+    "question": "How many column aliases can I give a table?",
+    "check": "The two aliases user_id and user_name label both user rows.",
+    "hash": "93e76e67ddcab2d3"
+  },
+  {
+    "slug": "errors/table-name-specified-more-than-once",
+    "question": "How do I join users to their own managers?",
+    "check": "Grace and Alan both show Ada as manager.",
+    "hash": "1e68d729ea902858"
+  },
+  {
+    "slug": "errors/there-is-no-parameter",
+    "question": "How do I run a query copied from a log that still contains $1?",
+    "check": "Executing the prepared lookup with its argument returns Grace.",
+    "hash": "cb30f439009dd5d9"
+  },
+  {
+    "slug": "errors/time-zone-not-recognized",
+    "question": "Where can I find the time zone name for Berlin?",
+    "check": "The time zone list gives Europe/Berlin.",
+    "hash": "4e29e10a0a3072cc"
+  },
+  {
+    "slug": "errors/timestamp-out-of-range",
+    "question": "How do I convert a Unix timestamp in microseconds?",
+    "check": "Dividing by a million gives March 1, 2026 at 14:30 UTC.",
+    "hash": "8348fe5f351bf682"
+  },
+  {
+    "slug": "errors/timestamps-cannot-be-binned-into-months",
+    "question": "How can I group sales by calendar month?",
+    "check": "January, February and March total 5, 7 and 2 respectively.",
+    "hash": "4de15a65987f8e03"
+  },
+  {
+    "slug": "errors/too-few-arguments-for-format",
+    "question": "How many values does my order message need in format()?",
+    "check": "Supplying both values puts Ada and order 42 in the message.",
+    "hash": "ec76ea6b2e1e794b"
+  },
+  {
+    "slug": "errors/too-few-parameters-specified-for-raise",
+    "question": "How do I print a literal percent sign in a RAISE notice?",
+    "check": "The second notice shows a discount of 10% with one percent sign.",
+    "hash": "24b82f703cc203df"
+  },
+  {
+    "slug": "errors/trailing-junk-after-numeric-literal",
+    "question": "How can I read a column starting with a digit?",
+    "check": "Quoting 2fa_enabled returns true.",
+    "hash": "07295f7c65faf172"
+  },
+  {
+    "slug": "errors/trigger-functions-can-only-be-called-as-triggers",
+    "question": "How can I try an email trigger without saving a user?",
+    "check": "The insert returns ada@example.com without spaces before rollback.",
+    "hash": "308baa28ee07ceef"
+  },
+  {
+    "slug": "errors/tuple-to-be-updated-was-already-modified",
+    "question": "How can a BEFORE trigger trim the row being updated?",
+    "check": "The new tag has length 5 after one update.",
+    "hash": "835ff866572dc493"
+  },
+  {
+    "slug": "errors/unequal-number-of-entries-in-row-expressions",
+    "question": "How do I page by date and ID together?",
+    "check": "The two-field comparison returns post 1 before post 3.",
+    "hash": "75dc282998baf74e"
+  },
+  {
+    "slug": "errors/union-types-cannot-be-matched",
+    "question": "Why do matching column names not prevent a UNION type error?",
+    "check": "Putting names first gives Ada with 1 and Tools with 7.",
+    "hash": "911a1eaa24c96282"
+  },
+  {
+    "slug": "errors/unit-not-recognized-for-type",
+    "question": "Which type should I use to extract an hour?",
+    "check": "The timestamp gives 14 while the date cast to midnight gives 0.",
+    "hash": "03eca451dc8b2e1e"
+  },
+  {
+    "slug": "errors/unquoted-carriage-return-found-in-data",
+    "question": "How can I tell whether line endings crept into imported names?",
+    "check": "After consistent line endings Lamp has length 4 and Chair 5.",
+    "hash": "adb9c4e2d59e089b"
+  },
+  {
+    "slug": "errors/unsupported-transaction-command-in-plpgsql",
+    "question": "What replaces a savepoint inside a PL/pgSQL block?",
+    "check": "After the duplicate ID notice both Ada and Grace remain.",
+    "hash": "dd892946b8a9edcc"
+  },
+  {
+    "slug": "errors/unsupported-unicode-escape-sequence",
+    "question": "How do I load JSON containing an escaped zero character?",
+    "check": "After removal the payload holds just Ada as the name.",
+    "hash": "69c2bf4d23e92501"
+  },
+  {
+    "slug": "errors/unterminated-csv-quoted-field",
+    "question": "How can I locate a stray quote in a CSV file?",
+    "check": "The raw line check flags line 2 containing Screen 24 and a quote.",
+    "hash": "0c771a08ffd0ed02"
+  },
+  {
+    "slug": "errors/unterminated-quoted-string",
+    "question": "How can dynamic SQL preserve an apostrophe at the end of a name?",
+    "check": "The saved team name still ends with the apostrophe after Players.",
+    "hash": "9e901cf8d8310c22"
+  },
+  {
+    "slug": "errors/update-or-delete-violates-foreign-key-constraint",
+    "question": "What prevents me from deleting a user who has orders?",
+    "check": "The referencing constraint is orders_user_id_fkey on orders.",
+    "hash": "788b47b4e8fc7491"
+  },
+  {
+    "slug": "errors/value-for-domain-violates-check-constraint",
+    "question": "Where is the email validation rule on a domain?",
+    "check": "The catalog check requires a nonempty part on each side of the at sign.",
+    "hash": "e960d50307ca2177"
+  },
+  {
+    "slug": "errors/value-is-out-of-range-for-type-integer",
+    "question": "Why does quoting a large number change an integer comparison?",
+    "check": "Unquoted 3000000000 returns no orders instead of a conversion error.",
+    "hash": "6fcd171e2529beb2"
+  },
+  {
+    "slug": "errors/value-out-of-range-overflow",
+    "question": "How can I multiply values beyond the range of double precision?",
+    "check": "The numeric product has 401 digits.",
+    "hash": "2c7b261dfe1e73f6"
+  },
+  {
+    "slug": "errors/value-too-long-for-type-character-varying",
+    "question": "Which text column is too short for my import?",
+    "check": "The catalog gives name a limit of 10 and city a limit of 20.",
+    "hash": "6933a9f27e3afe80"
+  },
+  {
+    "slug": "errors/values-lists-must-all-be-the-same-length",
+    "question": "How do I fix a bulk VALUES list with one shorter row?",
+    "check": "The corrected statement inserts all three products.",
+    "hash": "a2920706b4e8529d"
+  },
+  {
+    "slug": "errors/variable-is-declared-constant",
+    "question": "How can I choose a reduced tax rate without reassigning a constant?",
+    "check": "The normal price is 119.00 and the reduced price is 107.00.",
+    "hash": "0bf8c94773460af2"
+  },
+  {
+    "slug": "errors/violates-check-constraint",
+    "question": "Why can stock be zero but not price?",
+    "check": "The rules require price above zero but allow stock equal to zero.",
+    "hash": "065538f3cafc09e1"
+  },
+  {
+    "slug": "errors/violates-check-option-for-view",
+    "question": "How can I deactivate a user who must be active to appear in a view?",
+    "check": "After the base table update only Grace remains visible.",
+    "hash": "dc742f37cb8a5cc1"
+  },
+  {
+    "slug": "errors/violates-not-null-constraint",
+    "question": "Why doesn't an explicit null pick up my required role's default?",
+    "check": "Using DEFAULT gives Ada the member role on row 3.",
+    "hash": "be7d849018507f97"
+  },
+  {
+    "slug": "errors/violates-partition-constraint",
+    "question": "Where should I insert an event when I don't know its partition?",
+    "check": "The parent routes event 2 to events_2026_02.",
+    "hash": "e7bd8151039d5e8c"
+  },
+  {
+    "slug": "errors/with-clause-containing-a-data-modifying-statement",
+    "question": "Where should I put a WITH clause that deletes completed orders?",
+    "check": "The top-level deletion counts two orders before rollback.",
+    "hash": "10f5c1f9c4562611"
+  },
+  {
+    "slug": "errors/with-query-does-not-have-a-returning-clause",
+    "question": "How can a second insert use the ID from a WITH query?",
+    "check": "Lamp and Chair both receive order_id 1.",
+    "hash": "7d526f6f05dfab99"
+  },
+  {
+    "slug": "errors/within-group-is-required",
+    "question": "Where does the measured column go in a percentile calculation?",
+    "check": "Ordering by ms gives a median of 22 against an average of 169.",
+    "hash": "a1a26aaaca38371a"
+  },
+  {
+    "slug": "errors/zero-length-delimited-identifier",
+    "question": "How do I find both missing and empty phone numbers?",
+    "check": "The empty string matches Ada alone. Adding IS NULL includes Grace.",
+    "hash": "2cc4892128d6ddb8"
+  }
+]

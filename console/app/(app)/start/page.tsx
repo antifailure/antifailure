@@ -3,10 +3,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useSessionContext } from "@/components/session";
-import { mutate, query, useApi, type ApiError } from "@/lib/api";
+import { mutate, query, useApi, ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
+import { useOrigin } from "@/lib/use-origin";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
+import { failureText, setupResults, setupRunId, setupRunUrl, type TeamRun, type Finding } from "@/lib/first-result";
+import { runIsInFlight, tallyVerdicts } from "@/lib/runshapes";
+import { useInterval } from "@/components/load/polling";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
 import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
 import {
@@ -80,16 +84,6 @@ import {
  * words in place. It respects prefers-reduced-motion, and motioncheck reads
  * the built export to confirm nothing on it loops.
  */
-
-/** The origin this console is served from, once there is a window to ask.
- *  The same wait as the command line page, for the same reason: the export is
- *  built with no window, and a command that names the origin holds its place
- *  for a frame rather than rendering wrong and then correcting itself. */
-function useOrigin(): string | null {
-  const [origin, setOrigin] = useState<string | null>(null);
-  useEffect(() => setOrigin(window.location.origin), []);
-  return origin;
-}
 
 const USE_ICONS: Record<Path, (props: { className?: string }) => ReactNode> = {
   ci: IconPullRequest,
@@ -426,17 +420,17 @@ function Connection({ guide: { step, ack }, prose, done, onDone }: {
       <div className="flex items-start gap-3">
         <IconPullRequest className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink" />
         <p className={`max-w-[70ch] text-[13px] leading-6 ${prose}`}>
-          {merge ? "Connected. One step is left, on GitHub."
-            : ready ? "You are set up. Open a pull request, and its check starts by itself." : ack}
+          {merge ? "Review the workflow on GitHub and merge it to enable checks."
+            : ready ? "Open a pull request in a repository with the workflow to start a check." : ack}
         </p>
       </div>
       {step ? (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             {merge ? (
-              <LinkButton href={merge.url}>
+              <LinkButton href={merge.url} newTab>
                 <GitHubMark />
-                Merge pull request #{merge.number}
+                Review pull request #{merge.number} in a new tab
               </LinkButton>
             ) : null}
             <LinkButton href={step.href} variant={connected ? "secondary" : "primary"}>
@@ -446,8 +440,8 @@ function Connection({ guide: { step, ack }, prose, done, onDone }: {
           </div>
           {merge ? (
             <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>
-              It adds one file, .github/workflows/antifailure.yml. After you merge it, the next pull
-              request in that repository gets a check.
+              The proposal adds .github/workflows/antifailure.yml. After merging, open a pull
+              request in that repository to run the first check.
             </p>
           ) : step.note && !ready ? (
             <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>{step.note}</p>
@@ -517,10 +511,11 @@ function ConnectionLine({ state }: { state: ReturnType<typeof useConnections> })
                 {line.href ? (
                   <a
                     href={line.href}
+                    target="_blank"
                     rel="noreferrer noopener"
                     className="inline-flex min-h-11 items-center text-ink underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink sm:min-h-0"
                   >
-                    {line.label}
+                    {line.label} (new tab)
                   </a>
                 ) : (
                   <span className="text-muted">{line.label}</span>
@@ -737,6 +732,124 @@ const LEDES: Record<Step, string> = {
   benefits: "Antifailure runs without an account. Reporting here adds these.",
 };
 
+function RepositoryShortcut({ installUrl }: { installUrl: string }) {
+  const state = useConnections();
+  useInterval(state.status === "ready" && !state.data.rows.length && !state.refreshing, 15000, state.reload);
+  const { reload } = state;
+  useEffect(() => {
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [reload]);
+
+  if (state.status !== "ready" || state.data.repositories || state.data.rows.length) {
+    return (
+      <>
+        <ConnectionLine state={state} />
+        {state.data?.rows.some((row) => row.state === "present") ? (
+          <p>Open a pull request in a connected repository to start a check.</p>
+        ) : null}
+        <LinkButton href="/environments" variant="secondary">Review repository setup</LinkButton>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>Check a pull request on your current plan. The GitHub App needs write access to propose a workflow. Review and merge it, then open a pull request to run the check.</p>
+      <LinkButton href={installUrl} newTab>
+        <GitHubMark />Connect GitHub in a new tab
+      </LinkButton>
+      <p>Return to this tab to see the setup pull request and your first result.</p>
+    </>
+  );
+}
+
+function FirstResult({ orgId, installUrl, watching }: {
+  orgId: string;
+  installUrl?: string;
+  watching: boolean;
+}) {
+  const watchedId = useRef<string | null>(null);
+  const recent = useApi(async () => {
+    const { runs } = await query<{ runs: TeamRun[] }>("runs.recent", { limit: 50 });
+    const id = watchedId.current ?? setupRunId(window.location.href);
+    if (id && !runs.some((run) => run.id === id)) {
+      // A busy team can push the watched run off the first page.
+      const run = await query<Omit<TeamRun, "failing" | "proved">>("runs.get", { runId: id }).catch((error) => {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      });
+      if (!run) return { ...setupResults(runs, null), empty: runs.length === 0 };
+      const rows = runIsInFlight(run.state) ? [] : await query<Finding[]>("runs.verdicts", { runId: id });
+      runs.push({
+        ...run,
+        failing: String(rows.filter((row) => row.value === "fail").length),
+        proved: String(tallyVerdicts(rows.map((row) => row.value)).proved),
+      });
+    }
+    return { ...setupResults(runs, id), empty: runs.length === 0 };
+  }, [orgId]);
+  const watched = recent.data?.watched;
+  const older = recent.data?.older;
+  const other = recent.data?.other;
+  useEffect(() => {
+    if (recent.status !== "ready") return;
+    const id = watched?.id ?? null;
+    watchedId.current = id;
+    if (setupRunId(window.location.href) !== id) {
+      window.history.replaceState(null, "", setupRunUrl(window.location.href, id));
+    }
+  }, [recent.status, watched]);
+  const result = recent.data?.result;
+  const runId = result?.failed ? result.run.id : null;
+  const details = useApi(async () => {
+    if (!runId) return null;
+    const rows = await query<Finding[]>("runs.verdicts", { runId });
+    return rows.find((row) => row.value === "fail") ?? null;
+  }, [orgId, runId]);
+  const finding = details.data;
+  const pending = runIsInFlight(watched?.state);
+  useInterval(recent.status === "ready" && (!watched || !result) && !recent.refreshing, 15000, recent.reload);
+
+  if (recent.status === "loading") return null;
+  return (
+    <section aria-live="polite" className="mt-5 space-y-3 rounded-lg border border-rule bg-card p-4 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">
+      {recent.status === "error" || (recent.refreshError && !result) ? (
+        <>
+          <p>We couldn’t load your team’s results.</p>
+          <Button variant="secondary" onClick={recent.reload}>Try again</Button>
+        </>
+      ) : result ? (
+        <>
+          <p className="font-medium">{result.label}</p>
+          {result.failed ? <p>{finding ? failureText(finding) : "A check failed."}</p> : null}
+          <LinkButton href={result.href}>{result.failed ? "See what failed" : "Open result"}</LinkButton>
+          {recent.refreshError ? <p>We couldn’t check for newer results.</p> : null}
+        </>
+      ) : watched ? (
+        <>
+          <p className="font-medium">{watched.label}: {pending ? watched.state : "No check result"}</p>
+          <LinkButton href={watched.href} variant="secondary">{pending ? "Watch run" : "Open run"}</LinkButton>
+        </>
+      ) : !watching && recent.data?.empty && installUrl ? (
+        <RepositoryShortcut key={orgId} installUrl={installUrl} />
+      ) : (
+        <>
+          <p>{recent.data?.empty
+            ? "No runs yet. Your first result will appear here after a check finishes."
+            : "No results in the last 50 runs. Open Runs to see which checks are still running or stopped early."}</p>
+          <LinkButton href="/runs" variant="secondary">Open Runs</LinkButton>
+        </>
+      )}
+      {other ? (
+        <p>Another team result: <a className="underline" href={other.href}>{other.label}{other.failed ? " failed" : ""}</a></p>
+      ) : null}
+      {older ? (
+        <p>Earlier result: <a className="underline" href={older.href}>{older.label}</a></p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function StartPage() {
   const router = useRouter();
   const session = useSessionContext();
@@ -950,6 +1063,9 @@ export default function StartPage() {
               >
                 {STEP_TITLES[step]}
               </h1>
+              {orgId && (step === "uses" || (step === "setup" && setup.uses.includes("ci"))) ? (
+                <FirstResult key={orgId} orgId={orgId} installUrl={me?.githubAppInstallUrl} watching={step === "setup"} />
+              ) : null}
               <p className="mt-3 max-w-[60ch] text-[13.5px] leading-6 text-muted">{LEDES[step]}</p>
 
               <div className="mt-7">{body}</div>

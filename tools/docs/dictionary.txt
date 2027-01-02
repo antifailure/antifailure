@@ -82,6 +82,8 @@ posthog
 Procfile
 reprovision
 reweighted
+ruleset
+rulesets
 Scaleway
 schedulable
 SCIM

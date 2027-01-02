@@ -512,7 +512,7 @@ describe(
       assert.ok(api.pullRequests.some((p) => p.repository === full))
     })
 
-    it('a pull request that already exists for the branch is found rather than duplicated', async () => {
+    it('setup recovery: a worker stops after opening the pull request', async () => {
       const full = await connect('twice')
       // The last holder died after opening the pull request and before
       // recording it. GitHub refuses a second one with the same head.
@@ -528,6 +528,10 @@ describe(
       const row = await setupOf(full)
       assert.equal(row.state, 'opened')
       assert.equal(row.pull_request_number, before.number)
+      assert.equal(row.pull_request_url, before.url)
+      const calls = callsFor(full)
+      await sweepSetups(deps())
+      assert.deepEqual(callsFor(full), calls, 'finished setup ran again')
       assert.equal(api.pullRequests.filter((p) => p.repository === full).length, 1)
     })
 

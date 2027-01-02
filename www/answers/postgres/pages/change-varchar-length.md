@@ -1,11 +1,11 @@
 ---
 title: Change varchar length in Postgres, and when it locks the table
-description: Making a varchar longer, or turning it into text, is instant. Making it shorter rewrites the table and blocks reads. Measured on Postgres 15 to 19.
+description: Widening varchar or changing it to text avoids a rewrite. Making it shorter rewrites the table and blocks reads. Measured on Postgres 15 to 19.
 change: Change the length of a varchar
 compare: varchar-longer, varchar-shorter
 related: change-integer-to-bigint, add-check-constraint, change-timestamp-to-timestamptz
 ---
-**Making a `varchar` longer is instant, and so is changing it to `text`. Making it shorter is not.** On 10
+**Widening a `varchar` takes a lock but skips the rewrite. Shrinking it rewrites the table.** On 10
 million rows, `varchar(50)` to `varchar(100)` took {{took varchar-longer}}. `varchar(50)` to `varchar(20)`
 took {{took varchar-shorter}}, and nobody could read the table in that time.
 
@@ -35,20 +35,35 @@ An index on the column is kept too. We checked the files of the table before and
 Now a value could be too long. Postgres does not only check the rows, it writes all of them again, even
 when every value fits. You need room on the disk for a second copy.
 
-## Shorter, without the wait
+## Limit new values without rewriting old rows
 
-Leave the type as it is and limit the length with a rule:
+Leave the type as it is and limit the length with a rule. Commit the first step before validation
+so the scan does not hold the first step's exclusive lock:
 
 {{steps varchar-shorter-check}}
 
-The rule does the same job as the shorter type. You can also change it later without a rewrite, by adding
-the new rule and dropping the old one. That is a good reason to use `text` with a `CHECK` from the start.
+The rule counts characters, including trailing spaces. A shorter `varchar` can trim extra spaces instead.
+You can change the limit later without a rewrite by adding the new rule and dropping the old one.
+
+## Will a 20-character limit work?
+
+```sql
+SELECT id,
+       length(status)
+         AS characters
+FROM orders
+WHERE length(status) > 20
+LIMIT 10;
+```
+
+Expect no rows before validation. A 21-character status breaks the rule even if its last character
+is a space. Check what the app writes before shortening any stored values.
 
 ## If a value does not fit
 
 {{refused varchar-too-long}}
 
-Postgres does not cut values off, it stops with SQLSTATE `{{code varchar-too-long}}`. The message does not
+For this tighter limit of five, Postgres stops with SQLSTATE `{{code varchar-too-long}}`. The message does not
 say which row. Find them:
 
 ```sql

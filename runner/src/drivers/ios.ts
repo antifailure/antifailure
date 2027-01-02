@@ -21,12 +21,11 @@
 // The recording deserves its own note; see stopRecording below.
 
 import { spawn, execFile } from 'node:child_process';
-import { once } from 'node:events';
 import { stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { fromIOS } from './axsource.ts';
-import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { recorderExited, isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
 
@@ -291,25 +290,8 @@ async function stopRecording(
     const short = RECORDER_MINIMUM_MS - (Date.now() - startedAt);
     if (short > 0) await new Promise((resolve) => setTimeout(resolve, short));
 
-    if (child.exitCode === null) {
-      child.kill('SIGINT');
-      const exited = once(child, 'exit');
-      const graced = await Promise.race([
-        exited.then(() => true),
-        new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), 20_000);
-          timer.unref?.();
-        }),
-      ]);
-      if (!graced) {
-        // It would not stop cleanly, so the file cannot be trusted. Killed so
-        // the run can finish, and no video is reported.
-        child.kill('SIGKILL');
-        return undefined;
-      }
-    }
-    const info = await stat(path).catch(() => undefined);
-    if (!info || info.size === 0) return undefined;
+    if (child.exitCode === null) child.kill('SIGINT');
+    if (!await recorderExited(child)) return undefined;
     return (await isPlayable(path)) ? path : undefined;
   } catch {
     return undefined;

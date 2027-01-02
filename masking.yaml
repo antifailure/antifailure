@@ -796,6 +796,43 @@ rules:
     column: code_hash
     transform: hash_hex
     why: "a recovery code, hashed. The one credential that works when SSO does not"
+  - table: merge_rules
+    column: repository
+    transform: nullify
+    satisfies_checks: true
+    why: "always empty for now: the constraint refuses any value"
+  - table: merge_rules
+    column: required_role
+    transform: preserve
+    why: "a fixed role name required by the constraint"
+  - table: pull_requests
+    column: author_github_id
+    transform: nullify
+    why: "identifies the person who opened the pull request"
+  - table: pull_requests
+    column: head_pusher_github_id
+    transform: nullify
+    why: "identifies the person who pushed the commit"
+  - table: pull_requests
+    column: pusher_github_ids
+    transform: nullify
+    why: "identifies everybody who pushed to the pull request"
+  - table: pull_requests
+    column: base_ref
+    transform: preserve
+    why: "matches the target branch on approvals"
+  - table: change_approvals
+    column: base_ref
+    transform: preserve
+    why: "distinguishes approvals for different target branches"
+  - table: change_approvals
+    column: label
+    transform: free_text
+    why: "a reviewer name"
+  - table: change_approvals
+    column: note
+    transform: free_text
+    why: "a reviewer may include personal details"
   - table: pr_generations
     column: callback_hash
     transform: nullify

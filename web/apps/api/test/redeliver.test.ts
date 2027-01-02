@@ -397,6 +397,24 @@ describe('failed GitHub deliveries', {
     assert.deepEqual([...hub.asked].sort(), lost.map((a) => a.id).sort())
   })
 
+  test('the offline Oracle lease leaves every column unchanged across minute ticks', async () => {
+    await h.admin`UPDATE github_redelivery_sweep SET leased_until = 'infinity' WHERE leased_until IS NULL`
+    const snapshot = async () =>
+      (await h.admin`SELECT to_jsonb(s) AS state FROM github_redelivery_sweep s`)[0]!.state
+    const before = await snapshot()
+    const lists = () => hub.requests.filter((r) => r === 'GET /app/hook/deliveries').length
+    const listed = lists()
+    for (let tick = 0; tick < 2; tick++) {
+      h.clock.advance(MINUTE)
+      assert.equal((await sweep()).ran, false)
+      assert.deepEqual(await snapshot(), before)
+    }
+    assert.equal(lists(), listed)
+    await h.admin`UPDATE github_redelivery_sweep SET leased_until = NULL`
+    assert.equal((await sweep()).ran, true)
+    assert.equal(lists(), listed + 1)
+  })
+
   test('a replica that died holding the lease does not stop the others for good', async () => {
     const attempt = await missed('pull_request', event('opened', opened()))
     await h.admin`UPDATE github_redelivery_sweep SET holder = 'dead', leased_until = ${new Date(h.clock.now().getTime() + 5 * MINUTE)}`

@@ -71,6 +71,28 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     const api = (p: string, _: string, said: string) => JSON.stringify(p === '/api/n' ? { n: said.includes('all') ? 0 : 3 } : {});
     assert.deepEqual([await on(habits, page(''), api), await on(habits, page('show(0)'), api)], [['stale_until_reload'], []]);
   });
+  test('not_kept only checks the form whose edit was submitted', { timeout: 60_000 }, async () => {
+    const page = (action: string) => `<h1>Settings</h1>
+      <form id="timer"><button>Save</button></form>
+      <form id="mail"><label>Mail <input id="draft" type="number" value="12"></label></form>
+      ${action}<p id="o"></p>
+      <script>document.onsubmit=e=>{
+        e.preventDefault();
+        if(draft.value==="13") fetch("/api/"+e.target.id,{method:"POST"}).then(()=>o.textContent="Changes saved.");
+      }</script>`;
+    const posts: string[] = [];
+    const api = (path: string) => { posts.push(path); return '{}'; };
+    assert.deepEqual(await run(habits, page('<button form="mail">Add</button>'), api), { kinds: [], missing: '' });
+    assert.deepEqual(await run(habits, page('<button form="mail" disabled>Save</button><button form="mail" title="Delete">Save</button>'), api), { kinds: [], missing: '' });
+    const shifted = page('<button form="mail">Add</button><form id="other"><input type="number"><button>Save</button></form><script>draft.oninput=()=>timer.remove()</script>');
+    assert.deepEqual(await run(habits, shifted, api), { kinds: [], missing: '' });
+    const shadow = page('<button form="mail">Save</button><script>mail.append(document.createElement("div"));mail.lastChild.attachShadow({mode:"open"}).innerHTML="<input type=number value=42>"</script>');
+    assert.deepEqual(await run(habits, shadow, api), { kinds: [], missing: '' });
+    assert.deepEqual(posts, []);
+    const lost = '<form hidden></form>' + page('<button form="mail">Save</button>');
+    assert.deepEqual(await run(habits, lost, api), { kinds: ['not_kept'], missing: '' });
+    assert.deepEqual(posts, ['/api/mail', '/api/mail', '/api/mail']);
+  });
   test('not_kept', { timeout: 60_000 }, async () => {
     const page = '<h1>Settings</h1><form id="f"><label>Phone <input type="tel" name="p" id="p"></label><button>Save</button></form><p id="o"></p><script>fetch("/api/get").then(r=>r.json()).then(r=>{p.value=r.p;p.defaultValue=r.p});f.onsubmit=e=>{e.preventDefault();fetch("/api/save",{method:"POST",body:p.value}).then(()=>o.textContent="Changes saved.")}</script>';
     const kept = (path: string, _: string, said: string) => JSON.stringify(path === '/api/get' ? { p: /555 014\d/.exec(said)?.[0] ?? '555 0142' } : {});

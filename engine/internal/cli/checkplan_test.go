@@ -80,7 +80,7 @@ func TestPlanForChange(t *testing.T) {
 				"the personal data scan": !p.Masking, "load": !p.Load, "the faults you listed": !p.Faults,
 			}
 			for part, off := range named {
-				require.Equal(t, off, contains(skippedNames(p), part), "%s", part)
+				require.Equal(t, off, slices.Contains(skippedNames(p), part), "%s", part)
 			}
 			for _, s := range p.Skipped {
 				require.NotEmpty(t, s.Why)

@@ -89,17 +89,3 @@ export function getPost(slug: string): Post | undefined {
 export function postModified(post: Post): string {
   return post.updated ?? post.published;
 }
-
-/**
- * A stable, readable date. Fixed to UTC on purpose: `toLocaleDateString` with
- * no timezone renders on the server in the build machine's zone and in the
- * browser in the reader's, and React then complains that the two disagree.
- */
-export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}

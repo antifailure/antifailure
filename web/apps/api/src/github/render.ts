@@ -42,6 +42,7 @@ export interface CommentInput {
   /** True when the state is unverified because the deadline passed rather than
    *  because the run said so. */
   timedOut: boolean
+  approvalHold?: string | null
   headSha: string
   attempt: number
   /** One sentence saying why this state, when there is one. */
@@ -82,6 +83,9 @@ export const PARTLY_TITLE = 'Nothing failed, but some checks have no answer'
 
 function shapeOf(input: CommentInput): CheckShape {
   const shape = checkShapeFor(input.state, input.timedOut)
+  if (shape.passes && input.approvalHold) {
+    return { status: 'completed', conclusion: 'action_required', passes: false, title: input.approvalHold }
+  }
   const n = input.comesAndGoes ?? 0
   if (input.state === 'unverified' && !input.timedOut && n > 0) {
     return { ...shape, title: n === 1 ? 'One workflow comes and goes' : `${n} workflows come and go` }
@@ -142,6 +146,12 @@ function answerOf(report: string): string | null {
   return ANSWERS.find((answer) => first === `### Antifailure: ${answer}`) ?? null
 }
 
+function reportFor(input: CommentInput): string {
+  const report = input.reportMarkdown ? stripEngineMarker(input.reportMarkdown) : ''
+  if (!input.approvalHold || answerOf(report) !== READY) return report
+  return report.split('\n').slice(1).join('\n').trimStart()
+}
+
 export function commentBody(input: CommentInput): string {
   const shape = shapeOf(input)
   const lines: string[] = [fence(input.headSha, input.attempt), '']
@@ -151,7 +161,7 @@ export function commentBody(input: CommentInput): string {
   // above "Could not tell" left the reader to choose. So the report's answer is
   // the heading, except when it is better than the check's own conclusion, which
   // is then the one to believe.
-  const report = input.reportMarkdown ? stripEngineMarker(input.reportMarkdown) : ''
+  const report = reportFor(input)
   const answer = answerOf(report)
   const reportLeads =
     answer !== null && shape.status === 'completed' && (shape.passes || answer !== READY)
@@ -323,7 +333,7 @@ export function checkOutputFor(input: CommentInput): CheckOutput {
   if (!shape.passes && shape.status === 'completed') {
     summary.push('This does not pass a branch rule that requires Antifailure.')
   }
-  const text = input.reportMarkdown ? reachable(stripEngineMarker(input.reportMarkdown)) : undefined
+  const text = reachable(reportFor(input))
   return {
     title: shape.title,
     summary: summary.join(' '),

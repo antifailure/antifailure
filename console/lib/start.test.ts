@@ -62,6 +62,14 @@ test("the other two paths are the ones not chosen, in their usual order", () => 
   assert.deepEqual(otherPaths("hosted"), ["ci", "terminal"]);
 });
 
+test("the CI login keeps token management scope before the optional control plane", () => {
+  assert.equal(loginCommand(HOSTED, "tokens.manage"), "af login --scope tokens.manage");
+  assert.equal(
+    loginCommand("https://cp.example.com:8443", "tokens.manage"),
+    "af login --scope tokens.manage --control-plane https://cp.example.com:8443",
+  );
+});
+
 test("the sign-in command is plain on the hosted instance and addressed everywhere else", () => {
   // engine/internal/cli/login.go: a plain af login signs in to
   // controlplane.DefaultBaseURL, so any other origin has to be named.

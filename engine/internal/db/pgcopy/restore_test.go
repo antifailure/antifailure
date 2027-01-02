@@ -12,6 +12,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRestoreFrom_StoredArchiveNeedsANewerReader(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binaries are shell scripts")
+	}
+	ctx, _, target := noDatabase(t)
+	newer := fakeTools(t, "", `#!/bin/sh
+if [ "$1" = --version ]; then echo 'pg_restore (PostgreSQL) 17.10'; exit 0; fi
+read -r archive && [ "$archive" = "stored dump" ]
+`)
+	fakeTools(t, "", `#!/bin/sh
+if [ "$1" = --version ]; then echo 'pg_restore (PostgreSQL) 14.25'; exit 0; fi
+echo 'pg_restore: error: unsupported version (1.16) in file header' >&2
+exit 1
+`)
+	restore := func() error {
+		return RestoreFrom(ctx, target, strings.NewReader("stored dump\n"))
+	}
+	require.ErrorContains(t, restore(), "unsupported version (1.16) in file header")
+	searchDirs = []string{newer}
+	require.NoError(t, restore())
+}
+
 // What pg_restore 17 and 18 write into a server before 17, as they wrote it.
 const (
 	refusal = "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"\nCommand was: SET transaction_timeout = 0;\n"
@@ -39,6 +61,7 @@ func TestRestoreErrors_OnlyTheRefusedSettingIsLetThrough(t *testing.T) {
 		{"the setting", refusal + ignored, true, one, false, false},
 		{"the setting in every job", strings.Repeat(refusal, 6) + twice, true, one, false, false},
 		{"in another language", strings.ReplaceAll(refusal, "ERROR:  unrecognized configuration parameter", "FEHLER:  nicht erkannter Konfigurationsparameter") + ignored, true, one, false, false},
+		{"French quotation marks", strings.Replace(refusal, `unrecognized configuration parameter "transaction_timeout"`, "paramètre de configuration « transaction_timeout » non reconnu", 1) + ignored, true, one, false, false},
 		{"the lines of two jobs mixed", "pg_restore: error: pg_restore: error: " + strings.ReplaceAll(refusal+refusal, "pg_restore: error: ", "") + twice, true, one, false, false},
 		{"a warning of the server", refusal + "pg_restore: WARNING:  wal_level is insufficient\n" + ignored, true, one, false, false},
 		{"no error at all", "", true, nil, false, false},

@@ -19,8 +19,8 @@ export default function Page() {
       <PageJsonLd path="/about" />
       <StackPage>
         <Top
-          title="We find the bug before your customers do."
-          lead="Software breaks in ways nobody planned for. Antifailure tries every change on a copy of your app, so it breaks there and not in front of people."
+          title="Why we built Antifailure."
+          lead="A database update can take a second in a test and leave customers waiting on a busy app. We built Antifailure to test changes on a copy of the app first."
           actions={
             <>
               <Go to={LINKS.requestDemo}>Book a demo</Go>
@@ -34,7 +34,7 @@ export default function Page() {
             <div className="two">
               <Fit
                 first
-                title="Why it exists."
+                title="Why use a copy?"
                 text="A change can pass every test and still fail when real people, real data and real traffic meet it."
                 shot="aboutBridge"
                 alt="An agent stops a crowd in front of a bridge with a hole in the middle."
@@ -54,8 +54,8 @@ export default function Page() {
         <Section
           tint
           id="open"
-          title="You do not have to take our word for it."
-          lead="A tool that touches your data should be easy to check."
+          title="Check how Antifailure handles your data."
+          lead="Read the code and see which databases we have tested."
         >
           <Board>
             <div className="two">

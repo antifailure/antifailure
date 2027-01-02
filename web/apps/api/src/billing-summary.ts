@@ -25,8 +25,9 @@
 // and would answer a different question than the one the product enforces.
 
 import { sql } from 'drizzle-orm'
+import { asDate } from './dates.ts'
 import type { Db } from '@antifailure/db'
-import { asDate, resolveEntitlements, seatVerdict } from './entitlements.ts'
+import { resolveEntitlements, seatVerdict } from './entitlements.ts'
 import type { Resolved } from './entitlements.ts'
 
 export interface BillingSummarySeats {

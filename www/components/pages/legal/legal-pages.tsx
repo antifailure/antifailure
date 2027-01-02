@@ -1,4 +1,5 @@
 import { MeasurementSwitch } from "@/components/MeasurementSwitch";
+import { ApplicationRemoval } from "@/components/pages/careers/application-removal";
 import {
   Blank,
   CounselNotice,
@@ -64,7 +65,21 @@ export function PrivacyPage() {
           ],
           [
             "Careers applications",
-            "Name, email, selected role, an optional work link, your introduction, and acknowledgment of the current compensation. These are stored separately for recruitment review by an authorized operator, not added to customer analytics or a mailing list. No applicant IP address or browser user agent is stored in the application record. Applications expire through scheduled maintenance after 180 days, or an operator can delete them sooner. Backups expire separately. Contact us privately to request removal and include your application reference.",
+            <>
+              We keep your name, email, chosen role, introduction, any work link you share and your confirmation
+              that you understand the pay terms. Only staff with permission to read applications can see them.
+              We keep applications separate from customer data and out of analytics and mailing lists.
+              The application record doesn’t include your IP address or browser details.
+            </>,
+          ],
+          [
+            "Deleting an application",
+            <>
+              We delete applications during the next cleanup after 180 days, even if nobody has read them.{" "}
+              <ApplicationRemoval /> Copies in backups remain until those backups expire.
+              If staff mark an application as reviewed or delete it, the log keeps the reference,
+              who took each action and when, not your answers.
+            </>,
           ],
           [
             "This site",

@@ -74,7 +74,9 @@ func historyOf(r *Report, cfg *schema.UI, policy report.Policy) (checks []report
 		checks = append(checks, c)
 	}
 	one := *r
-	for _, f := range kept {
+	// What the report says, so that what is known of the past is found again beside it.
+	found, place := told(r, kept, policy)
+	for i, f := range kept {
 		// Asked of Findings one at a time, so the level is the one the report has.
 		one.Findings = []Finding{f}
 		made := Findings(&one, cfg, policy)
@@ -82,9 +84,13 @@ func historyOf(r *Report, cfg *schema.UI, policy report.Policy) (checks []report
 			silenced(f, "policy.ui is set to ignore")
 			continue
 		}
-		made[0].Title = TitleIn(r.Service, made[0].Title)
 		c := row(f)
-		c.Result, c.Of = report.HistoryResult(made[0].Level), &made[0]
+		of := made[0]
+		if place[i] >= 0 {
+			of = found[place[i]]
+		}
+		of.Title = TitleIn(r.Service, of.Title)
+		c.Result, c.Of = report.HistoryResult(made[0].Level), &of
 		if made[0].Older {
 			// History needs the same key and result to tell when the problem goes away.
 			c.Title = "Older problem. " + c.Title

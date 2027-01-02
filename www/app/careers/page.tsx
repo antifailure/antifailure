@@ -3,6 +3,7 @@ import { PageJsonLd } from "@/lib/jsonld";
 import { REPO_URL } from "@/lib/site";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import ApplicationForm from "@/components/pages/careers/application-form";
+import { ApplicationRemoval } from "@/components/pages/careers/application-removal";
 import { Ask, Board, Cell, Go, Section, StackPage, Top } from "@/components/stack/kit";
 import { Shot } from "@/components/home/stack/Shot";
 
@@ -113,18 +114,19 @@ export default function Page() {
         <Ask
           id="apply"
           title="Show us your work."
-          lead="A short introduction is enough. No account and no resume. Please leave out confidential work, passwords, and anything sensitive about you that we do not ask for."
+          lead="A few sentences are enough. You don’t need an account or a resume. Leave out passwords, confidential work and private details we haven’t asked for."
           form={<ApplicationForm />}
         >
           <dl className="ask-list">
             <div>
-              <dt>Read in private</dt>
-              <dd>Your application is deleted after 180 days. You can ask us to delete it sooner.</dd>
+              <dt>Who can read my application?</dt>
+              <dd>Only staff with permission to read applications. We can’t promise to review every application.</dd>
             </div>
             <div>
-              <dt>What we keep about you</dt>
+              <dt>When do you delete it?</dt>
               <dd>
-                How we store, read and delete it is in our <a href="/privacy">privacy policy</a>.
+                We delete it during the next cleanup after 180 days, even if it’s unread. <ApplicationRemoval />{" "}
+                See our <a href="/privacy">privacy policy</a> for details about backups.
               </dd>
             </div>
             <div>

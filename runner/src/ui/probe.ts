@@ -565,11 +565,6 @@ export async function geometry(pw: PWPage): Promise<readonly RawProblem[]> {
   return (await read(pw, false, true)).problems;
 }
 
-export async function probeGeometry(pw: PWPage): Promise<Reading> {
-  const url = pw.url();
-  return { observations: (await geometry(pw)).map((p) => observation(p, url)), missing: [] };
-}
-
 /** probe is one full reading of the page as it stands. */
 export async function probe(pw: PWPage, o: { readonly touch: boolean }): Promise<Reading> {
   const url = pw.url();

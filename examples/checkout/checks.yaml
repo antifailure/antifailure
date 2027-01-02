@@ -1,0 +1,12 @@
+workflows:
+  - name: checkout
+    description: Press Place order once.
+    start_path: /checkout
+    expect: ["Order confirmed"]
+invariants:
+  - name: one-order-per-checkout
+    description: Checkout 42 should save exactly one order.
+    sql: |
+      SELECT count(*) AS orders_saved
+      FROM orders WHERE checkout_id = 42
+      HAVING count(*) <> 1

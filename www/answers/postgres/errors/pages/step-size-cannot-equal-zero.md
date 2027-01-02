@@ -8,7 +8,7 @@ related: timestamps-cannot-be-binned-into-months, division-by-zero, for-loop-bou
 **The third argument of `generate_series` is zero, so the series would never reach its end.** The zero is rarely written by hand. It
 comes from a calculation or from a setting, so protect it there with `greatest` or a check.
 
-A chart that wants ten points over a range divides the range by ten. For a short range, whole numbers make a zero of that:
+For ten equal steps from 0 to 7, the step should be 0.7. Integer division drops the fraction and gives zero:
 
 ```sql fails
 SELECT * FROM generate_series(0, 7, 7 / 10);
@@ -18,7 +18,7 @@ SELECT * FROM generate_series(0, 7, 7 / 10);
 SELECT * FROM generate_series(0, 7, greatest(7 / 10, 1)) AS point LIMIT 3;
 ```
 
-Or keep the decimals. Then you do get ten steps:
+The minimum step of 1 avoids the error but changes the spacing. Keep the decimal to get ten steps and 11 points, including both 0 and 7:
 
 ```sql works
 SELECT count(*), max(point) FROM generate_series(0, 7, 7 / 10.0) AS point;

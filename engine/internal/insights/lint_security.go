@@ -141,7 +141,7 @@ func lintSecurity(st Statement, upper string) []LintFinding {
 				"and change the policy that is in the way.")
 
 	case strings.HasPrefix(upper, "CREATE POLICY"), strings.HasPrefix(upper, "ALTER POLICY"):
-		if permissiveClause(upper) {
+		if permissiveClause(upper) && !onlyRestricts(st.SQL) {
 			add(RuleRLSPolicyPermissive, tableAfter(st.SQL, " ON "),
 				"The policy's USING or WITH CHECK clause is a tautology, so it admits every "+
 					"row rather than the tenant's own. A policy that always evaluates true is "+
@@ -222,6 +222,30 @@ func permissiveClause(upper string) bool {
 		}
 	}
 	return false
+}
+
+// onlyRestricts reports whether a CREATE POLICY is declared AS RESTRICTIVE.
+// Postgres lets a row through when one permissive policy admits it and every
+// restrictive policy agrees, so a restrictive policy that is always true takes
+// nothing away and can never let a row in by itself. ALTER POLICY cannot change
+// the kind and does not name it, so one that turns a clause true still counts.
+//
+// The words count only right after the table's name. Anywhere else they can be
+// part of a name.
+func onlyRestricts(sql string) bool {
+	l := tokens(masked(sql))
+	if !l.at(0, "create", "policy") {
+		return false
+	}
+	i := 3
+	if !l.at(i, "on") {
+		return false
+	}
+	i += 2
+	if l.at(i, ".") {
+		i += 2
+	}
+	return l.at(i, "as", "restrictive")
 }
 
 // broadGrantee returns PUBLIC, anon or authenticated when a GRANT names one of

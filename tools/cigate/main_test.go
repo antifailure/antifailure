@@ -124,8 +124,8 @@ func TestNoRunAtAllWaits(t *testing.T) {
 // workflow went green on the same commit.
 func TestAnotherWorkflowsGreenRunIsNotCIsVerdict(t *testing.T) {
 	got, _, _ := decide([]run{
-		{Path: ".github/workflows/links.yml", Name: "CI", Status: "completed", Conclusion: "success"},
-		{Path: ".github/workflows/cd.yml", Status: "completed", Conclusion: "success"},
+		{Path: ".github/workflows/links.yml", Event: "push", Status: "completed", Conclusion: "success"},
+		{Path: ".github/workflows/cd.yml", Event: "push", Status: "completed", Conclusion: "success"},
 	}, ciWorkflow)
 	if got != wait {
 		t.Fatalf("a green run from a different workflow was treated as %s", got)

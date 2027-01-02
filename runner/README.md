@@ -14,6 +14,13 @@ echo '{"base_url":"http://127.0.0.1:46000","artifacts":"/tmp/af","workflows":[..
   | node --experimental-strip-types src/main.ts
 ```
 
+## Browser goals and required results
+
+For `goals`, a `pass` with cause `explored` means the browser finished exploring.
+`reached` says whether page text matched the goal at any point. It does not
+prove an action produced the right result. To require a receipt, put an
+expectation such as `"expect": ["\"Total: 18\""]` on a workflow instead.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out
@@ -51,6 +58,21 @@ what is typed into it, so a line oriented program driven through one could have
 its expectations met by its own input. The
 [terminal guide](https://antifailure.dev/docs/guides/terminal) has the rest.
 
+Set `AF_TRY_PROGRAMS=1` in the environment running `af test` to explore
+terminal workflows locally. No other value turns it on. A program that
+prints the expected text but exits unsuccessfully now fails the check.
+After the written steps pass on a quiet, still open screen, the runner
+also changes its width to 40 columns (80 if already that narrow) and
+watches for an unsuccessful exit for 600 ms. It skips the resize when
+watching for forbidden text or when there is not enough time left.
+It sends no extra keys and never runs the command a second time.
+
+In this mode the runner keeps terminal text in memory only. Live viewers
+and reports get workflow names, status, timing and fixed explanations,
+not commands, input, screen contents, output or reproduction steps.
+This does not restrict what the tested program itself can write or send.
+Without this option, normal terminal steps and reports are unchanged.
+
 A native desktop run needs the macOS Accessibility permission, which a person
 grants, and a desktop workflow needs a `desktop` block naming the application.
 The [desktop guide](https://antifailure.dev/docs/guides/desktop) covers both
@@ -62,7 +84,9 @@ was proved against.
 Android's code is written and unit tested against the tree UiAutomator2
 produces, and no run has driven a real application with it yet. Until one does,
 the registry marks it unavailable and a job that names it is refused by name
-instead of passing having tested nothing.
+instead of passing having tested nothing. The driver checks Android's system
+crash events since launch, so a crash counts even if the app reopens. It
+checks locally and reports the crash without copying the event text.
 
 The pseudo terminal is `@lydell/node-pty`, whose per platform binaries are
 ordinary npm packages rather than a compile step, and the terminal emulator is
@@ -107,3 +131,67 @@ logs.
 A model that cannot be reached mid run falls back to the deterministic planner
 rather than ending the workflow, because a model being down is not evidence
 about the application.
+
+## Compare a platform with web
+
+From `runner/`, run the web checks with Node 22.18 or later. No model key is needed.
+
+```sh
+npm ci
+npx playwright install chromium --only-shell
+node --test test/web-baseline.test.ts
+node --test --test-name-pattern='explores a real application' test/browser.test.ts
+```
+
+The first test file drives a local shop in Chromium. Each action has a working
+and a broken version. The button and the expected text stay the same. The shop
+changes only what it shows after submission. These are screen checks, not proof
+that an order was saved in a database.
+
+| What to check | Written web tests | Automatic web discovery |
+| --- | --- | --- |
+| Find actions | Find the named button and submit the form. | Find the upgrade button and links without a script. |
+| Try alternatives | Only the named action is tested. | Try another route to the paid plan when the button does nothing. |
+| Detect a problem | Fail when the exact expected text is missing. | Report a button that does nothing and a link without a name. Discovery cannot know the correct order count. |
+| Explain it | Give the action and missing text, with a screenshot and trace. | Name the page and control. Report findings separately from the verdict. |
+| Replay it | Run the same written check again from a fresh page. | Repeat with the same seed and compare actions, pages and findings. |
+
+### Checklist for another platform
+
+1. Use the actions and results in [platform-cases.ts](test/platform-cases.ts).
+   Start each case fresh. Drive the real app and confirm it received the action.
+2. Run all ten cases in each of the three rounds, without retries. Give each
+   test its round and case name. Use `checkOutcome` and keep the test output:
+   a broken case that passes is a miss, a working case that fails is a false
+   alarm. Count incomplete checks separately. A correct run has 15 passes and
+   15 expected failures. For terminal apps, repeat the ten once at a wider size.
+3. Remove one dependency for a separate run. Use `checkSetup` to verify the
+   report names the missing tool and says the check was blocked, not failed.
+   The web test points Playwright at an empty browser folder.
+4. Record each row above separately for written tests and automatic discovery.
+   Mark anything not demonstrated as untested. A passing written test does not
+   prove that discovery can find the same bug.
+
+### Terminal screen checks
+
+From `runner/`, run `node --test test/terminal-baseline.test.ts` after `npm ci`.
+Each check starts a fresh shop, presses a numbered key and checks the receipt.
+The shop prints the result near the right edge, past column 80 on the wide
+screen. The tests check the width the shop saw and the action it received.
+At 80 columns, each case is compared with its previous round. If the verdict
+or reason changes, the test names both rounds and both results. A return to
+the original result counts as another change. The wide screen is checked
+separately because the size is different.
+
+| What to check | Written terminal tests | Automatic terminal discovery |
+| --- | --- | --- |
+| Find actions | Check the menu label and press its assigned key. | Untested. The test supplies the key. |
+| Try alternatives | Each run tries one choice. No fallback is tested. | Untested. |
+| Detect a problem | Check the displayed result, not the stored order. | Untested. |
+| Explain it | Compare the expected text with the receipt in the failure report. | Untested. |
+| Replay it | Repeat each case three times at 80 columns and once at 160. Check the reported size and key. | Untested. |
+
+A missing command should block the check. On Unix, check that the command
+is installed, executable and on the test program's PATH, or give its path
+relative to the working directory. A program that starts, exits with code 1
+and never shows the expected text still fails the check.

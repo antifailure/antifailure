@@ -117,12 +117,6 @@ export interface UnscopedOptions {
   mcpTokenHash?: Buffer
 }
 
-/** What a verified webhook delivery declares it is about. */
-export interface GitHubAccountOptions {
-  /** The account login out of a delivery whose signature has been checked. */
-  login: string
-}
-
 /** What a verified delivery declares while it is being claimed and handled. */
 export interface GitHubDeliveryOptions {
   /** GitHub's x-github-delivery header, which identifies one delivery and is

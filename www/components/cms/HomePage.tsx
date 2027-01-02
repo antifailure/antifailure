@@ -10,7 +10,6 @@ import {
   WhyNow,
   WorksWith,
 } from "@/components/home/stack/sections";
-import { StackMotion } from "@/components/home/stack/StackMotion";
 import { HomeSections } from "./HomeSections";
 import type { SourceSection } from "./SectionGroup";
 
@@ -39,7 +38,6 @@ export function HomePage() {
   return (
     <SiteLayout overlay={false}>
       <HomeSections source={SOURCE_SECTIONS} />
-      <StackMotion />
     </SiteLayout>
   );
 }

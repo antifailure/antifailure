@@ -134,9 +134,11 @@ test("every tier's seats and change records are the control plane's own, from EN
     ) as Record<string, number>;
   };
   const seats = byPlan("seats");
+  const approvals = byPlan("merge_rule");
   const records = byPlan("change_record");
   for (const tier of TIERS) {
     assert.equal(tier.limits.seats, seats[tier.name], `${tier.name} seats`);
+    assert.equal(tier.limits.mergeRule, approvals[tier.name] ? "Yes" : "No");
     assert.equal(tier.limits.changeRecords, records[tier.name] ? "All" : "Newest", `${tier.name} change records`);
   }
 });
@@ -147,9 +149,9 @@ test("a limit is written with its unit, and a bare count without one", () => {
   assert.equal(formatLimit(tierFor("enterprise"), "seats"), "1,000");
   assert.equal(formatLimit(tierFor("free"), "changeRecords"), "Newest");
   assert.equal(formatLimit(tierFor("team"), "perRunHours"), "168 hours");
-  // Six limits and no price, because the pricing page marks its bands
+  // Seven limits and no price, because the pricing page marks its bands
   // illustrative and Stripe holds the real one.
-  assert.equal(LIMIT_LABELS.length, 6);
+  assert.equal(LIMIT_LABELS.length, 7);
   assert.ok(!TIERS.some((tier) => /\$/.test(tier.detail)));
 });
 

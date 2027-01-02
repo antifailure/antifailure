@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { query } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
@@ -20,7 +21,7 @@ import {
   When,
   inputClass,
 } from "@/components/ui";
-import { Fact, Facts, KindMark, RunOutcome } from "@/components/load/primitives";
+import { Fact, Facts, RunOutcome } from "@/components/load/primitives";
 import {
   BodyFields,
   BodyView,
@@ -164,7 +165,7 @@ function Start({
                   );
                   onStarted();
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "That did not work.");
+                  setError(saidWrong(err));
                 } finally {
                   setBusy(false);
                 }
@@ -307,7 +308,7 @@ function NewVersion({
             onSaved();
             if (saved.created) onDone();
           } catch (err) {
-            setError(err instanceof Error ? err.message : "That did not work.");
+            setError(saidWrong(err));
           } finally {
             setBusy(false);
           }
@@ -564,7 +565,7 @@ function Archive({ slug, onArchived }: { slug: string; onArchived: () => void })
             await archiveWorkload({ slug }, csrf);
             onArchived();
           } catch (e) {
-            setError(e instanceof Error ? e.message : "That did not work.");
+            setError(saidWrong(e));
           } finally {
             setBusy(false);
           }
@@ -823,7 +824,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
                   );
                   onCreated(made.slug);
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "That did not work.");
+                  setError(saidWrong(err));
                 } finally {
                   setBusy(false);
                 }
