@@ -339,6 +339,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       // nothing of the build. What was seen before it still counts.
       let gone = false;
       const look = async (origin: Origin, about: readonly Ask[]): Promise<Looked> => {
+        let visited: ReadonlySet<string> | undefined;
         if (gone) return { met: [], whole: false };
         const gaps: string[] = []; const tabs = unopened.length; const hold = into(gaps); let met: Met[] = []; let whole = true;
         switch (origin.by) {
@@ -355,6 +356,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
             const user = drawUser(doc.seed, origin.user);
             const went = await walkAs({ open, starts: origin.starts, seed: doc.seed, steps: origin.steps, inspect: (pw, touch) => probe(pw, { touch }) }, user);
             // Whoever could not press something went another way from there.
+            visited = went.visited;
             gaps.push(...went.missing); whole = !went.choices.some((c) => c.startsWith('could not press '));
             met = went.found.map((o) => ({ o, screen: user.viewport.name })); break;
           }
@@ -371,7 +373,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const unmoved = about.some((a) => a.kind === 'layout_shift' && [...moves.held].some((u) => template(u) === a.page));
         // A check that says it could not do its part has not found nothing, and one that
         // carried on without a tab does not always say so.
-        return { met, whole: whole && !unmoved && unopened.length === tabs && !undone(gaps, about) };
+        return { met, ...(visited ? { visited } : {}), whole: whole && !unmoved && unopened.length === tabs && !undone(gaps, about) };
       };
       const run = {
         asks: asks.map((a) => ({ ...a, ask: moved(a.ask, job.baseURL) })), seed: doc.seed, atOnce, until, look,
@@ -754,7 +756,7 @@ const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 export function merge(found: readonly Found[], asking?: { readonly at: string; readonly seed: string }): UIFinding[] {
   const by = new Map<string, Found[]>();
   // Two pages can share a route. Keep each reportable address until the engine lists them.
-  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? reduceURL(o.url, []) : template(o.url);
+  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? o.url : template(o.url);
   for (const f of found) { const k = [f.o.kind, page(f.o), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
   // An error that names an order has another number each time, and was a finding and a
   // question to the target branch each time. On one page it is one.

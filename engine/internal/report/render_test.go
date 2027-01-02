@@ -394,3 +394,18 @@ func TestCountsOfWhatLeftOrStayedReadAsEnglish(t *testing.T) {
 	require.Contains(t, body, "\n1 request left under a sandbox rule")
 	require.Contains(t, body, "left 2 resources behind:**\n\n- network n\n- volume v\n")
 }
+
+// How a run was planned is nothing a reader has to act on. A row of the task table
+// begins with the task and its result, which is what tools/dogfood/planted looks for.
+func TestHowTheRunWasPlannedStandsUnderTheFold(t *testing.T) {
+	r := report.Run{
+		Workflows: []report.Workflow{pass("open-the-shop"), {Name: "pay", Verdict: "fail", Detail: "no receipt"}},
+		Decisions: []report.Decision{{Action: "Start task 2 in position 1", Why: "the task before it saw a server error"}},
+	}
+	above, under, folded := strings.Cut(r.Markdown(), "<details>")
+	require.True(t, folded)
+	require.NotContains(t, above, "Start task 2")
+	require.Contains(t, under, "- Start task 2 in position 1 because the task before it saw a server error.\n")
+	require.Contains(t, under, "\n| `pay` | FAILED | no receipt | 2 |\n")
+	require.Contains(t, under, "\n| `open-the-shop` | passed |  | 1 |\n")
+}

@@ -52,6 +52,12 @@ func CountsRecords(ctx context.Context, conn *pgx.Conn, share time.Duration) (co
 	return len(s.tables) > 0, s.busy
 }
 
+// UndoCount goes back to CountSavepoint, as after the count of one table.
+var UndoCount = undoCount
+
+// CountSavepoint is the statement before such a count.
+const CountSavepoint = countSavepoint
+
 // Looks is the lock sampler with the test choosing when it looks.
 type Looks struct{ s *sampler }
 

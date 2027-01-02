@@ -594,6 +594,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
   const csrf = session.data?.csrfToken ?? "";
   const [envId, setEnvId] = useState("");
   const [kind, setKind] = useState<"agents" | "load">("agents");
+  const [scope, setScope] = useState("change");
   const [workflows, setWorkflows] = useState("");
   const [seconds, setSeconds] = useState("");
   const [scale, setScale] = useState("");
@@ -633,7 +634,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
                   // tested: a blank knob is left out of the call rather than
                   // sent as a zero, so it reaches the command's own default.
                   if (kind === "agents") {
-                    await mutate("agents.run", agentsRunArgs(chosen, workflows, seed), csrf);
+                    await mutate("agents.run", agentsRunArgs(chosen, workflows, scope), csrf);
                   } else {
                     await mutate(
                       "load.run",
@@ -682,25 +683,30 @@ function Start({ onStarted }: { onStarted: () => void }) {
                   default rather than to a zero. */}
               {kind === "agents" ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-4">
-                  <div className="sm:col-span-3">
-                    <Field label="Tasks">
-                      <input
-                        className={inputClass}
-                        value={workflows}
-                        onChange={(e) => setWorkflows(e.target.value)}
-                        placeholder="sign-up, checkout"
-                      />
-                    </Field>
-                  </div>
-                  <Field label="Seed">
-                    <input
-                      className={inputClass}
-                      inputMode="numeric"
-                      value={seed}
-                      onChange={(e) => setSeed(e.target.value)}
-                      placeholder="any number"
-                    />
+                  <Field label="Scope">
+                    <select className={inputClass} value={scope} onChange={(e) => {
+                      setScope(e.target.value);
+                      setWorkflows("");
+                    }}>
+                      <option value="change">This change</option>
+                      <option value="app">Whole app</option>
+                      <option value="feature">One feature</option>
+                      <option value="names">Named tasks or checks</option>
+                    </select>
                   </Field>
+                  {(scope === "feature" || scope === "names") && (
+                    <div className="sm:col-span-3">
+                      <Field label={scope === "feature" ? "Feature" : "Tasks or checks"}>
+                        <input
+                          className={inputClass}
+                          value={workflows}
+                          onChange={(e) => setWorkflows(e.target.value)}
+                          required
+                          placeholder={scope === "feature" ? "profile" : "sign-up, checkout"}
+                        />
+                      </Field>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="mt-3 grid gap-3 sm:grid-cols-4">
@@ -758,7 +764,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
                 <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
                   {asked ??
                     (kind === "agents"
-                      ? "Separate tasks with commas, or leave empty to run all. Use the same seed to compare two runs."
+                      ? "If the change cannot be determined, Tasks tests the whole app. A feature such as profile includes profile-save. Separate individual names with commas."
                       : "Every field is optional. A run lasts one minute by default. Scale multiplies production's rate, and concurrency caps requests in flight. The same seed sends the same sequence.")}
                 </p>
               )}

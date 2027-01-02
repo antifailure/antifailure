@@ -1,14 +1,11 @@
+import { withChoiceService } from '../src/choice-service.ts';
 // The mobile surfaces: the XML scanner, the two platform normalizers, the
 // accessibility tree to snapshot adapter, and the refusals.
 //
-// The fixtures here are REAL page source, captured from an iOS Simulator and
-// an Android emulator driving examples/mobile-probe, not hand written XML that
-// happens to match what this code expects. That distinction is the whole value
-// of the file: two of the assertions below (the placeholder that reads as a
-// typed value, and the keyboard that reads as application controls) exist
-// because the real tree did something the invented one never would have.
+// The iOS tree is captured. The Android field examples below are synthetic.
 
 import { test } from 'node:test';
+import { checkSetup } from './platform-cases.ts';
 import { ChildProcess } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -19,8 +16,8 @@ import { snapshotFrom, type AxNode } from '../src/drivers/ax.ts';
 import { recorderExited, isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
 import { judgeAll } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
-import { driverFor, surfaces } from '../src/drivers/driver.ts';
-import { androidPlatform } from '../src/drivers/android.ts';
+import { driverFor } from '../src/drivers/driver.ts';
+import { androidPlatform, disposableAndroidPlatform, emulatorSerial } from '../src/drivers/android.ts';
 import { iosPlatform, iosTargetFor } from '../src/drivers/ios.ts';
 import type { WebDriverSession } from '../src/drivers/webdriver.ts';
 import { readFileSync } from 'node:fs';
@@ -146,17 +143,7 @@ test('iOS static text reaches the snapshot text so an expectation can be judged 
   assert.match(iosSnapshot().text, /Welcome back/);
 });
 
-// Android, against a captured emulator tree.
-
-/** CONSTRUCTED, not captured, and labelled so deliberately.
- *
- *  The iOS fixture above is a real capture. This one is not: the emulator on
- *  the machine this was written on never finished booting, so no real tree was
- *  ever read from a device. It is built from the attribute set UiAutomator2
- *  documents, and it is the reason the android surface is not claimed as
- *  available. Replace it with a real capture in the same change that proves
- *  the surface, because the iOS capture is what found the defects that
- *  invented XML would never have shown. */
+// Synthetic Android fields cover states the shop does not have.
 const ANDROID_SOURCE = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
   <android.widget.FrameLayout index="0" package="dev.antifailure.probe" class="android.widget.FrameLayout" text="" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focused="false">
@@ -379,14 +366,10 @@ test('a recording is playable only when it actually carries its index', async ()
 
 // The registry and the refusals.
 
-test('the registry knows the android surface, and android is not claimed as available', () => {
-  assert.deepEqual([...surfaces()].sort(), ['android', 'desktop', 'ios', 'terminal', 'web']);
-  // iOS has been driven end to end against the simulator, so it is available.
+test('the mobile drivers are available', () => {
   assert.equal(driverFor('ios').available, true);
-  // Android has NOT been driven end to end, so it is not claimed, however
-  // complete its code looks. See the note at the top of driver.ts.
-  assert.equal(driverFor('android').available, false);
-  assert.match(driverFor('android').summary, /NOT yet proven/);
+  assert.equal(driverFor('android').available, true);
+  assert.match(driverFor('android').summary, /UiAutomator2/);
 });
 
 test('a mobile run with no Appium server is blocked, never failed', async () => {
@@ -401,8 +384,7 @@ test('a mobile run with no Appium server is blocked, never failed', async () => 
     workflows: [{ name: 'anything', description: 'anything at all', expect: ['something'] }],
   });
   assert.equal(results.length, 1);
-  assert.equal(results[0]!.outcome.verdict, 'blocked');
-  assert.match(results[0]!.outcome.detail, /Appium/);
+  checkSetup(results[0]!.outcome, /Appium/);
 });
 
 test('a mobile run with nothing to drive is refused, never reported as passing', async () => {
@@ -548,7 +530,7 @@ test('the iOS target carries the run address and the installed app', () => {
 // of that hop is `af test` against a real simulator.
 test('main.ts hands the phone run its address', () => {
   const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  assert.ok(src.includes('mobilePlatformFor(surface, doc.mobile, doc.base_url)'),
+  assert.match(src, /mobilePlatformFor\(surface, doc\.mobile, doc\.base_url[,)]/,
     'main.ts no longer passes the run address to the phone platform');
   assert.ok(src.includes('iosTargetFor(udid, doc, baseURL)'),
     'main.ts no longer builds the iOS target with the run address');
@@ -612,6 +594,41 @@ const fixturePhone = {
 };
 
 const PHONE_LOADING = iosScreen('Journal', 'Reading the ledger');
+
+test('Android alternatives refuse a phone or an existing installation without a disposable APK', async () => {
+  const target = { serial: 'emulator-5554', appPackage: 'dev.antifailure.probe' };
+  await assert.rejects(disposableAndroidPlatform(target), /test APK/);
+  await assert.rejects(disposableAndroidPlatform({ ...target, serial: 'phone', app: 'test.apk' }), /emulator/);
+  await assert.rejects(disposableAndroidPlatform({ ...target, appPackage: 'other.app', app: 'test.apk' }), /test APK/);
+  assert.throws(() => androidPlatform(target).capabilities({
+    ordinal: 1, count: 2, menuSize: 2, label: 'Pickup', resolve: () => undefined,
+  }), /disposable/);
+});
+
+test('mobile checks all approved controls and rejects stale receipts before any input', async t => {
+  const goal = { name: 'order', description: 'Confirm order', control: 'Pickup',
+    alternativeControls: ['Delivery'], expect: ['"Order confirmed"'] };
+  for (const labels of [['Pickup'], ['Pickup', 'Delivery', 'Delivery'], ['Pickup', 'Delivery', 'Order confirmed']]) {
+    const source = '<hierarchy>' + labels.map(label =>
+      `<node class="android.widget.Button" enabled="true" clickable="true" text="${label}" bounds="[0,0][100,50]"/>`
+    ).join('') + '</hierarchy>';
+    const server = await appium(0, '', source);
+    t.after(() => { server.close(); });
+    const calls: string[] = [];
+    const [result] = await withChoiceService({ base_url: '', choiceService: 'none' }, () => runMobile({
+      workflows: [goal], serverURL: server.url, artifacts: tmpdir(), settle: { budgetMs: 100, quietMs: 5 },
+      platform: {
+        ...fixturePhone, surface: 'android', parse: fromAndroid,
+        capabilities(choice) { calls.push('session ' + choice?.ordinal); return {}; },
+        async restart(_, choice) { calls.push('restart ' + choice?.ordinal); },
+        locator(name) { calls.push(name); return fixturePhone.locator(name); },
+      },
+    }));
+    assert.deepEqual(calls, ['session 1', 'restart 1']);
+    assert.equal(result?.outcome.cause, 'environment-incomplete');
+    assert.deepEqual(result?.controlVerdicts, ['blocked']);
+  }
+});
 const phoneJournal = (event: string) => iosScreen('Journal', '2 entries, newest first', event, event);
 const READ_ON_PHONE = {
   name: 'read the journal',
@@ -785,6 +802,74 @@ test('a phone screen that loads into something to tap is driven, not judged', as
   }
 });
 
+test('on a phone a planner never taps what the task forbids', async () => {
+  const { createServer } = await import('node:http');
+  let tapped = false;
+  const server = createServer((req, res) => {
+    const answer = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
+    if (req.url === '/status') return answer({ ready: true });
+    if (req.url === '/session') return answer({ sessionId: 'fixture' });
+    if (req.url === '/session/fixture/element') return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
+    if (req.url === '/session/fixture/element/pay/click') { tapped = true; return answer(null); }
+    if (req.url === '/session/fixture/source') return answer(iosScreen('Journal', '3000 entries').replace('</XCUIElementTypeWindow>',
+      '<XCUIElementTypeButton type="XCUIElementTypeButton" name="Pay now" label="Pay now" enabled="true" x="16" y="400" width="200" height="44" index="9"/></XCUIElementTypeWindow>'));
+    return answer(null);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const results = await runMobile({
+      platform: fixturePhone, serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')), settle: { budgetMs: 300, quietMs: 10 },
+      planner: { async next() { return { kind: 'click', control: /^Pay now$/i, why: 'a model said so' }; } },
+      workflows: [{ ...READ_ON_PHONE, description: 'Look at the journal. Do not pay.', maxSteps: 2 }],
+    });
+    assert.equal(tapped, false);
+    assert.equal(results[0]!.outcome.verdict, 'blocked', results[0]!.outcome.detail);
+    assert.match(results[0]!.outcome.detail, /"Pay now" was not pressed/);
+    const configured = await runMobile({
+      platform: fixturePhone, serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')), settle: { budgetMs: 300, quietMs: 10 },
+      workflows: [{ ...READ_ON_PHONE, control: 'Pay now', description: 'Look at the journal. Do not press Pay now.', maxSteps: 2 }],
+    });
+    assert.equal(tapped, false);
+    assert.equal(configured[0]!.outcome.verdict, 'blocked', configured[0]!.outcome.detail);
+    assert.match(configured[0]!.outcome.detail, /"Pay now" was not pressed/);
+  } finally {
+    server.close();
+  }
+});
+
+test('on a phone a planner never taps a second control that deletes', async () => {
+  const { createServer } = await import('node:http');
+  const taps: string[] = [];
+  const labels = ['Continue', 'Delete account'];
+  const planned = [...labels];
+  const server = createServer((req, res) => {
+    const answer = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
+    if (req.url === '/status') return answer({ ready: true });
+    if (req.url === '/session') return answer({ sessionId: 'fixture' });
+    if (req.url === '/session/fixture/element') return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'it' });
+    if (req.url === '/session/fixture/element/it/click') { taps.push(labels[taps.length]!); return answer(null); }
+    if (req.url === '/session/fixture/source') return answer(iosScreen('Journal', `${taps.length} entries`).replace('</XCUIElementTypeWindow>',
+      `<XCUIElementTypeButton type="XCUIElementTypeButton" name="${labels[taps.length]}" label="${labels[taps.length]}" enabled="true" x="16" y="400" width="200" height="44" index="9"/></XCUIElementTypeWindow>`));
+    return answer(null);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const results = await runMobile({
+      platform: fixturePhone, serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')), settle: { budgetMs: 300, quietMs: 10 },
+      planner: { async next() { return { kind: 'click', control: new RegExp(`^${planned.shift()}$`, 'i'), why: 'a model said so' }; } },
+      workflows: [{ ...READ_ON_PHONE, description: 'Press Continue.', maxSteps: 3 }],
+    });
+    assert.deepEqual(taps, ['Continue']);
+    assert.equal(results[0]!.outcome.verdict, 'blocked', results[0]!.outcome.detail);
+    assert.match(results[0]!.outcome.detail, /"Delete account" was not pressed/);
+  } finally {
+    server.close();
+  }
+});
+
 test('a recorder gets twenty seconds to exit before its video is discarded', async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   const child = new ChildProcess();
@@ -815,4 +900,57 @@ test('the recording index can follow a 64-bit sample box', async () => {
   header.writeBigUInt64BE(2n ** 63n, 8);
   writeFileSync(path, header);
   assert.equal(await isPlayable(path), false);
+});
+
+test('Android picks only a ready emulator and never guesses between two', () => {
+  const phone = { serial: 'phone', state: 'device' };
+  const offline = { serial: 'emulator-5556', state: 'offline' };
+  const ready = { serial: 'emulator-5554', state: 'device' };
+  assert.equal(emulatorSerial([phone, offline]), undefined);
+  assert.throws(() => emulatorSerial([phone, ready], phone.serial), /mobile.device/);
+  assert.equal(emulatorSerial([phone, offline, ready]), ready.serial);
+  const both = [ready, { ...offline, state: 'device' }];
+  assert.throws(() => emulatorSerial(both), /mobile.device/);
+  assert.equal(emulatorSerial(both, offline.serial), offline.serial);
+});
+
+test('Appium disappearing on replay retains a blocked result and the first difference', async t => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const { rmSync } = await import('node:fs');
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-appium-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const workflow = { name: 'read', description: 'Read the receipt.', expect: ['"Saved"'] };
+  for (const platform of [
+    androidPlatform({ serial: 'nonesuch', appPackage: 'dev.antifailure.probe' }),
+    iosPlatform(iosTargetFor('UDID', { id: 'com.example.ledger' })),
+  ]) {
+    const saved = new DecisionPath();
+    saved.platform(platform.surface, 'goal', workflow.name, undefined, workflow.expect, true);
+    const path = new DecisionPath(saved.events);
+    const results = await runMobile({
+      platform, path, artifacts, serverURL: 'http://127.0.0.1:1', workflows: [workflow],
+    });
+    assert.equal(results.length, 1);
+    checkSetup(results[0]!.outcome, /Appium/);
+    assert.ok(path.different);
+    assert.equal(path.events.length, 1);
+    assert.deepEqual(path.events, path.observed);
+    assert.match(path.events[0]!, /^platform appium-unavailable /);
+  }
+});
+
+test('a missing named opening button blocks a written phone task', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const path = new DecisionPath();
+  const server = await appium(0, PHONE_LOADING, phoneJournal('other'));
+  try {
+    const [result] = await runMobile({
+      platform: fixturePhone, serverURL: server.url, artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+      path, workflows: [{ ...READ_ON_PHONE, description: 'Press Save.' }],
+    });
+    assert.equal(result!.outcome.verdict, 'blocked');
+    assert.match(path.events.at(-1)!, /^platform missing-control [a-f0-9]{64}$/);
+  } finally {
+    server.close();
+  }
 });

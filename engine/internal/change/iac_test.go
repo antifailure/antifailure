@@ -59,10 +59,8 @@ func TestAnalyze_AnInfrastructureOnlyChangeSelectsChecksRatherThanNothing(t *tes
 	assert.True(t, p.Selects(change.CheckEgress),
 		"an added line declares a security group rule")
 
-	// The two nothing in this diff touches, so that "selects something" has not
-	// quietly become "selects everything".
-	assert.False(t, p.Selects(change.CheckInvariants),
-		"no schema changed, so nothing is asked of the data")
+	assert.True(t, p.Selects(change.CheckInvariants),
+		"the selected tasks run with the declared data rules")
 	assert.False(t, p.Selects(change.CheckMasking),
 		"the masking rules file is not in this diff")
 
@@ -459,4 +457,18 @@ func fencedBlockAfter(body, heading string) string {
 		return ""
 	}
 	return block
+}
+
+func TestTerminalTaskAvailableInPreview(t *testing.T) {
+	m := infraManifest()
+	m.Workflows = nil
+	m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "reader"}}
+	p := change.Analyze(change.Options{Manifest: m, Files: load(t, "infrastructure.diff")})
+	for _, s := range p.Plan {
+		if s.Check == change.CheckWorkflows {
+			require.True(t, s.Run())
+			return
+		}
+	}
+	t.Fatal("missing workflow selection")
 }

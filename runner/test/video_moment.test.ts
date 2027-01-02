@@ -92,7 +92,8 @@ test('the second a failed workflow names is that second of its video', { timeout
 });
 
 test('a workflow that passed names no failing second', { timeout: 120_000 }, async () => {
-  const app = await listen('<p>Shown</p>');
+  // The button the task names has to be there: text that shows before the press proves nothing.
+  const app = await listen(`<button onclick="document.body.textContent='Shown'">Continue</button>`);
   try {
     const r = await named(() => run(job(app.url, '"Shown"')));
     assert.equal(r!.outcome.verdict, 'pass', r!.outcome.detail);

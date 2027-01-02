@@ -247,7 +247,7 @@ func firstRun(ctx context.Context, e *Env, p startProbe) []stage {
 		databaseState(ctx, e, m, g),
 		maskingRulesState(m, root, g),
 		goldenState(e, m, root, g),
-		environmentState(ctx, e, m, p),
+		environmentState(ctx, e, m, root, p),
 		workflowState(m),
 		modelState(ctx, e),
 		evidenceState(e, m, root),
@@ -965,7 +965,7 @@ func servicesUp(m *schema.Manifest, res *env.Result) (string, bool) {
 }
 
 // environmentState asks the runtime what is standing, which needs no lock.
-func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startProbe) stage {
+func environmentState(ctx context.Context, e *Env, m *schema.Manifest, root string, p startProbe) stage {
 	if m == nil {
 		return waitingOnManifest("an environment")
 	}
@@ -983,7 +983,7 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		s.detail, s.command = "not checked", ""
 		return s
 	}
-	want := env.EnvID(m.Name, branch)
+	want := (env.Options{Root: root, Manifest: m, Branch: branch, Getenv: e.Getenv}).EnvironmentID()
 	for _, found := range envs {
 		if found.ID != want {
 			continue

@@ -72,8 +72,9 @@ jobs:
           [ -z "$PLANT" ] || PART="$(tools/dogfood/engine-part.sh "$PLANT" 6)"
           echo "part=$PART" | tee -a "$GITHUB_OUTPUT"
 
-      # What ci.yml's engine tests saved on main. Read only.
+      # What ci.yml's engine tests saved on main. Read only, and our own machine has its own.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.environment == 'github-hosted'
         with:
           path: |
             ~/.cache/go-build

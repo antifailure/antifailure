@@ -79,7 +79,7 @@ export class WebDriverSession {
     this.#base = base;
     this.#id = id;
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.#redirect = options.redirect ?? 'follow';
+    this.#redirect = options.redirect ?? 'error';
   }
 
   get id(): string { return this.#id; }
@@ -152,6 +152,10 @@ export class WebDriverSession {
     return this.#call('POST', '/execute/sync', { script, args });
   }
 
+  async elementPackage(elementId: string): Promise<unknown> {
+    return this.#call('GET', `/element/${elementId}/attribute/package`);
+  }
+
   async click(elementId: string): Promise<void> {
     await this.#call('POST', `/element/${elementId}/click`);
   }
@@ -203,9 +207,11 @@ export async function ping(serverURL: string, timeoutMs = 5_000): Promise<boolea
 
 async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
-  redirect: RequestRedirect = 'follow',
+  redirect: RequestRedirect = 'error',
 ): Promise<unknown> {
   const url = `${base}${path}`;
+  // Appium 4 requires a JSON object even for a click or clear.
+  if (method === 'POST' && body === undefined) body = {};
   let response: Response;
   try {
     response = await fetch(url, {

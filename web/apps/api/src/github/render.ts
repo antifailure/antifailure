@@ -127,15 +127,16 @@ function fence(headSha: string, attempt: number): string {
 }
 
 const READY = 'Ready to merge'
+const ADAPTER = 'Merge checks rely on adapter-reported effects'
 
 /** The answers engine/internal/report/readiness.go writes. A report from an
  *  older engine has another heading, and then the state's own title leads. */
-const ANSWERS = [READY, 'Not ready to merge', 'Could not tell if this is ready to merge']
+const ANSWERS = [READY, ADAPTER, 'Not ready to merge', 'Could not tell if this is ready to merge']
 
-const WORDS = { 'Ready to merge': 'ready', 'Not ready to merge': 'not_ready' } as const
+const WORDS = { [READY]: 'ready', [ADAPTER]: 'ready', 'Not ready to merge': 'not_ready' } as const
 
 /** The answer in the comment that came with a report. Undefined for an engine so
- *  old that its first line is not one of the three. */
+ *  old that its first line is not a known answer. */
 export function answerInComment(markdown: string | null | undefined): ReportCounts['answer'] {
   const answer = answerOf(stripEngineMarker(markdown ?? ''))
   return answer === null ? undefined : (WORDS[answer as keyof typeof WORDS] ?? 'could_not_tell')
@@ -164,7 +165,7 @@ export function commentBody(input: CommentInput): string {
   const report = reportFor(input)
   const answer = answerOf(report)
   const reportLeads =
-    answer !== null && shape.status === 'completed' && (shape.passes || answer !== READY)
+    answer !== null && shape.status === 'completed' && (shape.passes || (answer !== READY && answer !== ADAPTER))
 
   if (reportLeads) {
     lines.push(reachable(report), '')

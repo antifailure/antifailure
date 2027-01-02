@@ -1,6 +1,6 @@
 # Contributing to Antifailure
 
-Start with [the repository map](AGENTS.md). Pick the closest of ten common jobs.
+Start with [the repository map](AGENTS.md). Pick the closest of ten common jobs in [TASKS.md](TASKS.md).
 Each gives you a result to aim for, files to edit and tests to run from the repository root.
 
 ## How to tell when a change works
@@ -361,6 +361,25 @@ budget, and those measure the machine as much as the code. On a loaded machine
 they fail while nothing is wrong. `just gate` says so when the load average is
 above one and a half times the core count, and the remedy is to re-run the
 failure on its own before believing it.
+
+### Adding a journey check
+
+Use `runTree` in `engine/internal/cli` to decide which work the current
+copy needs. Put the evidence that can change the next action in a typed
+result. Make the decision before dispatch, including a reason that names
+the observation. Use `RunPlannedChecks` for the whole batch so every
+command uses the same selection and redaction setup. Preserve declared
+order for ordinary commands.
+
+To move an existing test without changing the engine, follow
+[Move a test and repeat a failure](docs/src/content/docs/guides/cli-or-library.md#move-a-test-and-repeat-a-failure).
+For a check that offers several actions, see
+`examples/stack-journeys/adapter.py`. Assign stable numbered slots to
+project actions. A branch that cannot inspect a required result returns
+`blocked`. Test both orders of independent events and remove one source of
+evidence to check that another branch still runs. From the repository root
+run `go test ./engine/internal/check ./engine/internal/cli -run Journey`.
+The CLI or library guide explains how to repeat the example on fresh copies.
 
 ## Writing a provider
 

@@ -17,6 +17,11 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+// RunChecks exercises the default manifest order without an observer.
+func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
+	return o.RunPlannedChecks(ctx, only, check.Plan{})
+}
+
 // baseWithSecret is the base branch's manifest. It declares FOO_BAR_BAZ as the
 // database key. The name matches no credential prefix or suffix, so only the
 // base can say it is a secret.

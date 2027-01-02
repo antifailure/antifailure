@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -391,4 +392,25 @@ func TestJSON_CarriesDraftedAndEmptySource(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &decoded))
 	require.Equal(t, false, decoded["drafted"])
 	require.Equal(t, false, decoded["empty_source"])
+}
+
+// The runner calls an exploration a pass when it finished. A goal is a sentence, and a
+// page can answer it in other words, so a goal nobody saw does not block a change.
+func TestAnExplorationThatFinishedIsCompleteWhetherOrNotItsGoalWasSeen(t *testing.T) {
+	x := explore.Exploration{Name: "receipt", Goal: "expected receipt", Visited: []string{"/done"}}
+	x.Evidence.Trace = "trace"
+	x.Outcome.Verdict = report.VerdictPass
+	r := report.Exploration{Declared: []string{x.Name}, Results: []explore.Exploration{x}}
+	run := &report.Run{Exploration: &r, Workflows: []report.Workflow{{Name: "other", Verdict: report.VerdictPass}}}
+	require.Equal(t, report.VerdictPass, run.Verdict())
+	require.False(t, r.Incomplete())
+	require.True(t, r.GoalsUnseen())
+	r.Results[0].Reached = true
+	require.False(t, r.GoalsUnseen())
+	require.False(t, r.Incomplete())
+	r.Results[0].Reached = false
+	r.Results[0].Evidence.Trace = ""
+	require.True(t, r.Incomplete(), "a goal without a trace is not proved to have run")
+	require.False(t, r.GoalsUnseen())
+	require.Equal(t, report.VerdictBlocked, run.Verdict())
 }

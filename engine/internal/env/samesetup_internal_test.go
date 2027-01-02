@@ -46,6 +46,7 @@ func TestAChangedSetupExcusesNothing(t *testing.T) {
 		"the manifest":                  {func(c checkout) { c.write("antifailure.yaml", "name: other") }, "the change touches the manifest"},
 		"the masking rules":             {func(c checkout) { c.write("rules/mask.yaml", "x") }, "the change touches the masking rules"},
 		"an environment file":           {func(c checkout) { c.write("server/.env.production", "A=1") }, "the change touches settings"},
+		"a pull request template":       {func(c checkout) { c.write(".github/pull_request_template.md", "x") }, byEffect},
 		"a pipeline":                    {func(c checkout) { c.write(".github/workflows/ci.yml", "x") }, "the change touches settings"},
 		"the seed":                      {func(c checkout) { c.write("db/seed.sql", "x") }, byEffect},
 		"the seed of the personas":      {func(c checkout) { c.write("tools/person.sql", "x") }, byEffect},
@@ -305,10 +306,14 @@ func TestWhatIsCommittedInTheStateDirectoryCounts(t *testing.T) {
 }
 
 func TestSettingsFileBoundaries(t *testing.T) {
-	for _, p := range []string{"app/.envrc", ".github/workflows/test.yml", "app/.forgejo/workflows/test.yml"} {
+	for _, p := range []string{"app/.envrc", ".github/workflows/test.yml", "app/.forgejo/workflows/test.yml",
+		"../.github/workflows/test.yml", ".github/actions/up/action.yml", ".github/scripts/env.sh",
+		".github/workflows/ask.md", ".github/actions/up/README.md", ".github/actions/CODEOWNERS", ".github/.env"} {
 		require.True(t, settingsFile(p), p)
 	}
-	for _, p := range []string{"app/.github-old/test.yml", "app/prefix.github/test.yml", "app/.forgejo", "app/config.go"} {
+	for _, p := range []string{"app/.github-old/test.yml", "app/prefix.github/test.yml", "app/.forgejo", "app/config.go",
+		".github/pull_request_template.md", "../.github/pull_request_template.md", ".github/CODEOWNERS",
+		".github/ISSUE_TEMPLATE/bug.yml", ".github/PULL_REQUEST_TEMPLATE/a.txt", ".github/FUNDING.yml", ".github/dependabot.yml"} {
 		require.False(t, settingsFile(p), p)
 	}
 }

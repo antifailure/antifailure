@@ -43,6 +43,14 @@ func aDeployWorkflow() schema.TerminalWorkflow {
 	}
 }
 
+func TestTerminalDocsFollowControls(t *testing.T) {
+	w := schema.TerminalWorkflow{Name: "reader", Control: "Open", FollowControls: []string{"Contents", "Index"}}
+	docs := orchestratorFor(t, t.TempDir(), terminalManifest(w)).terminalDocs(nil)
+	body, err := json.Marshal(docs)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"followControls":["Contents","Index"]`)
+}
+
 func TestTerminalDocs_TheManifestReachesTheRunnerWholeAndUnderTheNamesItReads(t *testing.T) {
 	o := orchestratorFor(t, t.TempDir(), terminalManifest(aDeployWorkflow()))
 	docs := o.terminalDocs(nil)
@@ -347,4 +355,117 @@ func TestSurfaceFor_TheManifestSelectsTheDriver(t *testing.T) {
 	// Empty rather than "web", because the runner already defaults to web and
 	// a second spelling of the default is a second thing that can disagree.
 	require.Equal(t, "", surfaceFor(orchestratorFor(t, t.TempDir(), web).workflowDocs(nil), nil))
+}
+
+func TestTerminalApprovedChoicesReplay(t *testing.T) {
+	runner := requireRunner(t)
+	const menu = `
+const fs = require('node:fs');
+const second = fs.existsSync('audit');
+const pickup = second ? 6 : 4;
+const delivery = second ? 2 : 7;
+process.stdin.setRawMode(true);
+process.stdin.once('data', key => {
+  const chosen = String(key) === String(pickup) ? 'Pickup' : String(key) === String(delivery) ? 'Delivery' : 'Other';
+  fs.appendFileSync('audit', process.pid + ' ' + chosen + ' ' + key + '\n');
+  console.log(chosen === 'Delivery' && !fs.existsSync('fixed') ? 'Unavailable' : 'Order accepted');
+  process.exit();
+});
+console.log('PrivateMarker\n' + pickup + '. Pickup\n' + delivery + '. Delivery\n9. Delete');
+`
+	drive := func(expected []string, fixed bool) TestReport {
+		t.Helper()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "menu.cjs"), []byte(menu), 0600))
+		if fixed {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "fixed"), nil, 0600))
+		}
+		m := terminalManifest(schema.TerminalWorkflow{
+			Name: "fulfillment", Command: "node", Args: []string{"menu.cjs"},
+			Control: "Pickup", AlternativeControls: []string{"Delivery"},
+			Expect: []string{`"Order accepted"`}, Screen: &schema.TerminalScreen{Rows: 24, Cols: 80},
+		})
+		o := orchestratorFor(t, root, m)
+		out, err := o.invokeRunner(context.Background(), runner, jobDocument{
+			ChoiceService: "none",
+			BaseURL:       "http://127.0.0.1:45999", Artifacts: filepath.Join(root, "artifacts"),
+			Terminal: o.terminalDocs([]string{"fulfillment"}), Surface: "terminal", WorkDir: root,
+			Decisions: &DecisionPath{Expected: expected},
+		})
+		require.NoError(t, err)
+		var rep TestReport
+		require.NoError(t, json.Unmarshal(out, &rep))
+		require.Len(t, rep.Results, 1)
+		audit, err := os.ReadFile(filepath.Join(root, "audit"))
+		require.NoError(t, err, string(out))
+		fields := strings.Fields(string(audit))
+		require.Len(t, fields, 6)
+		require.NotEqual(t, fields[0], fields[3])
+		require.Equal(t, []string{"Pickup", "4"}, fields[1:3])
+		require.Equal(t, []string{"Delivery", "2"}, fields[4:])
+		require.Len(t, rep.PathEvents, 5)
+		for i, stage := range []string{"goal", "choice", "result", "choice", "result"} {
+			require.Regexp(t, "^platform "+stage+" [a-f0-9]{64}$", rep.PathEvents[i])
+		}
+		t.Logf("fixed=%t processes and selections: %v; verdicts: %v; task: %s", fixed, fields, rep.Results[0].ControlVerdicts, rep.Results[0].Outcome.Verdict)
+		return rep
+	}
+	first := drive(nil, false)
+	require.Equal(t, 1, first.Failed)
+	require.Equal(t, []string{"pass", "fail"}, first.Results[0].ControlVerdicts)
+	require.Contains(t, first.Results[0].Outcome.Detail, "Delivery")
+	replay := drive(first.PathEvents, false)
+	require.Equal(t, first.PathEvents, replay.PathEvents)
+	require.Equal(t, 1, replay.Failed)
+	fixed := drive(first.PathEvents, true)
+	require.Equal(t, first.PathEvents[:4], fixed.PathEvents[:4])
+	require.NotEqual(t, first.PathEvents[4], fixed.PathEvents[4])
+	require.Equal(t, 1, fixed.Passed)
+	require.Equal(t, []string{"pass", "pass"}, fixed.Results[0].ControlVerdicts)
+}
+
+func TestOpeningChoicesRequireEvidenceForEveryPass(t *testing.T) {
+	m := &schema.Manifest{Workflows: []schema.Workflow{{Name: "shop", Surface: schema.SurfaceWeb, Control: "Pickup", AlternativeControls: []string{"Delivery"}, Expect: []string{"Paid"}, StartPath: "/"}}}
+	job := runnerJob{Workflows: orchestratorFor(t, t.TempDir(), m).workflowDocs(nil)}
+	body, err := json.Marshal(job.Workflows)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"alternativeControls":["Delivery"]`)
+	require.False(t, visitorJourney(m, job.Workflows[0]))
+	results := []WorkflowResult{{Workflow: "shop"}}
+	results[0].Outcome.Verdict = "pass"
+	require.False(t, job.coveredChoices(nil, nil, 0))
+	job.Decisions = &DecisionPath{Expected: []string{"original"}}
+	require.False(t, job.coveredChoices(nil, []string{"original"}, 0))
+	require.True(t, job.coveredChoices(nil, []string{"changed"}, 0))
+	require.False(t, job.coveredChoices(results, []string{"changed"}, 0))
+	results[0].ControlVerdicts = []string{"pass", "blocked"}
+	require.False(t, job.coveredChoices(results, nil, 0))
+	results[0].ControlVerdicts = []string{"pass", "pass"}
+	require.False(t, job.coveredChoices(results, nil, 0))
+	job.ChoiceService = "local-v1"
+	require.False(t, job.coveredChoices(results, nil, 1))
+	require.True(t, job.coveredChoices(results, nil, 2))
+	job.ChoiceService = "none"
+	require.True(t, job.coveredChoices(results, nil, 0))
+}
+
+func TestNestedPassNeedsEveryPathAndCopy(t *testing.T) {
+	job := runnerJob{ChoiceService: "local-v1", Terminal: []terminalDoc{{Name: "shop", Control: "Delivery", AlternativeControls: []string{"Pickup"}, NestedControls: schema.NestedControls{"Delivery": {"Standard", "Express"}}}}}
+	r := []WorkflowResult{{Workflow: "shop", ControlVerdicts: []string{"pass", "pass", "pass"}}}
+	r[0].Outcome.Verdict = "pass"
+	require.False(t, job.coveredChoices(r, nil, 3))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "pass"}, {Status: "changed"}, {Status: "not-run"}}
+	require.False(t, job.coveredChoices(r, nil, 3))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "pass"}, {Status: "pass"}, {Status: "pass"}}
+	require.False(t, job.coveredChoices(r, nil, 2))
+	require.True(t, job.coveredChoices(r, nil, 3))
+}
+
+func TestNestedFailureRequiresPathEvidence(t *testing.T) {
+	job := runnerJob{Terminal: []terminalDoc{{Name: "shop", Control: "Delivery", NestedControls: schema.NestedControls{"Delivery": {"Standard", "Express"}}}}}
+	r := []WorkflowResult{{Workflow: "shop"}}
+	r[0].Outcome.Verdict = "fail"
+	require.False(t, job.coveredChoices(r, nil, 0))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "fail"}, {Status: "not-run"}}
+	require.True(t, job.coveredChoices(r, nil, 0))
 }

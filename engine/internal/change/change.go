@@ -759,6 +759,10 @@ func plan(p *Profile, m *schema.Manifest) []Selection {
 		}
 	}
 
+	if selected[CheckWorkflows] && m != nil && len(m.Invariants) > 0 && !selected[CheckInvariants] {
+		add(CheckInvariants, "the selected tasks run with the declared data rules")
+	}
+
 	out := make([]Selection, 0, len(Checks()))
 	for _, c := range Checks() {
 		s := Selection{Check: c, Selected: selected[c], Because: because[c]}
@@ -814,7 +818,7 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 		}
 		return true, ""
 	case CheckWorkflows:
-		if len(m.Workflows) == 0 {
+		if len(m.Workflows)+len(m.TerminalWorkflows) == 0 && (m.Explore == nil || !m.Explore.Enabled || len(m.Explore.Goals) == 0) {
 			return false, "antifailure.yaml lists no tasks, so nothing drives the application"
 		}
 		return true, ""

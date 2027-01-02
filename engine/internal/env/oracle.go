@@ -274,7 +274,7 @@ func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orche
 
 func (o *Orchestrator) baselineOptions(tree, golden, suffix string) Options {
 	opts := o.opts
-	opts.Branch = o.opts.Branch + suffix
+	opts.Branch, opts.envID = o.opts.Branch+suffix, ""
 	opts.BuildRoot = tree
 	opts.PinGolden = golden
 	opts.Progress = func(line string) {
@@ -310,7 +310,7 @@ func (o *Orchestrator) baselineOptions(tree, golden, suffix string) Options {
 // one runs the traffic.
 func (o *Orchestrator) withBranchImage(image string) (*Orchestrator, error) {
 	opts := o.opts
-	opts.BranchImage = image
+	opts.BranchImage, opts.envID = image, o.envID
 	return New(opts)
 }
 

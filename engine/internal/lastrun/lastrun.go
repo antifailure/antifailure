@@ -11,7 +11,9 @@
 package lastrun
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,7 +87,8 @@ func place(dir func(string) (string, error), root string) (string, error) {
 
 type savedRecord struct {
 	Record
-	Classified bool `json:"classified"`
+	Classified      bool           `json:"classified"`
+	JourneyFailures map[int]string `json:"journey_failures,omitempty"`
 }
 
 // Save replaces the record of rec.Run.Environment. root is the directory that
@@ -95,13 +98,71 @@ func Save(root string, rec Record) error {
 	if err != nil {
 		return err
 	}
+	return write(root, file, stored(rec))
+}
+
+func stored(rec Record) savedRecord {
 	rec.Format, rec.FromPage = format, nil
 	for i, f := range rec.Run.Findings {
 		if f.FromPage {
 			rec.FromPage = append(rec.FromPage, i)
 		}
 	}
-	return write(root, file, savedRecord{rec, true})
+	saved := savedRecord{Record: rec, Classified: true}
+	for i, c := range rec.Run.Checks {
+		if c.JourneyFailure != "" {
+			if saved.JourneyFailures == nil {
+				saved.JourneyFailures = make(map[int]string)
+			}
+			saved.JourneyFailures[i] = c.JourneyFailure
+		}
+	}
+	return saved
+}
+
+// SaveRestored keeps the first report of an exhausted decision run. Its
+// throwaway environment has a new name each time. Keep that name in a
+// small index so readers still get the original, complete record.
+func SaveRestored(root, decision string, rec Record) error {
+	index := fmt.Sprintf("restored-%x.json", sha256.Sum256([]byte(decision)))
+	if dir, err := place(userstate.Path, root); err == nil {
+		var previous string
+		if data, err := os.ReadFile(filepath.Join(dir, index)); err == nil && json.Unmarshal(data, &previous) == nil {
+			if old, err := Load(root, previous); err == nil && sameEvidence(old, rec) {
+				return nil
+			}
+		}
+	}
+	if err := Save(root, rec); err != nil {
+		return err
+	}
+	// A missing index costs another copy, never the report.
+	_ = write(root, index, rec.Run.Environment)
+	return nil
+}
+
+func sameEvidence(a, b Record) bool {
+	// Ignore only the random identity and elapsed times, not the code,
+	// phase outcomes, finding classifications or any journey observations.
+	normalize := func(r Record) ([]byte, error) {
+		r.Finished = time.Time{}
+		r.Run.Environment, r.Run.Duration = "", ""
+		r.Run.Checks = slices.Clone(r.Run.Checks)
+		for i := range r.Run.Checks {
+			r.Run.Checks[i].DurationMs = 0
+		}
+		r.Run.Phases = slices.Clone(r.Run.Phases)
+		for i := range r.Run.Phases {
+			r.Run.Phases[i].Start, r.Run.Phases[i].Seconds = 0, 0
+		}
+		return json.Marshal(stored(r))
+	}
+	left, err := normalize(a)
+	if err != nil {
+		return false
+	}
+	right, err := normalize(b)
+	return err == nil && bytes.Equal(left, right)
 }
 
 // write replaces one record. When it cannot, it removes the old one, which is no
@@ -158,6 +219,12 @@ func Load(root, environment string) (Record, error) {
 			return Record{}, errors.New("the record of the last run is damaged: it marks a finding it does not have")
 		}
 		rec.Run.Findings[i].FromPage = true
+	}
+	for i, failure := range saved.JourneyFailures {
+		if i < 0 || i >= len(rec.Run.Checks) {
+			return Record{}, errors.New("the record of the last run is damaged: it marks a check it does not have")
+		}
+		rec.Run.Checks[i].JourneyFailure = failure
 	}
 	if !saved.Classified {
 		rec.restoreRehearsal()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,10 +96,10 @@ type fakeCopy struct {
 	older    []string
 	olderErr error
 	// seen is what each question was asked with.
-	seenOnly   []string
-	seenGolden string
-	seenChecks []string
-	fresh      bool
+	seenOnly                    []string
+	seenGolden                  string
+	seenChecks                  []string
+	fresh, noCache, checksFresh bool
 	// inUse is whether the run holds the copy for itself, and notNew is what the copy
 	// says about a database that could not be replaced.
 	inUse     bool
@@ -239,7 +240,7 @@ func (f *fakeCopy) lastStep() string {
 
 func (f *fakeCopy) EnvID() string                   { return "shop-1" }
 func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
-func (f *fakeCopy) MarkNoCache()                    {}
+func (f *fakeCopy) MarkNoCache()                    { f.noCache = true }
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
 
 func (f *fakeCopy) RegisterSecrets(context.Context, *redact.Redactor) []string { return nil }
@@ -385,7 +386,7 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	if f.testErr != nil {
 		return nil, f.testErr
 	}
-	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
+	rep := &env.TestReport{Journeys: f.asked.Journeys, Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
 		Notes:      slices.Concat(f.browserNotes, f.unwatched),
 		Invariants: f.asked.Invariants, MustHappen: f.asked.MustHappen, InvariantFindings: f.asked.InvariantFindings}
 	for _, r := range f.results {
@@ -429,16 +430,21 @@ func (f *fakeCopy) CompareStartRecords(_ context.Context, rev, golden string, _ 
 	return f.lost, f.lostErr
 }
 
-func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
+func (f *fakeCopy) RunPlannedChecks(_ context.Context, only []string, plan check.Plan) ([]check.Result, error) {
 	f.seenChecks = only
+	f.checksFresh = f.noCache
 	if f.checksErr != nil {
 		return nil, f.checksErr
 	}
 	if err := f.fails("checks"); err != nil {
 		return nil, err
 	}
-	var out []check.Result
+	var specs []check.Spec
 	for _, c := range f.m.Checks {
+		specs = append(specs, check.FromSchema(c))
+	}
+	var out []check.Result
+	for _, c := range plan.Order(specs) {
 		if only == nil || slices.Contains(only, c.Name) {
 			f.did("check " + c.Name)
 			one := check.Result{Name: c.Name, Verdict: check.VerdictPass}
@@ -446,6 +452,9 @@ func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, 
 				one.Verdict, one.Detail = check.VerdictFail, f.checkSays
 			}
 			out = append(out, one)
+			if plan.Observe != nil && plan.Observe(one) {
+				f.checksFresh = true
+			}
 		}
 	}
 	return out, nil
@@ -575,6 +584,11 @@ func (f *fakeCopy) verifyMasking(context.Context, *Env, report.Policy, *report.R
 		return &report.Verification{Unavailable: err.Error()}
 	}
 	return &report.Verification{Clean: true}
+}
+
+func (f *fakeCopy) readQueries(_ context.Context, _ *report.Run) error {
+	f.did("queries")
+	return f.fails("queries")
 }
 
 func (f *fakeCopy) readDatabase(
@@ -1366,6 +1380,32 @@ func TestAfTest_AFailingWorkflowExitsAsItAlwaysDid(t *testing.T) {
 	require.Equal(t, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT002)), exitOf(err))
 }
 
+// A desktop or mobile task may name one control and no expectation. The press is
+// then all that happened, nobody could say whether the app was right, and neither
+// command may end as if it had passed.
+func TestAControlWithoutAnExpectationIsNotAPass(t *testing.T) {
+	plant := func() *fakeCopy {
+		f := newFakeCopy("app.js")
+		f.m.Workflows = []schema.Workflow{{Name: "contents", Surface: schema.SurfaceDesktop, Control: "Contents"}}
+		f.results = []env.WorkflowResult{{Workflow: "contents"}}
+		f.results[0].Outcome.Verdict = report.VerdictUnverified
+		f.results[0].Outcome.Cause = "page-unreadable"
+		return f
+	}
+	_, _, err := afTest(t, context.Background(), plant(), CheckOptions{})
+	require.Equal(t, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT007)), exitOf(err), "af test")
+	// The policy that lets af ci through has never let af test through.
+	warned := plant()
+	warned.m.Policy = &schema.Policy{WorkflowsUnverified: schema.PolicyWarn}
+	_, _, err = afTest(t, context.Background(), warned, CheckOptions{})
+	require.Equal(t, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT007)), exitOf(err), "af test with the policy at warn")
+	out, err := afCI(t, context.Background(), plant())
+	require.NotZero(t, exitOf(err), "af ci")
+	require.True(t, slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool {
+		return f.Rule == ruleWorkflowsUnverified && f.Level == report.LevelFail
+	}), "af ci says why")
+}
+
 // policy.workflows_unverified lets af ci through. af test never read it.
 func TestAfTest_NothingVerifiedStillFails(t *testing.T) {
 	f := newFakeCopy("app/main.go")
@@ -2114,4 +2154,250 @@ func TestLastDialogBlocksBothCommandsBesideAPass(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecisionsUseTheCopyNotJustTheDiff(t *testing.T) {
+	for _, tc := range []struct {
+		method        string
+		status        int
+		broken, query bool
+	}{
+		{"GET", 200, false, false}, {"POST", 200, false, true}, {"GET", 503, false, true}, {"GET", 200, true, true},
+	} {
+		f := newFakeCopy("app/main.go")
+		f.results[0].Requests = []env.ObservedRequest{{Method: tc.method, Path: "/private-value"}}
+		if tc.status >= 500 {
+			f.results[0].ServerErrors = []env.ServerError{{Page: "/private-value", Status: tc.status}}
+		}
+		f.asked.Invariants = []env.InvariantResult{{Name: "saved", Held: !tc.broken}}
+		_, out, err := afTest(t, t.Context(), f, CheckOptions{})
+		if tc.broken {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+		}
+		require.Equal(t, tc.query, f.didIt("queries"))
+		require.False(t, f.didIt("migrations"))
+		require.Equal(t, "change", out.Run.Scope)
+		require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private-value")
+	}
+}
+
+func TestFeatureSelectsTasksAndChecksButDoesNotAnswerForTheChange(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Workflows = []schema.Workflow{{Name: "profile-save"}, {Name: "profiles"}}
+	f.m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "profile-read"}}
+	f.m.Checks = []schema.Check{{Name: "profile-format"}, {Name: "calendar"}}
+	f.results = []env.WorkflowResult{passing("profile-save"), passing("profile-read")}
+	printed, out, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:profile"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"profile-save", "profile-read", "profile-format"}, f.seenOnly)
+	require.Equal(t, "profile", f.seenTest.Feature)
+	require.True(t, f.didIt("check profile-format"))
+	require.False(t, f.didIt("check calendar"))
+	require.False(t, answered(out))
+	require.NotContains(t, printed, "eady to merge")
+	for _, opts := range []CheckOptions{{Scope: "feature:"}, {Scope: "feature:none"}, {Scope: "other"}, {Scope: "app", Only: []string{"profiles"}}} {
+		f.calls = nil
+		_, _, err = afTest(t, t.Context(), f, opts)
+		require.Error(t, err)
+		require.Empty(t, f.calls)
+	}
+}
+
+func TestFeatureRequiresEvidenceForSharedMigrations(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		f := newFakeCopy("app/main.go")
+		f.m.Database.Migrations = &schema.Migrations{Dir: "db/revisions"}
+		f.m.Insights = &schema.Insights{MigrationRehearsal: &enabled}
+		f.results = []env.WorkflowResult{passing("pay")}
+		// The fake database returns no rehearsal evidence even when asked.
+		printed, out, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:pay"})
+		require.Error(t, err)
+		require.Equal(t, report.VerdictBlocked, out.Run.Verdict())
+		require.Contains(t, printed, "migrations were not verified")
+		require.Equal(t, enabled, f.didIt("migrations"))
+		require.False(t, f.didIt("masking") || f.didIt("load"))
+	}
+}
+
+func TestWholeApplicationKeepsEveryCheck(t *testing.T) {
+	f := newFakeCopy("app/style.css")
+	f.m.Load = &schema.Load{}
+	_, out, err := afTest(t, t.Context(), f, CheckOptions{Scope: "app"})
+	require.NoError(t, err)
+	require.Equal(t, "app", out.Run.Scope)
+	require.True(t, f.didIt("migrations"))
+	require.True(t, f.didIt("masking"))
+	require.True(t, f.didIt("workflows"))
+	require.False(t, f.didIt("load"))
+}
+
+func TestChecksOnlyRejectsAnEmptySelection(t *testing.T) {
+	m := &schema.Manifest{Checks: []schema.Check{{Name: "profile-save", Command: "echo"}}}
+	require.True(t, m.ChecksOnly())
+	for _, opts := range []CheckOptions{{Only: []string{"profile"}}, {Scope: "feature:profiles"}} {
+		_, err := scopePlan(m, opts)
+		require.Error(t, err)
+	}
+	p, err := scopePlan(m, CheckOptions{Scope: "feature:profile"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"profile-save"}, p.Checks)
+}
+
+func TestCopyDecidesWhetherToMeasureTraffic(t *testing.T) {
+	m := &schema.Manifest{Checks: []schema.Check{{Name: "format", Inputs: []string{"src/**"}}}}
+	tree := runTree{checkPlan{AutomaticLoad: true}, &report.Run{}, m}
+	next := tree.afterTasks(&env.TestReport{Invariants: []env.InvariantResult{{Error: "connection closed"}}}, false)
+	require.NotEmpty(t, next.skipTraffic)
+	require.True(t, next.fresh)
+	require.Empty(t, tree.afterTasks(&env.TestReport{}, false).skipTraffic)
+	require.Empty(t, tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Requests: []env.ObservedRequest{{Method: "POST"}}}}}, false).skipTraffic)
+}
+
+// A goal whose words no page showed leads to more evidence. It is no doubt about the
+// app, so the traffic comparison stays, with or without written tasks beside it.
+func TestAGoalNobodySawLeavesTheTrafficComparison(t *testing.T) {
+	x := explore.Exploration{Name: "shop", Goal: "see the receipt", Visited: []string{"/"}}
+	x.Outcome.Verdict = report.VerdictPass
+	x.Evidence.Trace = "trace"
+	for _, r := range []*env.TestReport{nil, {}} {
+		run := &report.Run{Exploration: &report.Exploration{Declared: []string{"shop"}, Results: []explore.Exploration{x}}}
+		m := &schema.Manifest{Checks: []schema.Check{{Name: "format", Inputs: []string{"src/**"}}}}
+		tree := runTree{checkPlan{AutomaticLoad: true}, run, m}
+		next := tree.afterTasks(r, false)
+		require.Empty(t, next.skipTraffic)
+		require.True(t, next.fresh)
+		run.Exploration.Results[0].Evidence.Trace = ""
+		require.Equal(t, "an exploration did not finish", tree.afterTasks(r, false).skipTraffic)
+		run.Exploration.Results[0].Evidence.Trace = "trace"
+	}
+}
+
+func TestFeatureRefreshesChangedServices(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.older = []string{"web"}
+	f.results = []env.WorkflowResult{passing("pay")}
+	_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:pay"})
+	require.NoError(t, err)
+	require.True(t, f.didIt("up"))
+}
+
+func TestOrderReasonsUseOnlyPositionsAndKnownRanks(t *testing.T) {
+	results := []env.WorkflowResult{passing("private-name"), passing("private-confirm"), passing("private-recover")}
+	results[0].ServerErrors = []env.ServerError{{Page: "/private-path", Status: 503}}
+	results[1].Scheduling = &env.TaskSchedule{Start: 3, Rank: 4}
+	results[2].Scheduling = &env.TaskSchedule{Start: 2, Rank: 0}
+	tree := runTree{run: &report.Run{}}
+	tree.explainOrder(results)
+	require.Len(t, tree.run.Decisions, 2)
+	require.Equal(t, "Start task 3 in position 2", tree.run.Decisions[0].Action)
+	require.Contains(t, tree.run.Decisions[0].Why, "server error")
+	require.NotContains(t, tree.run.Comment(), "private")
+	require.NotContains(t, fmt.Sprint(tree.run.Decisions), "private")
+	results[2].Scheduling.Rank = 100
+	results[1].Scheduling = &env.TaskSchedule{Start: 2, Rank: 2}
+	tree.run.Decisions = nil
+	tree.explainOrder(results)
+	require.Len(t, tree.run.Decisions, 1)
+	require.Contains(t, tree.run.Decisions[0].Why, "visited")
+	require.Contains(t, tree.run.Decisions[0].Why, "before this group")
+}
+
+func TestCIUsesChangePriorityWithoutDroppingChecks(t *testing.T) {
+	copyForProfile := func() *fakeCopy {
+		f := newFakeCopy("app/profile.go")
+		f.m.Workflows = []schema.Workflow{
+			{Name: "calendar", Independent: true, StartPath: "/calendar"},
+			{Name: "profile", Independent: true, StartPath: "/profile?tab=settings"},
+			{Name: "dependent", StartPath: "/profile"},
+		}
+		f.results = []env.WorkflowResult{passing("calendar"), passing("profile"), passing("dependent")}
+		return f
+	}
+	local := copyForProfile()
+	_, _, err := afTest(t, t.Context(), local, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"profile"}, local.seenTest.Priority)
+
+	for _, missingBase := range []bool{false, true} {
+		f := copyForProfile()
+		if missingBase {
+			f.changeErr = errors.New("no base ref")
+		}
+		out, err := afCI(t, t.Context(), f)
+		require.NoError(t, err)
+		if missingBase {
+			require.Empty(t, f.seenTest.Priority)
+		} else {
+			require.Equal(t, local.seenTest.Priority, f.seenTest.Priority)
+		}
+		require.Empty(t, f.seenTest.Only)
+		require.Equal(t, "app", out.Run.Scope)
+		require.True(t, f.didIt("masking"))
+		require.True(t, f.didIt("migrations"))
+	}
+}
+
+func TestCIUsesTaskResultsBeforeChecksAndTraffic(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		f := newFakeCopy("app/profile.go")
+		f.m.Checks = []schema.Check{{Name: "format", Inputs: []string{"app/**"}}}
+		if failure {
+			f.results[0].ServerErrors = []env.ServerError{{Page: "/private-value", Status: 503}}
+		}
+		out, files, err := ciReport(t, checkEnv(t, &bytes.Buffer{}), f)
+		if !failure {
+			require.NoError(t, err)
+		}
+		require.True(t, f.didIt("check format"))
+		require.Equal(t, failure, f.checksFresh)
+		for _, name := range []string{"comment", "report.json"} {
+			require.Equal(t, failure, strings.Contains(files[name], "Run checks without using saved passes"), name)
+		}
+		require.Equal(t, failure, slices.ContainsFunc(out.Plan.Skipped, func(s skippedPart) bool {
+			return s.Check == "traffic" && s.Why == "the app returned a server error"
+		}))
+		require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private-value")
+	}
+}
+
+func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		f := newFakeCopy("app/main.go")
+		f.up = up
+		_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "app"})
+		require.NoError(t, err)
+		require.Equal(t, !up, f.seenTest.Alternatives)
+	}
+	for _, status := range []int{200, 503, 0} {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run, plan: checkPlan{AutomaticLoad: true}}
+		next := tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200}, {Task: 1, Parent: 1, Status: status}}}, false)
+		require.Equal(t, status != 200, next.queries)
+		require.Equal(t, status != 200, next.skipTraffic != "")
+		require.Contains(t, run.Decisions[1].Why, "alternative 1")
+	}
+}
+
+func TestRecordNamedRecovery(t *testing.T) {
+	tree := runTree{checkPlan{}, &report.Run{}, &schema.Manifest{}}
+	tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Steps: []string{"private", "A named recovery action followed a new application error."}}}}, false)
+	require.Contains(t, tree.run.Decisions, report.Decision{Action: "Task 1 attempted recovery", Why: "a new application error appeared before the named recovery action"})
+	require.NotContains(t, fmt.Sprint(tree.run.Decisions), "private")
+}
+
+func TestAlternativeReasonIdentifiesViewWithoutAddress(t *testing.T) {
+	reason := func(path string) string {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run}
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
+		tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200, Destination: id}}}, false)
+		require.Equal(t, "the task offered another named view, destination "+id, run.Decisions[0].Why)
+		return run.Decisions[0].Why
+	}
+	require.NotEqual(t, reason("/maps"), reason("/places"))
 }

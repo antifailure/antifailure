@@ -105,7 +105,7 @@ func (o *Orchestrator) replayOrchestrator(m *schema.Manifest, branch, golden, tr
 	}
 	opts := o.opts
 	opts.Manifest = m
-	opts.Branch = branch
+	opts.Branch, opts.envID = branch, ""
 	opts.PinGolden = golden
 	opts.BuildRoot = tree
 	opts.Secrets = secrets.NewChain()

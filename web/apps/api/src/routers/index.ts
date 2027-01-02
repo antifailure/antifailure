@@ -768,6 +768,15 @@ const runsRouter = router({
         return {
           run: describeRun(run, now),
           ...compared,
+          results: [...run.checks.values()]
+            .filter((check) => check.kind !== 'finding')
+            .map(({ kind, key, name, result, reason }) => ({
+              kind, key, name, result,
+              // Never return free-form reasons: older runs may include command output.
+              source: kind === 'check' && (result === 'pass' || result === 'fail')
+                ? reason === 'Ran this time' ? 'ran' : reason === 'Reused a saved result' ? 'reused' : null
+                : null,
+            })),
           problems: [...run.checks.values()]
             .filter((check) => isBad(check.result))
             .map((check) => ({

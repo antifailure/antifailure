@@ -72,6 +72,8 @@ function sourcesFor(routePath: string): string[] {
     candidates.push("app/compare/page.tsx", "components/pages/compare/compare-page.jsx", "lib/compare.ts");
   } else if (routePath === "/solutions") {
     candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
+  } else if (routePath === "/case-studies/checkout") {
+    candidates.push("app/case-studies/checkout/page.tsx");
   } else if (routePath === "/case-studies/agentrail") {
     candidates.push(
       "app/case-studies/agentrail/page.tsx",

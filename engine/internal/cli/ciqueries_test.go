@@ -262,6 +262,9 @@ func TestAfCI_WhatCannotBeComparedIsSaidAndNotCompared(t *testing.T) {
 			setup: func(f *fakeCopy) { f.queriesErr = errors.New("no extension.") }},
 		"not counted on the base": {says: "The queries could not be counted: reset.",
 			setup: func(f *fakeCopy) { f.baseQueriesErr = errors.New("reset") }},
+		"extra visitor reads": {says: "Only this change tried alternative views", setup: func(f *fakeCopy) {
+			f.asked.Journeys = []env.Journey{{Task: 1, Status: 200}}
+		}},
 		"nothing recorded": {says: "The database recorded no query",
 			setup: func(f *fakeCopy) { f.queries, f.baseQueries = insights.Work{}, insights.Work{} }},
 	} {

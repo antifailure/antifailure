@@ -18,6 +18,7 @@ import {
   runName,
   sinceLine,
   sortProblems,
+  sourceLabel,
   stripRuns,
   stripSummary,
   unconfirmedLine,
@@ -385,10 +386,31 @@ export function RunChanges({ of }: { of: { runId: string } | { pr: number; commi
               </p>
             );
           const unconfirmed = unconfirmedLine(found.run);
-          const source =
-            unconfirmed === null ? null : (
-              <p className="border-b border-rule px-4 py-3 text-[12px] leading-5 text-dim">{unconfirmed}</p>
-            );
+          const source = (
+            <>
+              {unconfirmed === null ? null : (
+                <p className="border-b border-rule px-4 py-3 text-[12px] leading-5 text-dim">{unconfirmed}</p>
+              )}
+              {found.results?.length ? (
+                <details className="border-b border-rule px-4 py-3">
+                  <summary className="cursor-pointer text-sm">Check results ({found.results.length})</summary>
+                  <ul className="mt-2 divide-y divide-rule">
+                    {found.results.map(({ key, kind, name, result, source }) => (
+                      <li key={key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0 break-words">
+                          {kind}: {name}
+                          {kind === "check" ? (
+                            <span className="block text-[12px] text-dim">{sourceLabel(source)}</span>
+                          ) : null}
+                        </span>
+                        <Badge tone={markTone(result)}>{markWord(result)}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </>
+          );
           if (rows === 0) {
             return (
               <>
@@ -396,7 +418,7 @@ export function RunChanges({ of }: { of: { runId: string } | { pr: number; commi
                 <Empty title="Nothing new and nothing fixed">
                   {found.run.state === "complete"
                     ? "This run found no problem."
-                    : "This run did not reach its end, so it says nothing about most checks."}
+                    : found.run.reason ?? "This run did not reach its end, so it says nothing about most checks."}
                 </Empty>
                 {unanswered}
               </>

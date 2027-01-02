@@ -20,7 +20,7 @@ import (
 // them, with any name that isOwnState knows by its form.
 var ownState = []string{
 	FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal",
-	"spool", "logs", "replay", "uses", "cron.key", "generated.env", "model-verified.json",
+	"spool", "logs", "replay", "uses", "cron.key", "checkout-scopes", "generated.env", "model-verified.json",
 	// The enterprise ECS runtime reads this one as proof of its containment.
 	"ecs-containment-evidence.json",
 }

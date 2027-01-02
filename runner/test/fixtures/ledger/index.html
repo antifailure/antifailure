@@ -85,6 +85,8 @@
                  rather than the enabled one at half opacity. -->
             <button type="button" class="secondary" id="guest" disabled
                     aria-describedby="guest-note">Continue as guest</button>
+            <!-- A disabled twin must never intercept the enabled sign-in action. -->
+            <button type="button" disabled>Sign in</button>
             <button type="submit" class="primary" id="go">Sign in</button>
           </div>
           <!-- The reason belongs to the control it is about. It was wired to

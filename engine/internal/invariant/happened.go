@@ -2,7 +2,10 @@ package invariant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +35,7 @@ type Expected struct {
 	// WasThere is how many rows the statement returned before the workflows.
 	WasThere int64
 
+	after     *before
 	before    *before
 	beforeErr error
 	pace      pace
@@ -43,6 +47,52 @@ type before struct {
 	count int64
 	// digests is one number a row, nil when there were too many to keep.
 	digests []int64
+}
+
+// WriteEvidence compares the rule and its observations without saving SQL,
+// individual row hashes or report cells. A count alone has no row identity.
+type WriteEvidence struct {
+	Settled    bool   `json:"settled"`
+	Definition string `json:"definition"`
+	Before     string `json:"before"`
+	Observed   string `json:"observed"`
+}
+
+// ObserveWrites samples the same projection after all workflows and waits.
+// The first successful poll still decides the verdict, even if a later
+// transaction changes or removes that row.
+func ObserveWrites(ctx context.Context, connect Connector, settled []Expected, o Options) {
+	rules := make([]schema.Invariant, len(settled))
+	for i, e := range settled {
+		rules[i] = e.Invariant
+	}
+	for i, final := range Expect(ctx, connect, rules, o) {
+		settled[i].after = final.before
+	}
+}
+
+func (e Expected) Evidence() WriteEvidence {
+	rule := e.Invariant
+	data, _ := json.Marshal([]string{rule.Name, rule.SQL, rule.Wait, rule.Timeout})
+	return WriteEvidence{
+		Settled:    true,
+		Definition: fmt.Sprintf("%x", sha256.Sum256(data)),
+		Before:     e.before.fingerprint(),
+		Observed:   e.after.fingerprint(),
+	}
+}
+
+func (b *before) fingerprint() string {
+	if b == nil {
+		return "unavailable"
+	}
+	if b.count > maxDigests {
+		return fmt.Sprintf("count-only:%d", b.count)
+	}
+	ids := slices.Clone(b.digests)
+	slices.Sort(ids)
+	data, _ := json.Marshal(ids)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // maxDigests bounds what is remembered. The comparison is a hashed lookup in

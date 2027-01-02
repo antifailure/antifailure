@@ -134,7 +134,9 @@ func TestARemovalNobodyCouldConfirmIsReportedOnceItIsOne(t *testing.T) {
 func TestARemovalOfAnotherCheckoutsEnvironmentIsReportedToNobody(t *testing.T) {
 	isolatedOwners(t)
 	o, l := reportingCheckout(t, &schema.Manifest{Name: "shop"})
-	d := fakes.NewDaemon(t, withEgress(checkoutAt(t, t.TempDir()))...)
+	other := checkoutAt(t, t.TempDir())
+	other.envID = o.envID // as on a cluster, where two checkouts share the name
+	d := fakes.NewDaemon(t, withEgress(other)...)
 	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 	td, err := o.Down(context.Background())
 	require.NoError(t, err)
@@ -159,6 +161,7 @@ func TestTheNetworkLogOfAnotherCheckoutIsNotSent(t *testing.T) {
 			from := o
 			if c.theirs {
 				from = checkoutAt(t, t.TempDir())
+				from.envID = o.envID // as on a cluster, where two checkouts share the name
 			}
 			d := fakes.NewDaemon(t, withEgress(from)...)
 			t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
@@ -210,6 +213,7 @@ func TestAStartThatMadeNothingIsNotReportedAsAnEnvironment(t *testing.T) {
 				theirs := checkoutAt(t, t.TempDir())
 				require.NoError(t, os.MkdirAll(filepath.Join(theirs.opts.Root, StateDir), 0o700))
 				require.NoError(t, theirs.recordEnvOwner(ctx))
+				theirs.envID = o.envID // as on a cluster, where two checkouts share the name
 				d = fakes.NewDaemon(t, environmentOf(theirs, true)...)
 				t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 			}

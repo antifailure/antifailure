@@ -365,22 +365,39 @@ export async function use(o: UseRun): Promise<Reading> {
               // A cut that leaves a part of the box may leave the text, so only one that leaves nothing counts.
               const rect = c.position === 'absolute' || c.position === 'fixed' ? /^rect\((.*)\)$/.exec(c.clip)?.[1]?.split(/[ ,]+/).map(parseFloat) : undefined;
               if (rect && (rect[1]! - rect[3]! <= 1 || rect[2]! - rect[0]! <= 1)) return true;
-              const cut = /^inset\(([^()]*?)(?: round .*)?\)$/.exec(c.clipPath)?.[1]?.split(' ');
-              if (!cut) continue;
+              const clip = /^inset\(([^()]*?)(?: round .*)?\)(?: ([a-z]+)-box)?$/.exec(c.clipPath);
+              if (!clip) continue;
+              // The offsets count from the named box, which is the border box without a name.
+              const px = (kind: 'margin' | 'padding' | 'border', side: 'Top' | 'Right' | 'Bottom' | 'Left') => parseFloat(kind === 'border' ? c[`border${side}Width`] : c[`${kind}${side}`]) || 0;
+              const grows = (one: 'Top' | 'Left', other: 'Bottom' | 'Right') => {
+                const both = (kind: 'margin' | 'padding' | 'border') => px(kind, one) + px(kind, other);
+                return clip[2] === 'margin' ? both('margin') : clip[2] === 'padding' ? -both('border') : clip[2] === 'content' || clip[2] === 'fill' ? -both('border') - both('padding') : 0;
+              };
+              const height = r.height + grows('Top', 'Bottom'); const width = r.width + grows('Left', 'Right');
+              const cut = clip[1]!.split(' ');
               const off = (at: string, size: number) => at.endsWith('%') ? parseFloat(at) * size / 100 : parseFloat(at);
               const [top, right = top!, bottom = top!, left = right] = cut as [string, ...string[]];
-              if (r.height - off(top, r.height) - off(bottom, r.height) <= 1 || r.width - off(left, r.width) - off(right, r.width) <= 1) return true;
+              if (height - off(top, height) - off(bottom, height) <= 1 || width - off(left, width) - off(right, width) <= 1) return true;
             }
             return false;
           };
           const onlyHeard = (line: string) => {
-            let all = ''; let seen = ''; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const range = document.createRange();
-            while (walk.nextNode()) {
-              range.selectNodeContents(walk.currentNode); if (range.getClientRects().length === 0) continue;
-              const t = walk.currentNode.nodeValue ?? ''; all += t; if (!hides(walk.currentNode.parentElement)) seen += t;
-            }
-            const has = (text: string) => text.replace(/\s+/g, ' ').includes(line);
-            return has(all) && !has(seen);
+            // Parts of one line are read together, and two blocks or two lines never are.
+            const BORDER = '\u0000'; const range = document.createRange();
+            const isBlock = (e: Element) => !/^(?:inline|contents|none|ruby)/.test(getComputedStyle(e).display);
+            const blockOf = (e: Element | null) => { let n = e; while (n && !isBlock(n)) n = n.parentElement; return n; };
+            const has = (shown: (e: Element | null) => boolean) => {
+              let text = ''; let last: Element | null = null; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+              while (walk.nextNode()) {
+                const n = walk.currentNode;
+                if (n instanceof Element) { if ((n.tagName === 'BR' || isBlock(n)) && shown(n)) text += BORDER; continue; }
+                range.selectNodeContents(n); if (range.getClientRects().length === 0 || !shown(n.parentElement)) continue;
+                const block = blockOf(n.parentElement); if (block !== last) text += BORDER; last = block;
+                const t = n.nodeValue ?? ''; text += n.parentElement && /^(?:pre|break)/.test(getComputedStyle(n.parentElement).whiteSpace) ? t.replaceAll('\n', BORDER) : t;
+              }
+              return text.replace(/\s+/g, ' ').includes(line);
+            };
+            return has(() => true) && !has((e) => !hides(e));
           };
           new MutationObserver(() => {
             const lines = document.body.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !had.has(l));

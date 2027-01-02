@@ -98,9 +98,18 @@ func sets(file string) bool {
 	if !strings.HasPrefix(file, ".github/") {
 		return change.IsPipeline(file)
 	}
-	name := strings.TrimPrefix(file, ".github/")
-	return name != "CODEOWNERS" && name != "FUNDING.yml" && name != "dependabot.yml" && !strings.HasSuffix(name, ".md") &&
-		!strings.HasPrefix(name, "ISSUE_TEMPLATE/") && !strings.HasPrefix(name, "PULL_REQUEST_TEMPLATE")
+	return !forPeople(strings.TrimPrefix(file, ".github/"))
+}
+
+// forPeople is whether a file under .github is only about people, issues and pull
+// requests. name is its path in that folder. A workflow or an action can read any file
+// beside it, so nothing in their folders is, whatever it is called.
+func forPeople(name string) bool {
+	if strings.HasPrefix(name, "workflows/") || strings.HasPrefix(name, "actions/") {
+		return false
+	}
+	return name == "CODEOWNERS" || name == "FUNDING.yml" || name == "dependabot.yml" || strings.HasSuffix(name, ".md") ||
+		strings.HasPrefix(name, "ISSUE_TEMPLATE/") || strings.HasPrefix(name, "PULL_REQUEST_TEMPLATE")
 }
 
 // slashed is a path of the manifest as git writes it.

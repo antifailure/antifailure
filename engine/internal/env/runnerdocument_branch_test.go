@@ -38,6 +38,7 @@ func candidateForDocument(t *testing.T, branch string) *Orchestrator {
 	t.Helper()
 	o, err := New(Options{
 		Root: t.TempDir(), Manifest: &schema.Manifest{Name: "app"}, Branch: branch,
+		Getenv: func(string) string { return "" },
 	})
 	require.NoError(t, err)
 	return o
@@ -87,9 +88,9 @@ func TestRunnerDocument_ABaselineNamesItselfAndNotTheCandidate(t *testing.T) {
 		// An engine command given that name builds its environment's
 		// identifier from it in the same way, which internal/cli holds in
 		// TestOrchestrator_ABranchNamedOnTheCommandLineIsTheEnvironmentItNames.
-		require.Equal(t, baseline.EnvID(), EnvID("app", branch),
+		require.Equal(t, baseline.EnvID(), LocalEnvID(candidate.opts.Root, "app", branch),
 			"%s: the branch the runner is given addresses the environment the job drives", name)
-		require.NotEqual(t, candidate.EnvID(), EnvID("app", branch),
+		require.NotEqual(t, candidate.EnvID(), LocalEnvID(candidate.opts.Root, "app", branch),
 			"%s: and not the candidate, whose inbox the link is not in", name)
 	}
 }

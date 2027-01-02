@@ -576,7 +576,7 @@ func TestAfTest_AProseChangeIsAnsweredAsAfCIAnswersIt(t *testing.T) {
 	require.NotContains(t, printed.String(), "still up")
 	require.NoFileExists(t, filepath.Join(dir, ".antifailure"), "nothing was started")
 
-	kept, err := lastrun.Load(dir, env.EnvID("standing", "attack"))
+	kept, err := lastrun.Load(dir, env.LocalEnvID(dir, "standing", "attack"))
 	require.NoError(t, err)
 	require.Equal(t, nothingButProse, kept.Run.NothingToCheck)
 }

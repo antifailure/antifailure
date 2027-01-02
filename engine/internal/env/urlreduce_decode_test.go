@@ -114,8 +114,8 @@ func TestDecodeTestReport_ReducesTheAddressOfAPageThatFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := report.Results[0].ServerErrors
-	if len(got) != 3 || got[0] != (ServerError{"/reports", 500}) || !strings.HasPrefix(got[1].Page, "/reset/:token") ||
-		strings.Contains(got[1].Page, "3f2504e0") || got[2] != (ServerError{"/:token", 503}) {
+	if len(got) != 3 || got[0] != (ServerError{Page: "/reports", Status: 500}) || !strings.HasPrefix(got[1].Page, "/reset/:token") ||
+		strings.Contains(got[1].Page, "3f2504e0") || got[2] != (ServerError{Page: "/:token", Status: 503}) {
 		t.Fatalf("%+v", got)
 	}
 }

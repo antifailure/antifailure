@@ -71,3 +71,16 @@ func TestCI_AServerErrorOfAFlakyTaskIsNotCalledHarmless(t *testing.T) {
 	require.Contains(t, found[0].Detail, "Task reports met it and passed only sometimes, so it can be why a try failed.")
 	require.NotContains(t, found[0].Detail, "and passed.")
 }
+
+// A page can be met by one task and opened by Antifailure after another, and each has its
+// own sentence.
+func TestCI_APageThatATaskMetAndAntifailureOpenedSaysBoth(t *testing.T) {
+	met, after := passed("reports"), passed("home")
+	met.ServerErrors = []env.ServerError{{Page: "/orders", Status: 500}}
+	after.ServerErrors = []env.ServerError{{Page: "/orders", Status: 500, Opened: true}}
+	found := env.ServerErrorFindings([]env.WorkflowResult{met, after})
+	require.Len(t, found, 1)
+	require.Contains(t, found[0].Detail, "Task reports met it on the way and passed. Antifailure opened it from a link of the app after task home passed.")
+	require.NotContains(t, found[0].Detail, "No task opened it")
+	require.Contains(t, found[0].Fix, "meant to meet")
+}

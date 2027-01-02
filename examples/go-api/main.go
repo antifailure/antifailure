@@ -55,6 +55,13 @@ func main() {
 	}
 	defer pool.Close()
 
+	addr := ":" + strconv.Itoa(mustPort(port))
+	log.Printf("orders api listening on %s", addr)
+	srv := &http.Server{Addr: addr, Handler: routes(pool), ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
+
+func routes(pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 
 	// The health path the manifest names. It answers only once the database
@@ -160,10 +167,7 @@ func main() {
 		writeJSON(w, o)
 	})
 
-	addr := ":" + strconv.Itoa(mustPort(port))
-	log.Printf("orders api listening on %s", addr)
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(srv.ListenAndServe())
+	return mux
 }
 
 func mustPort(s string) int {

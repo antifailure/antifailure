@@ -8,6 +8,7 @@ import { chromium, type Browser } from 'playwright';
 import { merge } from '../src/ui/inspect.ts';
 import type { Met } from '../src/ui/asked.ts';
 import { rate } from '../src/ui/stats.ts';
+import { check } from './ui_asked_app.ts';
 import { watchedWindow } from './fixtures/window.ts';
 
 let browser: Browser; let url = '';
@@ -19,6 +20,7 @@ const PAGES: Record<string, string> = {
   '/here': '<script src="/shared.js"></script><script>menu(1)</script>', '/there': '<script src="/shared.js"></script><script>list(1)</script>',
   '/x1': '<script src="/shared.js"></script><script>one()</script>', '/x2': '<script src="/shared.js"></script><script>two()</script>',
   '/old': '<script src="/shared.js?v=1"></script><script>menu(12)</script>', '/new': '<script src="/shared.js?v=2"></script><script>menu(12)</script>',
+  '/missing': '<script src="/shared.js"></script><script>say("Request failed (404)")</script>', '/failed': '<script src="/shared.js"></script><script>say("Request failed (500)")</script>',
   '/p1': inline, '/p2': inline,
   '/bare': '<script>setTimeout(()=>{throw "The list is empty"})</script>', '/bare-too': '<script>setTimeout(()=>{throw "The list is empty"})</script>',
 };
@@ -63,9 +65,27 @@ test('one shared error keeps every affected page even under one route', async ()
   assert.deepEqual(all.map((f) => f.url), pages.map((page) => url + page));
   assert.ok(all[0]!.same && all.every((f) => f.same === all[0]!.same));
 });
+test('each filter address reaches the engine for its own ignore rules', async () => {
+  const m = await thrown('/a');
+  const views = ['sort=date&page=2', 'page=2&sort=date', 'page=3&sort=date'];
+  const all = found(views.map((query) => ({ ...m, o: { ...m.o, url: m.o.url + '?' + query } })));
+  assert.equal(all.length, views.length);
+  assert.equal(new Set(all.map((f) => f.same)).size, 1);
+});
+
+test('a direct check cannot answer for a shared error during a visit', async () => {
+  const { o } = await thrown('/a');
+  const all = found([
+    { o, origin: check('opening'), screen: 'phone' },
+    { o: { ...o, control: 'Order 99 is not there' }, origin: { by: 'user', user: 1, starts: [url], steps: 2 }, screen: 'phone' },
+  ]);
+  assert.equal(all.length, 1);
+  assert.deepEqual(all[0]!.ask?.sights.map((s) => s.from.map((f) => f.by)), [['check'], ['user']]);
+});
 test('two errors are never the same', { timeout: 120_000 }, async () => {
   for (const [name, one, two] of [
     ['other words from one place', '/words', '/other'], ['another status', '/404', '/500'], ['the same words from another place', '/here', '/there'],
+    ['request status in parentheses', '/missing', '/failed'],
     ['two versions of one script', '/old', '/new'],
     ['one helper that two parts call', '/x1', '/x2'], ['a script of each page, whose names differ in a number only', '/p1', '/p2'],
   ] as const) { const [a, b] = await both(one, two); assert.ok(a && b, name); assert.notEqual(a, b, name); }

@@ -24,6 +24,7 @@ import (
 // skips a check, weakens a rule or names a database: what to look at comes from
 // the change, and what is a failure comes from the manifest.
 type CheckOptions struct {
+	Scope string
 	// Branch is the branch to check, the checked out one when empty.
 	Branch string
 	// Only names workflows and checks to run and nothing else. Its report does not
@@ -107,7 +108,7 @@ func testChange(ctx context.Context, e *Env, opts CheckOptions) (*checked, *sche
 		return endedEarly(ctx, e, opts, forkRun(e, opts.Branch, "", fork), refuseFork(fork)), nil, nil
 	}
 	// The files of a branch somebody named are not on disk to be asked about.
-	if len(opts.Only) == 0 && opts.Branch == "" {
+	if (opts.Scope == "" || opts.Scope == "change") && len(opts.Only) == 0 && opts.Branch == "" {
 		if why := nothingToCheckOnDisk(ctx, e); why != "" {
 			return proseOnly(ctx, e, why)
 		}
@@ -166,7 +167,7 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 		return nil, nil, cleanError(err, clean)
 	}
 	out := &checked{clean: clean, Run: report.Run{
-		Environment: env.EnvID(m.Name, branch),
+		Environment: (env.Options{Root: repoRoot(path), Manifest: m, Branch: branch, Getenv: e.Getenv}).EnvironmentID(),
 		Branch:      branchName(e, ""), Commit: commitSHA(e), NothingToCheck: why,
 	}}
 	out.files = fileFindings(ctx, e, report.Configure(m.Policy), &out.Run)
@@ -191,16 +192,12 @@ func testCopy(
 		run.attempts = defaultAttempts
 	}
 	var profile *change.Profile
-	switch {
-	case m.ChecksOnly():
-		run.plan = checkPlan{Only: opts.Only, Checks: opts.Only}
-	case len(opts.Only) > 0:
-		plan, err := planOnly(m, opts.Only)
-		if err != nil {
-			return nil, err
-		}
-		run.plan = plan
-	default:
+	plan, err := scopePlan(m, opts)
+	if err != nil {
+		return nil, err
+	}
+	run.plan = plan
+	if plan.Scope == "" && len(plan.Only) == 0 && !m.ChecksOnly() {
 		run.planned = func(ctx context.Context) checkPlan {
 			var err error
 			profile, err = o.Change(ctx, env.ChangeOptions{Head: opts.Branch, Getenv: e.Getenv})
@@ -241,12 +238,15 @@ func printPlan(e *Env, p *change.Profile, err error, plan checkPlan) {
 // testDocument is the JSON of af test: every field TestJSON always had, and what
 // it checks now.
 type testDocument struct {
-	Load *report.Load `json:"load,omitempty"`
+	Scope     string            `json:"scope,omitempty"`
+	Decisions []report.Decision `json:"decisions,omitempty"`
+	Load      *report.Load      `json:"load,omitempty"`
 	TestJSON
 	// Answer is ready to merge, not ready to merge, or could not tell. Empty for a
 	// run of named workflows.
-	Answer  string `json:"answer,omitempty"`
-	Because string `json:"because,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+	Headline string `json:"headline,omitempty"`
+	Because  string `json:"because,omitempty"`
 	// Findings are the problems no workflow, invariant or check row names.
 	Findings []findingJSON `json:"findings"`
 	// Skipped is what this change did not call for, and NotChecked is what it did
@@ -352,6 +352,9 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 
 	// Decided above from what came back, and printed from here on without secrets.
 	rep, out = redactedTest(e, rep, out)
+	if sharedLog(e) {
+		rep.Results = sharedPlatformResults(m, rep.Results)
+	}
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
 			older := slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older })
@@ -435,7 +438,7 @@ func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {
 	doc := testDocument{
-		Load: out.Run.Load,
+		Scope: out.Run.Scope, Decisions: out.Run.Decisions, Load: out.Run.Load,
 		TestJSON: TestJSON{
 			Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
 			Blocked: rep.Blocked, Unverified: rep.Unverified,
@@ -468,7 +471,12 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 	if answered(out) {
 		a := out.Run.Answer()
 		doc.Answer, doc.Because = a.Says, a.Because
+		if heading := out.Run.Recommendation(); heading != doc.Answer {
+			doc.Headline = heading
+		}
 		doc.NotChecked = append(doc.NotChecked, notChecked(a, clean)...)
+	} else if out.Plan.featureMigration && migrationOutcome(out.Run) == "incomplete" {
+		doc.NotChecked = append(doc.NotChecked, "The feature's migrations were not verified.")
 	}
 	return doc
 }
@@ -480,6 +488,9 @@ func answered(out *checked) bool { return len(out.Plan.Only) == 0 }
 // printTest is the terminal form.
 func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stopped bool) {
 	e.Out.Println("")
+	for _, d := range out.Run.Decisions {
+		e.Out.Printf("  %s because %s.\n", d.Action, d.Why)
+	}
 	for _, r := range rep.Results {
 		printWorkflowResult(e, r)
 	}
@@ -619,7 +630,7 @@ func printAnswer(e *Env, out *checked, stopped bool) {
 	case answered(out):
 		a := out.Run.Answer()
 		e.Out.Println("")
-		e.Out.Printf("  %s\n", e.Out.S(StyleBold, a.Says))
+		e.Out.Printf("  %s\n", e.Out.S(StyleBold, out.Run.Recommendation()))
 		e.Out.Printf("  %s\n", e.Out.Wrap(a.Because, 2))
 		if gaps := notChecked(a, cleanerFor(e)); len(gaps) > 0 {
 			e.Out.Println("  Not checked:")

@@ -17,6 +17,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="${1:-$here/build}"
+source "$here/../build-report.sh"
+start_build ios
 app="$out/Probe.app"
 
 # arm64 simulator only: this is what an Apple silicon machine runs. A bundle
@@ -25,6 +27,14 @@ app="$out/Probe.app"
 target="arm64-apple-ios17.0-simulator"
 
 rm -rf "$app"
+for tool in xcrun plutil codesign; do
+  command -v "$tool" >/dev/null || blocked "Install Xcode on a Mac to provide $tool."
+done
+xcrun -sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 ||
+  blocked "Select Xcode instead of Command Line Tools and install the iOS Simulator SDK if missing."
+xcrun -sdk iphonesimulator --find swiftc >/dev/null 2>&1 ||
+  blocked "Select Xcode with the iOS Simulator SDK and Swift compiler installed."
+
 mkdir -p "$app"
 
 xcrun -sdk iphonesimulator swiftc \

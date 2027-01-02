@@ -1625,6 +1625,10 @@ func (v *validator) workflows(m *schema.Manifest) {
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		base := fmt.Sprintf("workflows[%d]", i)
+		v.alternativeControls(base, w.Name, w.Control, w.AlternativeControls, w.Expect)
+		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || w.Surface == schema.SurfaceWeb && len(w.AlternativeControls) == 0) {
+			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Use a visible button. Web tasks also require alternative_controls and expect.")
+		}
 		if names[w.Name] {
 			v.add(base+".name", fmt.Sprintf("Two tasks are both named %q.", w.Name), "")
 		}
@@ -1759,6 +1763,37 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 	for i := range m.TerminalWorkflows {
 		w := &m.TerminalWorkflows[i]
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
+		approved := map[string]bool{w.Control: true}
+		v.alternativeControls(base, w.Name, w.Control, w.AlternativeControls, w.Expect)
+		if w.NestedControls != nil {
+			invalid := len(w.NestedControls) != 1 ||
+				w.Control == "" || len(w.Expect) == 0 || len(w.Input) > 0 || len(w.FollowControls) > 0
+			for after, controls := range w.NestedControls {
+				invalid = invalid || (w.Control != after && !slices.Contains(w.AlternativeControls, after)) ||
+					len(controls) < 2 || len(controls)+len(w.AlternativeControls) > 8
+				seen := map[string]bool{}
+				for _, label := range controls {
+					invalid = invalid || strings.TrimSpace(label) == "" || seen[label]
+					seen[label] = true
+				}
+			}
+			if invalid {
+				v.add(base+".nested_controls", "A second menu needs exactly one approved opening label and distinct choices under it.", "Write it as {Delivery: [Standard, Express]}. Set control and expect. Omit input and follow_controls, and approve two to eight paths in total.")
+			}
+		}
+		if len(w.AlternativeControls) > 0 && len(w.FollowControls) > 0 {
+			v.add(base+".alternative_controls", "Opening choices cannot include later menu steps.", "Omit follow_controls.")
+		}
+		for _, label := range w.FollowControls {
+			if w.Control == "" || strings.TrimSpace(label) == "" || approved[label] {
+				v.add(base+".follow_controls", fmt.Sprintf("Task %q needs distinct menu labels after its opening control.", w.Name), "Set control and list each additional label once.")
+				break
+			}
+			approved[label] = true
+		}
+		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || len(w.Input) > 0) {
+			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Give a visible menu label and omit input when choosing a menu entry.")
+		}
 		if names[w.Name] || seen[w.Name] {
 			v.add(base+".name",
 				fmt.Sprintf("Two tasks are both named %q.", w.Name),
@@ -4418,4 +4453,18 @@ func stringSet(names []string) map[string]bool {
 		out[n] = true
 	}
 	return out
+}
+
+func (v *validator) alternativeControls(base, name, control string, labels, expect []string) {
+	if len(labels) == 0 {
+		return
+	}
+	seen := map[string]bool{control: true}
+	for _, label := range labels {
+		if control == "" || len(expect) == 0 || strings.TrimSpace(label) == "" || seen[label] {
+			v.add(base+".alternative_controls", fmt.Sprintf("Task %q needs distinct opening choices and an expectation.", name), "Set control and expect, and list additional labels once.")
+			return
+		}
+		seen[label] = true
+	}
 }

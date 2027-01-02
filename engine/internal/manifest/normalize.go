@@ -484,6 +484,9 @@ func normalizePersonas(m *schema.Manifest) {
 func normalizeTerminalWorkflows(m *schema.Manifest) {
 	for i := range m.TerminalWorkflows {
 		w := &m.TerminalWorkflows[i]
+		if w.Control != "" && w.Screen == nil {
+			w.Screen = &schema.TerminalScreen{}
+		}
 		if w.Screen != nil {
 			if w.Screen.Rows == 0 {
 				w.Screen.Rows = schema.DefaultTerminalRows
@@ -519,6 +522,9 @@ func normalizeDesktop(m *schema.Manifest) {
 func normalizeWorkflows(m *schema.Manifest) {
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
+		if w.Control != "" && w.Expect == nil {
+			w.Expect = []string{}
+		}
 		if len(w.Personas) > 0 {
 			// The last one named is the identity the workflow acts as, and
 			// that is what Persona means everywhere else: the report's "as"

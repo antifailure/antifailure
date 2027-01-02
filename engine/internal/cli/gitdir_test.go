@@ -81,7 +81,7 @@ func TestGitDir_NoEnvironmentIsUsedWhenTheBranchIsNotKnown(t *testing.T) {
 				require.NotContains(t, said, refused)
 				require.Greater(t, asked.Load(), before, said)
 				if command == "up" || command == "down" {
-					require.Contains(t, said, env.EnvID("shop", branch))
+					require.Contains(t, said, env.LocalEnvID(app, "shop", branch))
 				}
 
 				// Nothing changes for a project that is in no repository at all.
@@ -91,7 +91,7 @@ func TestGitDir_NoEnvironmentIsUsedWhenTheBranchIsNotKnown(t *testing.T) {
 				require.NotContains(t, said, refused)
 				require.Greater(t, asked.Load(), before, said)
 				if command == "up" || command == "down" {
-					require.Contains(t, said, env.EnvID("shop", "default"))
+					require.Contains(t, said, env.LocalEnvID(app, "shop", "default"))
 				}
 				app, gitDir = repositoryElsewhere(t, shopWithAService)
 			}
@@ -106,7 +106,7 @@ func TestGitDir_StartNamesItAsTheNextThingToFix(t *testing.T) {
 	e := &Env{WorkDir: app, Getenv: func(string) string { return "" }, Clock: clock.New()}
 	m, _, _ := manifestState(e)
 	probe := startProbe{environments: func(context.Context, *Env) ([]environment, error) {
-		return []environment{{ID: env.EnvID("shop", "default"), Running: 1}}, nil
+		return []environment{{ID: env.LocalEnvID(app, "shop", "default"), Running: 1}}, nil
 	}, status: func(context.Context, *Env) (*env.Result, error) {
 		res := &env.Result{}
 		for _, s := range m.Services {
@@ -114,10 +114,10 @@ func TestGitDir_StartNamesItAsTheNextThingToFix(t *testing.T) {
 		}
 		return res, nil
 	}}
-	require.Equal(t, StageDone, environmentState(t.Context(), e, m, probe).state, "without GIT_DIR, as before")
+	require.Equal(t, StageDone, environmentState(t.Context(), e, m, app, probe).state, "without GIT_DIR, as before")
 
 	t.Setenv("GIT_DIR", gitDir)
-	s := environmentState(t.Context(), e, m, probe)
+	s := environmentState(t.Context(), e, m, app, probe)
 	require.Equal(t, StageBlocked, s.state, "the running one may be another branch's")
 	require.Equal(t, "af up --branch <name>", s.command)
 	require.Contains(t, s.prose, "af then calls every branch of this project default, and they share one app copy")
@@ -202,7 +202,7 @@ func TestGitDir_IsNoReasonToRefuseWhereTheProjectHasARepository(t *testing.T) {
 			t.Setenv("GIT_DIR", c.gitDir)
 			_, said := afIn(c.dir, "down")
 			require.NotContains(t, said, "GIT_DIR")
-			require.Contains(t, said, env.EnvID("lib", c.branch))
+			require.Contains(t, said, env.LocalEnvID(c.dir, "lib", c.branch))
 		})
 	}
 	// A shell asks for completions while somebody types.
@@ -231,10 +231,10 @@ func TestBranchNotKnown_IsRefusedWithTheWayOutThatFits(t *testing.T) {
 	require.Zero(t, asked.Load(), "Docker was not asked")
 	require.NoDirExists(t, filepath.Join(app, ".antifailure"))
 	_, said := afIn(app, "down", "--branch", "main")
-	require.Contains(t, said, env.EnvID("shop", "main"))
+	require.Contains(t, said, env.LocalEnvID(app, "shop", "main"))
 	e := &Env{WorkDir: app, Getenv: func(string) string { return "" }, Clock: clock.New()}
 	m, _, _ := manifestState(e)
-	next := environmentState(t.Context(), e, m, startProbe{})
+	next := environmentState(t.Context(), e, m, app, startProbe{})
 	require.Equal(t, StageBlocked, next.state)
 	require.Equal(t, "af up --branch <name>", next.command)
 	require.Contains(t, next.prose, "Set core.bare to false")

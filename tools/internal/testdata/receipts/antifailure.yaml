@@ -1,0 +1,37 @@
+version: 1
+name: receipts
+services:
+  - name: web
+    kind: web
+    path: .
+    port: 3000
+    command: exec python3 /app/app.py
+    build: {strategy: dockerfile, dockerfile: Dockerfile}
+database: {provider: docker, version: 17}
+egress: {default: block}
+personas:
+  - {name: visitor, login: none}
+workflows:
+  - name: order-submit
+    description: Submit the order and wait for Order received.
+    persona: visitor
+    start_path: /order
+    expect: ['"Order received"']
+invariants:
+  - name: order-persisted
+    sql: SELECT id FROM orders WHERE id = 37
+    must_happen: true
+checks:
+  - name: order-receipt
+    service: web
+    command: python3
+    args: [/app/app.py, --af-journey-v1]
+  - name: order-delivery
+    service: web
+    command: python3
+    args: [/app/app.py, --af-follow-notification, --af-journey-v1]
+policy:
+  must_happen: fail
+
+ui: {enabled: false}
+load: {enabled: false}

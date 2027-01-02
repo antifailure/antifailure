@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strconv"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -20,6 +21,13 @@ func (f *orchestratorFactory) lastCheck(ctx context.Context) (lastrun.Record, bo
 		return lastrun.Record{}, false, err
 	}
 	rec, err := lastrun.Load(f.project.Root, o.EnvID())
+	// Reports already live under a private key for this checkout. Reading
+	// an older report must never select that ID for a live environment.
+	if errors.Is(err, fs.ErrNotExist) {
+		if old := env.EnvID(f.project.Manifest.Name, o.Branch()); old != o.EnvID() {
+			rec, err = lastrun.Load(f.project.Root, old)
+		}
+	}
 	if err != nil {
 		return rec, false, err
 	}

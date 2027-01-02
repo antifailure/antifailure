@@ -267,6 +267,19 @@ export function factsOf(report: unknown) {
       }
     }
   }
+  for (const value of list(run.MustHappen)) {
+    const write = object(value)
+    const name = text(write?.Name)
+    if (!write || !name) {
+      cut = true
+      continue
+    }
+    const result = write.Unavailable === true ? 'none'
+      : write.Happened === true ? 'pass' : write.Happened === false ? 'fail' : 'none'
+    // Findings already apply the configured severity for missing writes.
+    add(ran, { kind: 'check', name, result })
+    if (result === 'none') gap(name, 'The expected write could not be verified.')
+  }
   const missing = (count(run.Declared) ?? 0) - workflows
   if (missing > 0) gap('Workflows', `${missing} returned no result.`)
 

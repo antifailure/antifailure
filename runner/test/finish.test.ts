@@ -48,8 +48,10 @@ test('a short secret is hidden where it stands by itself, and not inside a word'
   const out = finish(result(`pin ${PIN}, x${PIN} (${PIN})`, [`is ${PIN}`]), known); assert.equal(out.outcome.detail, `pin [redacted], x${PIN} ([redacted])`); assert.deepEqual(out.steps, ['is [redacted]']);
 });
 test('every field of a result comes through, and each that holds text is hidden', () => {
-  const full: Required<WorkflowResult> = { ...result(`key ${KEY} end`, ['s']), personality: 'calm', usage: { calls: 1 } as never, visited: [`http://a.test/${KEY}/x`], requests: [{ method: 'GET', path: `/v/${PASS}` }], refused: [{ host: 'pay.test', port: 443, kind: 'script', needed: 'yes' }], serverErrors: [{ page: `/r/${KEY}`, status: 500 }] };
+  const full: Required<WorkflowResult> = { ...result(`key ${KEY} end`, ['s']), scheduling: { start: 2, rank: 0 }, controlVerdicts: ['pass', 'fail'], controlLeaves: [{ labels: [KEY], status: 'fail' }], alternatives: [KEY], personality: 'calm', usage: { calls: 1 } as never, visited: [`http://a.test/${KEY}/x`], requests: [{ method: 'GET', path: `/v/${PASS}` }], refused: [{ host: 'pay.test', port: 443, kind: 'script', needed: 'yes' }], serverErrors: [{ page: `/r/${KEY}`, status: 500 }] };
   const out = finish(full, known); assert.deepEqual(Object.keys(out).sort(), Object.keys(full).sort()); assert.equal(readable(JSON.stringify(out)), undefined, JSON.stringify(out));
+  assert.deepEqual(out.scheduling, full.scheduling);
+  assert.deepEqual(out.controlVerdicts, full.controlVerdicts);
   assert.deepEqual(out.refused, full.refused, 'the engine looks the host up as it was asked for');
   assert.deepEqual(Object.keys(finish(result('x', []), known)).includes('visited'), false, 'an absent field stays absent');
 });
@@ -113,6 +115,22 @@ test('the desktop driver', async () => {
 });
 test('the mobile driver', async () => {
   const heard: string[] = []; const live = quiet({ ...nullSink(), step: (_, e) => { heard.push(e.text); } }, known);
-  const [raw] = await runMobile({ platform: { surface: 'android' } as never, workflows: [{ name: 'w', description: 'Open it.', expect: ['"x"'] }] as never, serverURL: `http://app:${DB}@127.0.0.1:1/${KEY}`, artifacts: '/tmp', live });
+  const [raw] = await runMobile({ platform: { surface: 'ios' } as never, workflows: [{ name: 'w', description: 'Open it.', expect: ['"x"'] }] as never, serverURL: `http://app:${DB}@127.0.0.1:1/${KEY}`, artifacts: '/tmp', live });
   assert.ok(readable(JSON.stringify(raw)), 'the control: the driver itself does not hide it'); const said = JSON.stringify(finish(raw!, known)); assert.match(said, /Appium/); assert.equal(readable(said), undefined, said);
+  const job = {
+    platform: { surface: 'android' } as never,
+    workflows: [{ name: 'w', description: 'Open it.', expect: ['"x"'] }] as never,
+    artifacts: '/tmp', live,
+  };
+  // Android refuses an address with a password in it before anything is reported.
+  await assert.rejects(runMobile({ ...job, serverURL: `http://app:${DB}@127.0.0.1:1/${KEY}` }),
+    (err: Error) => /local Android test endpoint/.test(err.message) && readable(err.message) === undefined);
+  const [local] = await runMobile({ ...job, serverURL: `http://127.0.0.1:1/${KEY}` });
+  assert.ok(local);
+  assert.equal(local.outcome.verdict, 'blocked');
+  assert.match(local.outcome.detail, /Appium server is listening at http:\/\/127\.0\.0\.1:1,/);
+  assert.equal(readable(JSON.stringify([local, heard])), undefined);
+  const shown = JSON.stringify(finish(local, known));
+  assert.match(shown, /Appium/);
+  assert.equal(readable(shown), undefined);
 });

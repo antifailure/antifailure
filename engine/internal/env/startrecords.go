@@ -187,6 +187,7 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 
 	values.Triggers(ctx)
 	opts := was.opts
+	opts.envID = was.envID
 	opts.BuildRoot, opts.Progress = "", func(line string) { o.progress("records: " + line) }
 	is, err := New(opts)
 	if err != nil {
@@ -266,7 +267,7 @@ func (o *Orchestrator) restarted(n int) (*Orchestrator, error) {
 	for i := range m.Services {
 		m.Services[i].Env = append(slices.Clone(m.Services[i].Env), schema.EnvVar{Name: "AF_START", Value: strconv.Itoa(n + 1)})
 	}
-	opts.Manifest = &m
+	opts.Manifest, opts.envID = &m, o.envID
 	next, err := New(opts)
 	if err == nil {
 		next.MarkEphemeral(o.ephemeralTTL)

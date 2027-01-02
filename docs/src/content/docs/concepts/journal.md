@@ -99,8 +99,26 @@ An environment's name comes from the project name and the branch. A CI job for a
 request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses `pr:` and the number, such
 as `pr:42`, in place of the branch. No branch can have that name, because git allows no
 colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
-the branch. `AF_BRANCH` sets another name for every command. Two clones of one
-project, or two projects with the same name, get the same name on the same branch.
+the branch. `AF_BRANCH` sets another name for every command.
+
+On local Docker, the name also depends on the folder that holds `antifailure.yaml`.
+Two clones on the same branch can run side by side. A link to the same folder still
+opens the same copy. On a cluster and in a CI job every checkout uses the same name, so
+one job can remove what another one started. `af` knows a CI job by the variables of the
+CI system. On a system it does not know, set `CI=true`.
+
+An older `af` gave every checkout the same name on local Docker too. A copy of yours with
+that name keeps it until you remove it, and the next one gets the new name. When nobody
+can tell who made a copy with the old name, `af up` and `af down` stop with `AF-RUN-058`
+and leave it there. If it is yours, `af down --take-over` removes it. `af down` removes
+every copy this checkout has of the branch, under the old name and the new one.
+
+You can move or rename the folder. Its `.antifailure` folder remembers where it was, so
+`af` still finds the copy you started before. The labels name the old folder, so that
+copy also needs `af down --take-over`. Do not delete `.antifailure` before that.
+Without it `af` cannot know that the copy was yours, and `af down` says nothing about it.
+You then find its containers, the database too, with
+`docker ps --all --filter label=dev.antifailure.managed`, and remove them by hand.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
 ClickHouse or MySQL datastore carries a label for the checkout that made it. `af up` and

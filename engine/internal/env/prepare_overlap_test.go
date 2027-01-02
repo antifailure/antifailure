@@ -340,6 +340,7 @@ func TestOverlap_BuildRunsBesideTheDatabaseAndTheResultIsTheSerialOne(t *testing
 	// The serial reference: the same two steps, in the order the serial path runs
 	// them, on an identical fresh fixture with nothing gated.
 	ref := newOverlapFixture(t, newFakeDB("acmedb"), parallelServices, newGatedBuilder(), nil)
+	ref.o.envID = f.o.envID // the folder is part of the name, and these are two
 	refP := &prepared{}
 	require.NoError(t, ref.o.prepareDatabases(ref.t.Context(), ref.s, ref.rec, refP))
 	require.NoError(t, ref.o.prepareBuild(ref.t.Context(), ref.s, ref.rec, refP))

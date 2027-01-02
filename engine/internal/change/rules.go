@@ -270,7 +270,7 @@ var pathRules = []pathRule{
 		name: "path.infrastructure", surface: SurfaceInfrastructure,
 		why: "it is infrastructure as code",
 		match: func(p, base, ext string) bool {
-			if hasExt(ext, ".tf", ".tfvars", ".bicep", ".hcl") {
+			if hasExt(ext, ".tf", ".tfvars", ".bicep", ".hcl") || strings.HasSuffix(base, ".tfvars.json") || strings.HasSuffix(base, ".tf.json") {
 				return true
 			}
 			if segment(p, "terraform", "infra", "infrastructure", "helm", "charts",
@@ -494,18 +494,32 @@ func segMatch(pattern, s string) bool {
 	return err == nil && ok
 }
 
-// serviceFacts attributes a file to the services whose declared path contains
+// DeploymentOwners resolves a manifest-relative path, including infrastructure
+// files that do not normally produce service facts. A root service claims
+// every file, so it cannot identify the owner of shared infrastructure.
+func DeploymentOwners(file string, surface Surface, m *schema.Manifest) []string {
+	if !attributable(surface) && surface != SurfaceInfrastructure {
+		return nil
+	}
+	names, root := serviceOwners(file, m)
+	if root && (surface == SurfaceInfrastructure || surface == SurfaceSchema || surface == SurfaceConfig) {
+		return nil
+	}
+	return names
+}
+
+// serviceOwners attributes a file to the services whose declared path contains
 // it.
 //
 // Longest path wins, so in a monorepo where one service is declared at "." and
 // another at "services/billing", a file under services/billing belongs to
 // billing alone. A tie attributes to all of them, sorted, because two services
 // declaring the same directory is the project saying both are built from it.
-func serviceFacts(f File, m *schema.Manifest) []Fact {
+func serviceOwners(file string, m *schema.Manifest) ([]string, bool) {
 	if m == nil {
-		return nil
+		return nil, false
 	}
-	p := path.Clean(f.Path)
+	p := path.Clean(file)
 	best := -1
 	var names []string
 	for _, s := range m.Services {
@@ -528,13 +542,18 @@ func serviceFacts(f File, m *schema.Manifest) []Fact {
 		}
 	}
 	if best < 0 {
-		return nil
+		return nil, false
 	}
 	sort.Strings(names)
+	return names, best == 0
+}
+
+func serviceFacts(f File, m *schema.Manifest) []Fact {
+	names, root := serviceOwners(f.Path, m)
 	out := make([]Fact, 0, len(names))
 	for _, n := range names {
 		why := "antifailure.yaml declares the service " + n + " at this path"
-		if best == 0 {
+		if root {
 			// A service declared at the repository root claims every file,
 			// which is true and says nothing about this one. Saying which is
 			// the difference between a reader trusting the attribution and

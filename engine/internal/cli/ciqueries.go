@@ -166,6 +166,9 @@ func (q *queryCheck) notComparable(
 	if test == nil {
 		return "The tasks did not run on this change."
 	}
+	if len(test.Journeys) > 0 {
+		return "Only this change tried alternative views, so the two versions did not run the same requests."
+	}
 	if other := drivenApart(test.Results, held.twin.Workflows); other != "" {
 		return "The two versions were not put through the same steps: " + other + "."
 	}

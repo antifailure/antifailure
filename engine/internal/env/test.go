@@ -37,6 +37,10 @@ import (
 
 // TestOptions configure a run.
 type TestOptions struct {
+	Alternatives bool
+	Decisions    *DecisionPath
+	Priority     []string
+	Feature      string
 	// Only runs just the named workflows. Empty runs all of them.
 	Only []string
 	// Attempts is how many times a workflow is tried before being called
@@ -82,12 +86,17 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
-	Results    []WorkflowResult `json:"results"`
-	Passed     int              `json:"passed"`
-	Failed     int              `json:"failed"`
-	Flaky      int              `json:"flaky"`
-	Blocked    int              `json:"blocked"`
-	Unverified int              `json:"unverified"`
+	VerifiedCopies  int              `json:"verifiedCopies,omitempty"`
+	AgentRunID      string           `json:"-"`
+	Journeys        []Journey        `json:"journeys,omitempty"`
+	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
+	PathEvents      []string         `json:"pathEvents,omitempty"`
+	Results         []WorkflowResult `json:"results"`
+	Passed          int              `json:"passed"`
+	Failed          int              `json:"failed"`
+	Flaky           int              `json:"flaky"`
+	Blocked         int              `json:"blocked"`
+	Unverified      int              `json:"unverified"`
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
@@ -191,7 +200,21 @@ func countCheckVerdict(checks []CheckResult, verdict string) int {
 }
 
 // WorkflowResult is one workflow's outcome.
+type TaskSchedule struct {
+	Start int `json:"start"`
+	Rank  int `json:"rank"`
+}
+
+// ControlLeaf keeps the verdict but not the menu text in the engine report.
+type ControlLeaf struct {
+	Status string `json:"status"`
+}
+
 type WorkflowResult struct {
+	ControlLeaves   []ControlLeaf `json:"controlLeaves,omitempty"`
+	ControlVerdicts []string      `json:"controlVerdicts,omitempty"`
+	Scheduling      *TaskSchedule `json:"scheduling,omitempty"`
+	Alternatives    []string      `json:"alternatives,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
@@ -252,6 +275,9 @@ type WorkflowResult struct {
 type ServerError struct {
 	Page   string `json:"page"`
 	Status int    `json:"status"`
+	// Opened says that no task came to the page. Antifailure followed a link to it after
+	// the task had passed.
+	Opened bool `json:"opened,omitempty"`
 }
 
 // RuleServerError is a page that answered with an error of the server while a workflow
@@ -265,8 +291,8 @@ const RuleServerError = "workflow.server_error"
 // one finding, whoever met it and for however many records.
 func ServerErrorFindings(results []WorkflowResult) []reportpkg.Finding {
 	type met struct {
-		statuses        []string
-		passed, retried []string
+		statuses                []string
+		passed, retried, opened []string
 	}
 	var order []string
 	pages := map[string]*met{}
@@ -287,9 +313,12 @@ func ServerErrorFindings(results []WorkflowResult) []reportpkg.Finding {
 				pages[page], order = m, append(order, page)
 			}
 			add(&m.statuses, strconv.Itoa(e.Status))
-			if r.Outcome.Verdict == "pass" {
+			switch {
+			case e.Opened:
+				add(&m.opened, r.Workflow)
+			case r.Outcome.Verdict == "pass":
 				add(&m.passed, r.Workflow)
-			} else {
+			default:
 				add(&m.retried, r.Workflow)
 			}
 		}
@@ -304,12 +333,22 @@ func ServerErrorFindings(results []WorkflowResult) []reportpkg.Finding {
 		if len(m.retried) > 0 {
 			says = append(says, named(m.retried)+" met it and passed only sometimes, so it can be why a try failed.")
 		}
+		fix := "Read af logs for the cause. If the task is meant to meet this error, nothing has to change."
+		if len(says) == 0 {
+			fix = "Read af logs for the cause."
+		}
+		if len(m.opened) > 0 {
+			says = append(says, "Antifailure opened it from a link of the app after "+lowerFirst(named(m.opened))+" passed.")
+			if len(says) == 1 {
+				says = append(says, "No task opened it.")
+			}
+		}
 		slices.Sort(m.statuses)
 		out = append(out, reportpkg.Finding{
 			FromPage: true, Uncompared: true, Ask: true, Rule: RuleServerError, Level: reportpkg.LevelWarn, Where: page, Count: 1,
 			Title:  "A page answered with HTTP " + strings.Join(m.statuses, " and "),
 			Detail: strings.Join(says, " ") + " This run did not look whether the target branch does the same.",
-			Fix:    "Read af logs for the cause. If the task is meant to meet this error, nothing has to change.",
+			Fix:    fix,
 		})
 	}
 	return out
@@ -403,11 +442,21 @@ func (r TestReport) NothingVerified() bool {
 	return true
 }
 
+// DecisionPath asks for deterministic browser decisions. Expected events
+// can stop a different choice, never tell the browser what to do.
+type DecisionPath struct {
+	Discovered []string `json:"-"`
+	Observed   []string `json:"-"`
+	Expected   []string `json:"expected,omitempty"`
+}
+
 // jobDocument is what the runner reads.
 type jobDocument struct {
-	BaseURL   string        `json:"base_url"`
-	Artifacts string        `json:"artifacts"`
-	Workflows []workflowDoc `json:"workflows"`
+	ChoiceService string        `json:"choiceService,omitempty"`
+	Decisions     *DecisionPath `json:"decisions,omitempty"`
+	BaseURL       string        `json:"base_url"`
+	Artifacts     string        `json:"artifacts"`
+	Workflows     []workflowDoc `json:"workflows"`
 	// Goals are the exploratory runs, empty for 'af test'. One document shape
 	// rather than two, because everything around the planner is identical.
 	Goals []goalDoc `json:"goals,omitempty"`
@@ -492,7 +541,11 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
-	defaultPersona bool
+	AlternativeControls []string `json:"alternativeControls,omitempty"`
+	Control             string   `json:"control,omitempty"`
+	Alternatives        bool     `json:"alternatives,omitempty"`
+	DiscoverViews       bool     `json:"discoverViews,omitempty"`
+	defaultPersona      bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
 	// copy on the wire would be a second answer to a question already
@@ -520,6 +573,7 @@ type workflowDoc struct {
 	// neighbours. The runner reads it to decide what may overlap; without it
 	// every workflow ran in declared order whatever the manifest said.
 	Independent bool `json:"independent,omitempty"`
+	ChangedPage bool `json:"changedPage,omitempty"`
 }
 
 // terminalDoc is one command line workflow as the runner reads it. The screen
@@ -527,11 +581,15 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Input   []string `json:"input,omitempty"`
-	Expect  []string `json:"expect"`
+	NestedControls      schema.NestedControls `json:"nestedControls,omitempty"`
+	AlternativeControls []string              `json:"alternativeControls,omitempty"`
+	FollowControls      []string              `json:"followControls,omitempty"`
+	Control             string                `json:"control,omitempty"`
+	Name                string                `json:"name"`
+	Command             string                `json:"command"`
+	Args                []string              `json:"args,omitempty"`
+	Input               []string              `json:"input,omitempty"`
+	Expect              []string              `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -622,7 +680,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		report := &TestReport{}
-		o.askAfterWorkflows(ctx, report, nil)
+		var baseline *InvariantsBefore
+		if opts.Decisions != nil {
+			baseline = opts.Before
+		}
+		o.askFinal(ctx, report, nil, baseline)
 		return report, nil
 	}
 
@@ -649,6 +711,9 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	}
 
 	workflows := o.workflowDocs(opts.Only)
+	for i := range workflows {
+		workflows[i].ChangedPage = slices.Contains(opts.Priority, workflows[i].Name)
+	}
 	terminals := o.terminalDocs(opts.Only)
 	if len(workflows)+len(terminals) == 0 && !inspect {
 		return nil, aferrors.Coded(aferrors.AFAGT001,
@@ -734,12 +799,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			report = &TestReport{}
 			return nil
 		}
-		// Around the workflows and nothing else, so that what is seen was done
-		// by them.
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
-		r, err := o.driveRunner(ctx, runnerJob{
-			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+		r, err := o.driveTasks(ctx, runnerJob{
+			ChoiceService: choiceService(o.opts.Manifest, status),
+			Decisions:     opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
 			Desktop:   o.desktopApp(workflows),
@@ -748,7 +812,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
 			Concurrency: opts.Concurrency,
 			LiveSocket:  opts.LiveSocket,
-		})
+		}, opts.Alternatives)
 		report = r
 		return err
 	})
@@ -832,6 +896,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.
+	report.AgentRunID = id
 	o.reportVerdicts(rs, id, report.Results)
 	o.reportRunFinished(rs, id, runStartedAt, report, "complete")
 	// After the run is finished and reported, so the recordings are filed
@@ -1105,7 +1170,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner string
+	ChoiceService string
+	Decisions     *DecisionPath
+	Runner        string
 	// EnvID is the environment being driven, when it is not the orchestrator's own.
 	EnvID     string
 	BaseURL   string
@@ -1140,7 +1207,8 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
-		envID:   job.EnvID,
+		ChoiceService: job.ChoiceService,
+		Decisions:     job.Decisions, envID: job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1182,9 +1250,77 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 	if err != nil {
 		return nil, err
 	}
+	if !job.coveredChoices(report.Results, report.PathEvents, report.VerifiedCopies) {
+		return nil, aferrors.Coded(aferrors.AFAGT003, "detail", "the runner did not verify every approved opening choice; use a runner that supports alternative_controls")
+	}
 	report.Duration = o.opts.Clock.Since(started)
 	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// Older runners ignore unknown job fields. A single pass from one of
+// them cannot stand in for all the approved controls.
+func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, verified int) bool {
+	// Replay stops dispatching later tasks at the first differing event.
+	diverged := false
+	if job.Decisions != nil && len(job.Decisions.Expected) > 0 {
+		for i, event := range events {
+			if i >= len(job.Decisions.Expected) || job.Decisions.Expected[i] != event {
+				diverged = true
+				break
+			}
+		}
+	}
+	covered := func(name string, count int, nested bool) bool {
+		if count == 1 && !nested {
+			return true
+		}
+		for _, r := range results {
+			if r.Workflow != name {
+				continue
+			}
+			if nested && r.Outcome.Verdict == "fail" && !slices.ContainsFunc(r.ControlLeaves, func(leaf ControlLeaf) bool { return leaf.Status == "fail" }) {
+				return false
+			}
+			if nested && (r.Outcome.Verdict == "fail" || r.Outcome.Verdict == "pass") && len(r.ControlLeaves) != count {
+				return false
+			}
+			if r.Outcome.Verdict == "pass" {
+				if nested {
+					for _, leaf := range r.ControlLeaves {
+						if leaf.Status != "pass" {
+							return false
+						}
+					}
+				}
+				if len(r.ControlVerdicts) != count || slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" }) {
+					return false
+				}
+				if job.ChoiceService != "none" {
+					if (job.ChoiceService != "local-v1" && job.ChoiceService != "postgres-v1") || verified < len(r.ControlVerdicts) {
+						return false
+					}
+					verified -= len(r.ControlVerdicts)
+				}
+			}
+		}
+		return diverged || slices.ContainsFunc(results, func(r WorkflowResult) bool { return r.Workflow == name })
+	}
+	for _, w := range job.Workflows {
+		if !covered(w.Name, 1+len(w.AlternativeControls), false) {
+			return false
+		}
+	}
+	for _, w := range job.Terminal {
+		count := 1 + len(w.AlternativeControls)
+		if w.NestedControls != nil {
+			count += w.NestedControls.Paths() - 1
+		}
+		if !covered(w.Name, count, w.NestedControls != nil) {
+			return false
+		}
+	}
+	return true
 }
 
 // explainAndHide takes the secrets out last, because what was refused is named by its
@@ -1215,6 +1351,19 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		// request. Each is scrubbed here, so one side of the boundary missing an
 		// address never lets it into a stored report.
 		r.Steps = urlshape.ScrubAll(r.Steps)
+		r.Alternatives = urlshape.ScrubAll(r.Alternatives)
+		// A status outside the known set counts as blocked, so a word the runner
+		// made up can neither pass a choice nor reach a stored report.
+		for j, verdict := range r.ControlVerdicts {
+			if !reportpkg.Known(verdict) {
+				r.ControlVerdicts[j] = "blocked"
+			}
+		}
+		for j, leaf := range r.ControlLeaves {
+			if !reportpkg.Known(leaf.Status) && leaf.Status != "changed" && leaf.Status != "not-run" {
+				r.ControlLeaves[j].Status = "blocked"
+			}
+		}
 		r.Outcome.Detail = urlshape.ScrubText(r.Outcome.Detail)
 		r.Outcome.Reproduction = urlshape.ScrubAll(r.Outcome.Reproduction)
 		r.Evidence.Failed = urlshape.ScrubAll(r.Evidence.Failed)
@@ -1354,7 +1503,9 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 			continue
 		}
 		doc := workflowDoc{
-			Name: w.Name, Description: w.Description, Persona: w.Persona,
+			AlternativeControls: w.AlternativeControls,
+			Control:             w.Control,
+			Name:                w.Name, Description: w.Description, Persona: w.Persona,
 			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
 			OpenOnly:       w.OpensStartPage(),
 			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
@@ -1393,7 +1544,11 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			Name: w.Name, Command: w.Command, Args: w.Args,
+			NestedControls:      w.NestedControls,
+			AlternativeControls: w.AlternativeControls,
+			FollowControls:      w.FollowControls,
+			Control:             w.Control,
+			Name:                w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

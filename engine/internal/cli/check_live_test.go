@@ -477,6 +477,9 @@ func TestLive_InvariantPrivacy(t *testing.T) {
 		require.NotEmpty(t, result["skipped"])
 	})
 	s.write("antifailure.yaml", strings.NewReplacer("SELECT id FROM orders WHERE total_cents IS NULL", "SELECT 'privatecell' AS privatecolumn", "An order without a total was never paid for.", "privatedescription").Replace(string(src)))
+	// A copy from a CI job is found with and without CI. One from a workstation has the
+	// folder in its name, and a CI job does not look for that.
+	t.Setenv("CI", "1")
 	code, out, errs := s.af(t.Context(), "up")
 	require.Zero(t, code, out+errs)
 	for _, v := range []string{"1", "build", "false", "0", ""} {

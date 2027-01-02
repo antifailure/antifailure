@@ -66,8 +66,9 @@ func TestTheNetworkLogIsReadAfterTheRunsTimeIsUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, asked.Load())
 
-	asked.Store(0)
-	_, err = pullRequest(t).orchestrator().Messages(ctx, 200)
+	o := pullRequest(t).orchestrator()
+	asked.Store(0) // after New, which asks Docker for the name of the copy
+	_, err = o.Messages(ctx, 200)
 	require.ErrorIs(t, err, context.DeadlineExceeded, "a wait for a mail ends when its time is up")
 	require.Zero(t, asked.Load())
 }

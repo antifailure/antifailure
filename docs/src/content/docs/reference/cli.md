@@ -188,7 +188,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed normally exits zero.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 A browser dialog that stops the last step counts under policy.unevaluated,
 which defaults to fail.
 
@@ -357,8 +358,8 @@ crash. To see what is running first, use 'af status'.
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
 
-Another checkout with the same project name and branch has the same app copy
-name. This command leaves that checkout's app copy alone.
+On local Docker, two checkouts can run the same branch side by side. This
+command leaves the other checkout's app copy alone.
 
 ```
 af down [flags]
@@ -2538,6 +2539,11 @@ nothing.
 Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no app copy.
 
+Use --scope app to check the whole app even when only prose changed.
+Use --scope feature:profile for tasks and checks named profile or starting
+with profile-. It checks all rules against bad data, but only expects new
+rows for rules in that group. It does not judge the whole change.
+
 --only is the quick path. It runs the tasks and checks you name on the app copy
 as it is, and it does not say if the change is ready to merge. If that copy is
 older than the code on disk, one line says so.
@@ -2548,7 +2554,8 @@ removes the app copy.
 A task is blocked when it could not be tested, for example because the browser
 crashed. Blocked does not count as a failure of your app, and it is never a pass.
 The command exits 8 when a task or a data rule fails, and 9 when nothing could be
-tested. Any other problem exits as it does in af ci.
+tested. Under the default policy, missing setup for a task with an expectation
+also exits 9. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on Artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep
@@ -2570,9 +2577,16 @@ af test --only checkout --headed
 | `--ci` | `false` | Run in CI mode, which always uses a new database. |
 | `--concurrency` | `0` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | `--headed` | `false` | Show the browser window. |
+| `--journey-number` | `0` | Choose a completed path by number, starting at 1, with --save-journey. |
+| `--journey-part` | - | Continue one group of waiting paths with ID:NUMBER from a stopped local recording. |
 | `--no-cache` | `false` | Run every check again, even when nothing it reads has changed. |
 | `--only` | - | Run only these tasks, by name. |
+| `--replay-decisions` | - | Compare the same scope on a new local copy with a saved decision file. |
+| `--replay-journey` | - | Compare one completed path on fresh copies without continuing the full run. |
 | `--runner` | - | Path to the runner's entry point. |
+| `--save-decisions` | - | Save web tasks and data checks from a disposable local copy to a new file. |
+| `--save-journey` | - | Alongside --save-decisions, save one completed path to a separate file, preferring a failure. |
+| `--scope` | `change` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### `af token`
 

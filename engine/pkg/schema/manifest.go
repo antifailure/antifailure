@@ -33,6 +33,7 @@ type Manifest struct {
 	// Workflow: the two share the sentence and nothing else, and see the
 	// schema's terminal_workflow description for why that is a list and not
 	// a conditional.
+
 	TerminalWorkflows []TerminalWorkflow `json:"terminal_workflows,omitempty" yaml:"terminal_workflows,omitempty"`
 	// Checks are plain commands whose exit status the verdict counts: a unit
 	// test suite, a type checker, a linter. They exist beside the workflows
@@ -846,9 +847,11 @@ type PasswordRules struct {
 
 // Workflow is something an agent does.
 type Workflow struct {
-	Name        string `json:"name" yaml:"name"`
-	Description string `json:"description" yaml:"description"`
-	Persona     string `json:"persona,omitempty" yaml:"persona,omitempty"`
+	AlternativeControls []string `json:"alternative_controls,omitempty" yaml:"alternative_controls,omitempty"`
+	Control             string   `json:"control,omitempty" yaml:"control,omitempty"`
+	Name                string   `json:"name" yaml:"name"`
+	Description         string   `json:"description" yaml:"description"`
+	Persona             string   `json:"persona,omitempty" yaml:"persona,omitempty"`
 	// Personas is the list of personas this workflow signs in as, in order,
 	// in ONE browser, for a workflow about a person who holds more than one
 	// session at once. The last one named is the identity the workflow acts
@@ -910,7 +913,7 @@ var Surfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS
 // schema. A lane that finishes a driver adds its surface here and flips its
 // entry in the runner's registry, and TestTheDriveableSurfacesMatchTheRunnersRegistry
 // fails if it does only one of the two.
-var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS}
+var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS, SurfaceAndroid}
 
 // CanDrive reports whether this build has a driver for a surface.
 func CanDrive(s Surface) bool {
@@ -942,6 +945,19 @@ func SurfaceNames(surfaces []Surface) []string {
 	return out
 }
 
+// NestedControls maps one approved opening label to the labels of the second
+// menu it opens. Each of those labels is a separate terminal path.
+type NestedControls map[string][]string
+
+// Paths counts the separate paths behind the opening label.
+func (n NestedControls) Paths() int {
+	count := 0
+	for _, controls := range n {
+		count += len(controls)
+	}
+	return count
+}
+
 // TerminalWorkflow is one thing the agents do at a command line.
 //
 // It carries the half of Workflow that is about the goal, the name, the
@@ -949,10 +965,14 @@ func SurfaceNames(surfaces []Surface) []string {
 // browser with the half that is about a program: what to run, what to type at
 // it, and whether it draws a screen.
 type TerminalWorkflow struct {
-	Name        string   `json:"name" yaml:"name"`
-	Description string   `json:"description" yaml:"description"`
-	Command     string   `json:"command" yaml:"command"`
-	Args        []string `json:"args,omitempty" yaml:"args,omitempty"`
+	NestedControls      NestedControls `json:"nested_controls,omitempty" yaml:"nested_controls,omitempty"`
+	AlternativeControls []string       `json:"alternative_controls,omitempty" yaml:"alternative_controls,omitempty"`
+	FollowControls      []string       `json:"follow_controls,omitempty" yaml:"follow_controls,omitempty"`
+	Control             string         `json:"control,omitempty" yaml:"control,omitempty"`
+	Name                string         `json:"name" yaml:"name"`
+	Description         string         `json:"description" yaml:"description"`
+	Command             string         `json:"command" yaml:"command"`
+	Args                []string       `json:"args,omitempty" yaml:"args,omitempty"`
 	// Input is what a person types, in order. Lines on standard input when the
 	// workflow declares no screen, and keystrokes when it does; the angle
 	// bracket key names are listed in the schema and decoded by the runner.

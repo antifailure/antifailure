@@ -12,6 +12,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The machine readable report, for the caller that has to act on it.
@@ -178,4 +179,50 @@ func TestAfTestInvariantEvidence(t *testing.T) {
 
 func TestInvariantHelp(t *testing.T) {
 	require.NotContains(t, newInvariantsCommand(&Env{}).Long, `\n`)
+}
+
+func TestSharedPlatformFailure(t *testing.T) {
+	for _, surface := range []schema.Surface{schema.SurfaceTerminal, schema.SurfaceDesktop, schema.SurfaceIOS, schema.SurfaceAndroid} {
+		t.Run(string(surface), func(t *testing.T) {
+			m := &schema.Manifest{}
+			if surface == schema.SurfaceTerminal {
+				m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "reader-next"}}
+			} else {
+				m.Workflows = []schema.Workflow{{Name: "reader-next", Surface: surface}}
+			}
+			result := env.WorkflowResult{Workflow: "reader-next", Steps: []string{"private key"}}
+			result.Outcome.Verdict = report.VerdictFail
+			result.Outcome.Cause = "expectation-not-met"
+			result.Outcome.Detail = "private screen"
+			result.Outcome.Reproduction = []string{"private command", "private result"}
+			results := []env.WorkflowResult{result}
+			run := report.Run{Workflows: reportWorkflows(sharedPlatformResults(m, results))}
+			dir := t.TempDir()
+			comment, file, summary := filepath.Join(dir, "comment"), filepath.Join(dir, "report"), filepath.Join(dir, "summary")
+			var buf bytes.Buffer
+			e := &Env{Out: NewOutput(&buf, &buf), Getenv: func(key string) string {
+				switch key {
+				case "CI":
+					return "true"
+				case "GITHUB_STEP_SUMMARY":
+					return summary
+				}
+				return ""
+			}}
+			writeReport(e, run, comment, file)
+			outputs := []string{buf.String(), run.Comment()}
+			for _, path := range []string{comment, file, summary} {
+				body, err := os.ReadFile(path)
+				require.NoError(t, err)
+				outputs = append(outputs, string(body))
+			}
+			for _, body := range outputs {
+				require.NotContains(t, body, "private")
+				require.Contains(t, body, "reader-next")
+				require.Contains(t, body, "fail")
+				require.Contains(t, body, "declared expectation")
+			}
+			require.Equal(t, "private screen", results[0].Outcome.Detail)
+		})
+	}
 }

@@ -93,8 +93,19 @@ func TestReplayHarnessRefusesUncontrolledSourcesBeforeStartingAnything(t *testin
 func TestReplayConstructsNoProductionSecretSourceAndPreservesGoldenIdentityInputs(t *testing.T) {
 	m := replayManifest()
 	m.Database.SourceURLEnv = "PRODUCTION_DATABASE_URL"
-	parent, err := New(Options{Root: t.TempDir(), Manifest: m, Getenv: func(string) string { t.Fatal("production environment was read"); return "" }})
+	// The name of a copy depends on whether a CI system runs this. Nothing else is read,
+	// and nothing at all once the parent is made.
+	allowed := map[string]bool{}
+	inCIJob(func(name string) string { allowed[name] = true; return "" })
+	require.NotContains(t, allowed, "PRODUCTION_DATABASE_URL")
+	parent, err := New(Options{Root: t.TempDir(), Manifest: m, Getenv: func(name string) string {
+		if !allowed[name] {
+			t.Fatalf("production environment was read: %s", name)
+		}
+		return ""
+	}})
 	require.NoError(t, err)
+	clear(allowed)
 	child, err := parent.replayOrchestrator(m, "attempt-baseline", "gv-pinned", "")
 	require.NoError(t, err)
 	require.NotNil(t, child.opts.Secrets)

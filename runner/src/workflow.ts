@@ -14,6 +14,7 @@
 // covers sign up, sign in, and checkout in most applications, and it runs with
 // no key, no network, and no cost.
 
+import { forbidden, unasked } from './consent.ts';
 import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import type { Reading } from './expect.ts';
 import { CONTROL } from './login.ts';
@@ -21,6 +22,8 @@ import type { Page } from './login.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
+  readonly control?: string;
+  readonly alternativeControls?: readonly string[];
   readonly name: string;
   readonly description: string;
   readonly persona?: string;
@@ -45,6 +48,10 @@ export interface Workflow {
    *  in the same run. Absent or false means it runs alone, in its declared
    *  position. See pool.ts for the ordering and the persona locks. */
   readonly independent?: boolean;
+  /** The change touches the page where this task starts. */
+  readonly changedPage?: boolean;
+  readonly alternatives?: boolean;
+  readonly discoverViews?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *
@@ -66,17 +73,19 @@ export interface Workflow {
 }
 
 /** One thing to do next. */
-export type Action =
-  | { readonly kind: 'fill'; readonly field: RegExp; readonly value: string; readonly why: string }
+export type Action = { readonly reason?: string; readonly openingAction?: boolean } & (
+  | { readonly kind: 'fill'; readonly field: RegExp; readonly formIndex?: number; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
-  | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
-  | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
+  | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
+  | { readonly kind: 'click'; readonly recovery?: boolean; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
-  | { readonly kind: 'stuck'; readonly why: string };
+  /** absent is the label that nothing on the page has, unlike one two controls share.
+   *  refused is a press that the task does not allow, so a model may find another. */
+  | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean; readonly absent?: string; readonly refused?: 'forbidden' | 'unasked' });
 
 /** What the page looks like right now, in the terms a decision is made in. */
 export interface Snapshot {
@@ -92,9 +101,22 @@ export interface Snapshot {
   readonly fields: readonly {
     readonly name: string; readonly type: string;
     readonly filled: boolean; readonly required: boolean;
+    readonly formIndex?: number;
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  /** Names shared by multiple visible controls in a deduplicated menu. */
+  readonly recoveryLinks?: readonly string[];
+  /** Keep the owner even when the application handles validation. */
+  readonly formOwners?: readonly string[];
+  readonly submitForms?: Readonly<Record<string, { index: number; owner?: string; skipsValidation: boolean }>>;
+  readonly ambiguous?: readonly string[];
+  /** apart are the ambiguous names whose controls do not all do the same thing. Only a
+   *  browser can tell. */
+  readonly apart?: readonly string[];
+  /** Fingerprints of the declared method and destination of visible submitters. */
+  readonly submissions?: Readonly<Record<string, string>>;
+  readonly navigation?: readonly { name: string; path: string }[];
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form
@@ -267,9 +289,128 @@ export class DeterministicPlanner implements Planner {
 
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
+    pendingPress = false,
   ): Promise<Action> {
-    if (meetsAll(workflow.expect, snapshot.text)) {
-      return { kind: 'done', why: found(workflow.expect) };
+    const action = this.#choose(workflow, snapshot, history, pendingPress);
+    return withheld(workflow, snapshot, action) ?? action;
+  }
+
+  #choose(
+    workflow: Workflow, snapshot: Snapshot, history: readonly Action[], pendingPress: boolean,
+  ): Action {
+    // An opening imperative names the first action. Never substitute a
+    // different form or let a receipt on the opening page stand in for it.
+    const instruction = OPENING.exec(workflow.description.trim())?.[1]?.trim();
+    const quoted = instruction?.match(QUOTED_LABEL);
+    // Browser snapshots carry form ownership. A later named action needs
+    // the same owner checks as the first, even if a receipt is visible.
+    const lastClick = history.findLastIndex(action => action.kind === 'click');
+    const step = snapshot.submitForms && lastClick >= 0 ? pendingStep(workflow, snapshot, history) : undefined;
+    const pending = step?.label;
+    const fieldName = pending && fieldInstruction.exec(pending)?.[1];
+    if (pending && fieldName && !snapshot.controls.some(name => anchored(pending).test(name))) {
+      const fields = snapshot.fields.filter(field => anchored(fieldName).test(field.name) && !field.filled);
+      if (fields.length === 1) {
+        const field = fields[0]!;
+        const answer = answerFor(workflow, field.name);
+        const value = field.type.startsWith('select') ? answer
+          : CHOSEN_TYPES.has(field.type) ? undefined
+          : answer ?? FIELD_VALUES.find(rule => rule.match.test(field.name))?.pick(this.#identity);
+        if (value !== undefined) {
+          return { kind: 'fill', openingAction: true, field: anchored(field.name), value,
+            ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+            reason: answer === undefined ? 'known-field' : 'workflow-answer',
+            why: 'Fill the field named in the task.' };
+        }
+      }
+      const missing = { kind: 'stuck', missingControl: true, reason: 'no-control', why: 'The named field is missing or ambiguous.' } as const;
+      // "fill in the form and submit" names no field. It is about the form that is there.
+      if (fields.length || snapshot.fields.length === 0) return missing;
+      // A press that is named after the form stays open.
+      return this.#withoutNamed(workflow, snapshot, history, pendingPress || step!.later, pending, missing, true);
+    }
+    const target = pending ?? quoted?.[2] ?? instruction;
+    const all = history;
+    let opening: Action | undefined;
+    if (target && (pending || history.every(action => action.kind === 'fill' || action.kind === 'check'))) {
+      // A field with the same name on the previous form is not this answer.
+      if (pending) history = history.slice(lastClick + 1);
+      // Keep "to" in labels like Send to review. Only strip an explicit
+      // purpose clause after trying the entire unquoted label.
+      const first = target.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|(?:confirm|view)\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+      const submitters = Object.keys(snapshot.submitForms ?? {});
+      const candidates = pending ? [purpose, target] : [target, first, purpose].sort((a, b) => b.length - a.length);
+      const names = [...snapshot.controls, ...submitters];
+      const spoken = !pending && quoted ? target : candidates.find(candidate =>
+        names.some(name => anchored(candidate).test(name))) ?? controlIn(target, names);
+      const label = spoken ?? (first.length < purpose.length ? first : purpose);
+      const matches = anchored(label);
+      const buttons = snapshot.controls.filter(name => matches.test(name));
+      const forms = submitters.filter(name => matches.test(name));
+      const choice = goalChoice(label, snapshot, []) ?? (snapshot.submitForms && buttons.length && !mustNotGuess(snapshot, matches)
+        ? { kind: 'click', control: matches, why: 'The first control with the label is the one pressed.' } as const : undefined);
+      opening = choice ? {
+        ...choice, openingAction: true, reason: 'named-control',
+        why: pending ? 'Follow the next control named in the task.' : choice.why,
+      } : {
+        kind: 'stuck', reason: 'no-control', missingControl: true,
+        why: pending ? 'The next named control is missing or ambiguous.'
+          : 'The requested opening control is missing or ambiguous. Check the label and availability.',
+      };
+      if (!buttons.length && !forms.length) {
+        // "then press the red button" is open until something is pressed for it. With a label
+        // that is not there, a page that shows the end already is left as it is.
+        const described = pending !== undefined && describes(label);
+        return this.#withoutNamed(workflow, snapshot, all, pendingPress || described, label, opening,
+          described || (pending === undefined && !quoted && isProse(label)));
+      }
+      const submit = buttons[0] ?? forms[0];
+      if (!submit || (!choice && (buttons.length || forms.length !== 1))) return opening;
+      const form = snapshot.submitForms?.[submit];
+      if (form && typeof form.index === 'number') {
+        const formIndex = form.index;
+        // For a draft, supply only explicit answers. Guessing would change
+        // the unfinished work the user asked to save.
+        const draft = /\bdraft\b/i.test(submit);
+        const fields = snapshot.fields.filter(field => {
+          if (field.formIndex !== formIndex) return false;
+          if (!form.skipsValidation) return true;
+          return field.type !== 'file' && (!draft || answerFor(workflow, field.name) !== undefined);
+        });
+        snapshot = { ...snapshot, fields };
+      } else if (!snapshot.submits.includes(submit)) {
+        return opening;
+      }
+    }
+    return this.#step(workflow, snapshot, history, pendingPress, opening);
+  }
+
+  /** withoutNamed decides when nothing on the page has the label the task opens with.
+   *
+   * "Press the checkout button" is a sentence and not a label, so the page is read as it
+   * is for any other task. "Press Choose pickup" is a label, and so is anything in quotes
+   * and every later step that the task says to press. Another control may lead to
+   * it or carry a longer form of it, but neither a shorter one nor one that commits
+   * something is what was asked for. */
+  #withoutNamed(
+    workflow: Workflow, snapshot: Snapshot, history: readonly Action[], pendingPress: boolean,
+    label: string, missing: Action, sentence: boolean,
+  ): Action {
+    const other = this.#step(workflow, snapshot, history, pendingPress);
+    const pressed = other.kind === 'click' ? snapshot.controls.filter(name => other.control.test(name)) : [];
+    if (sentence) return pendingPress && other.kind === 'stuck' && missing.kind === 'stuck' ? { ...missing, absent: label } : other;
+    if ((snapshot.status ?? 0) >= 500) return missing;
+    if (other.kind === 'fill' || other.kind === 'check') return other;
+    if (pressed.length && pressed.every(name => mayLeadTo(name, label))) return other;
+    return missing.kind === 'stuck' ? { ...missing, absent: label } : missing;
+  }
+
+  #step(
+    workflow: Workflow, snapshot: Snapshot, history: readonly Action[], pendingPress: boolean, opening?: Action,
+  ): Action {
+    if (!pendingPress && !opening && meetsAll(workflow.expect, snapshot.text)) {
+      return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
 
     // What this workflow said to type, before anything this planner guesses.
@@ -287,8 +428,9 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
-        value: answer,
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+        value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
     }
@@ -309,8 +451,9 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
-        value: rule.pick(this.#identity),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+        value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
     }
@@ -327,8 +470,9 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
-        value: this.#identity.statement,
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+        value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
           `A required field left empty is a form the browser refuses to send.`,
@@ -349,7 +493,9 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
-        field: anchored(field.name),
+        ...(opening ? { openingAction: true } : {}),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
+        reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`
           : field.type.startsWith('select')
@@ -357,6 +503,8 @@ export class DeterministicPlanner implements Planner {
             : `${field.name} is a required acknowledgment and it is not ticked.`,
       };
     }
+
+    if (opening) return opening;
 
     // Pressing the same control twice is how an agent loops forever on a page
     // that did not change. Twice is allowed, because one retry is often
@@ -428,6 +576,8 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'click',
         control: anchored(control),
+        reason: control === submit && answeredSomething ? 'submit-form'
+          : control === named && control !== known ? 'named-control' : 'progress-control',
         why: control === submit && answeredSomething
           ? `${control} sends the form this workflow has just filled in.`
           : control === named && control !== known
@@ -444,13 +594,119 @@ export class DeterministicPlanner implements Planner {
     // be, and a verdict named in two places is one that will disagree with
     // itself.
     return {
-      kind: 'stuck',
+      kind: 'stuck', reason: 'no-control',
       why:
         `Nothing on this page moves the workflow forward. ` +
         `The runner not knowing what to press is not evidence about the application, so it is ` +
         `not counted against it.`,
     };
   }
+}
+
+/** What a task opens with, when that is a press. */
+const OPENING = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i;
+
+/** A label in quotes that the words after "press" begin with. */
+const QUOTED_LABEL = /^(?:on\s+)?(?:(?:the|your|a|an)\s+)?(["'])(.+?)\1(?=$|[\s,;:])/i;
+
+const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** What takes effect when it is pressed. Never a stand-in for a label that is missing. */
+const COMMITS = /\b(?:pay|buy|order|purchase|delete|remove|send|cancel|confirm|transfer|withdraw|refund|publish)\b/i;
+
+/** What a longer label must not add: "Cancel checkout" and "Checkout and pay" are not "Checkout". */
+const ADDS = /^(?:delete|remove|cancel|refund|transfer|withdraw|pay|buy|purchase|send|publish)$/;
+
+/** withheld is the end of a task in place of a press that it does not allow. Only the task
+ *  and the page decide, so a press that a model proposes is judged like any other. A control
+ *  from the settings needs no word in the task, but a ban in the task still holds for it. */
+export function withheld(
+  workflow: Workflow, page: Snapshot, action: Action, configured = false,
+): (Action & { kind: 'stuck' }) | undefined {
+  if (action.kind !== 'click') return undefined;
+  const offered = page.controls.filter(name => action.control.test(name));
+  for (const control of offered.length ? offered : [nameOf(action.control)]) {
+    const refused = forbidden(workflow, page, control) ? 'forbidden'
+      : !configured && unasked(workflow, page, control) ? 'unasked' : undefined;
+    if (refused) return { kind: 'stuck', reason: 'no-control', missingControl: true, refused,
+      why: refused === 'forbidden' ? `"${control}" was not pressed, because the task says not to do that.`
+        : `"${control}" was not pressed, because it deletes or takes back something and the task does not say so. Name it in the task if it is meant.` };
+  }
+  return undefined;
+}
+
+/** What moves money. Which of two is meant is never a guess. */
+const MOVES_MONEY = /\b(?:pay|refund|transfer|withdraw)\b/i;
+
+/** mustNotGuess says whether a press by this name could move the wrong money. Any other
+ *  name that several controls share is pressed at its first place on the page. */
+export function mustNotGuess(page: Snapshot, control: RegExp): boolean {
+  return page.apart?.some(name => control.test(name) && MOVES_MONEY.test(name)) ?? false;
+}
+
+/** isProse says whether the words after "press" describe a control and do not quote its
+ *  label: "the checkout button" and not "Choose pickup". */
+function isProse(text: string): boolean {
+  return /^(?:\p{Ll}|(?:on|the|your|a|an)\s)/u.test(text);
+}
+
+const letters = (text: string): string => words(text).join('');
+
+/** nameOf is the label that an anchored expression was made from. */
+const nameOf = (control: RegExp): string => control.source.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1');
+
+const ABOUT = /^(?:on|the|your|an?|button|link|tab|icon|menu|option|control)$/;
+const LOOK_OR_PLACE = /^(?:at|in|of|big|large|small|red|green|blue|orange|yellow|gr[ae]y|black|white|main|primary|only|first|last|top|bottom|left|right|corner|side|page|screen|form|dialog)$/;
+
+/** labelWords are the words that can be in the label itself. "the confirm button" has one,
+ *  and "the red button at the bottom" has none: it only says how the control looks. */
+const labelWords = (label: string): string[] =>
+  words(label).filter(word => !ABOUT.test(word) && !(isProse(label) && LOOK_OR_PLACE.test(word)));
+
+/** describes says whether a step names no label: "the red button" or "fill in the form and
+ *  submit". "Menu" is a label, although it is also a word for a control. */
+const describes = (label: string): boolean =>
+  fieldInstruction.test(label) || (isProse(label) && labelWords(label).length === 0);
+
+/** carries says whether a control has every word that the task asks for. "Check out" is
+ *  "Checkout". */
+function carries(control: string, label: string): boolean {
+  const joined = letters(control);
+  if (joined && joined === letters(label)) return true;
+  const asked = labelWords(label);
+  if (!asked.length) return !COMMITS.test(control);
+  const has = words(control);
+  if (has.some(word => ADDS.test(word) && !asked.includes(word))) return false;
+  return asked.every(word => has.includes(word));
+}
+
+/** answers says whether a press of this control is the step the task describes. */
+const answers = (control: string, label: string): boolean =>
+  describes(label) || carries(control, label) || controlIn(label, [control]) !== undefined;
+
+/** mayLeadTo says whether this control can be pressed when none has the label: it is a
+ *  longer form of it, or something on the way there that commits nothing. */
+export function mayLeadTo(control: string, label: string): boolean {
+  // A step that names no label can be any control that the task allows.
+  if (describes(label)) return true;
+  if (carries(control, label)) return true;
+  const asked = words(label);
+  return !COMMITS.test(control) && !words(control).every(word => asked.includes(word));
+}
+
+/** What a press is for, as in "Confirm to place the order". In "Continue to complete your
+ *  order" and "Send to review" the words belong to the label. */
+const PURPOSE = /(?<!^(?:continue|proceed|go|back|return|send|add|move))\s+to\s+(?:place|close|finish|complete|dismiss)\s+(?:the|your|my|an?|it|this|that)\b.*$/i;
+
+/** controlIn finds the control a sentence begins with, as in "the Sign up button and
+ *  create an account". What follows the label has to end it, so that "Send to review"
+ *  is never read as "Send". */
+function controlIn(text: string, names: readonly string[]): string | undefined {
+  const said = text.replace(PURPOSE, '').replace(/^on\s+/i, '').replace(/^(?:the|your|a|an)\s+/i, '').replace(/["']/g, '').toLowerCase();
+  const end = /^(?:$|[,;:]|\s+(?:and|with|until|in|on|at|from|for|under|below|above|next|button|link|tab|icon|menu|option|control)\b)/;
+  return names
+    .filter(name => name.trim() && said.startsWith(name.trim().toLowerCase()) && end.test(said.slice(name.trim().length)))
+    .sort((a, b) => b.length - a.length)[0];
 }
 
 /** namedControls returns the page's controls whose whole visible label appears
@@ -464,15 +720,17 @@ export class DeterministicPlanner implements Planner {
  * characters are excluded for the same reason, "OK" and "Go" being words.
  */
 export function namedControls(
-  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>,
+  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>, recovery = false,
 ): string[] {
   const text = workflow.description.toLowerCase();
   const found: { readonly control: string; readonly at: number }[] = [];
   for (const control of snapshot.controls) {
     const label = control.trim();
-    if (label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label)) continue;
+    const generic = label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label);
+    if (generic && !recovery) continue;
     const escaped = label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const at = text.search(new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`));
+    if (generic && !/\b(?:press|click|tap|open|follow)\s*["']?$/i.test(text.slice(0, at + 1))) continue;
     if (at >= 0) found.push({ control, at });
   }
   return found.sort((a, b) => a.at - b.at).map((f) => f.control);
@@ -501,7 +759,168 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
   return best;
 }
 
-/** anchored turns an accessible name into a pattern that matches it exactly. */
+const fieldInstruction = /^(?:enter|fill(?: in)?|type)\s+(?:your|the|a|an)\s+(.+)$/i;
+
+/** Steps that only look at the page. Nothing is pressed for them. */
+const LOOKS = /^(?:see|check|expect|verify|wait for|make sure)\b/i;
+
+/** Keep a written sequence of platform labels ahead of a stale receipt.
+ * Only enter the sequence after matching its first label. A step the task says to press
+ * stays open until its control was pressed, so the task cannot pass without it. */
+export function pendingPlatformLabel(
+  workflow: Workflow, page: Snapshot, history: readonly Action[],
+): string | undefined {
+  return pendingStep(workflow, page, history)?.label;
+}
+
+/** later says that a control is still to be pressed after this step. */
+function pendingStep(
+  workflow: Workflow, page: Snapshot, history: readonly Action[],
+): { readonly label: string; readonly later: boolean } | undefined {
+  if (workflow.control) return undefined;
+  const { description } = workflow;
+  const actions = description.split(/\s+and see\s+/i, 1)[0]!;
+  const parts = actions.trim().replace(/\.$/, '').split(/[.,;]?\s+(?:and\s+)?then\s+/i).map((part, place, all) => {
+    const press = /^(?:press|click|tap)\s+/i.exec(part)?.[0] ?? '';
+    const written = part.slice(press.length).trim();
+    // A label in quotes keeps its own punctuation, as "Version 2.0" does. Only the last step
+    // has sentences after it.
+    const quoted = (place === all.length - 1 ? /^(["'])(.+?)\1(?:$|[.!?]?\s)/ : /^(["'])(.+)\1$/).exec(written)?.[2];
+    return { label: quoted ?? written, quoted: quoted !== undefined,
+      // "wait for the receipt" describes what follows. "press the confirm button" is a step.
+      step: press !== '' || quoted !== undefined || !(isProse(written) || LOOKS.test(written) || fieldInstruction.test(written)) };
+  });
+  // What follows the last step in another sentence is not a part of its label.
+  const last = parts.at(-1)!;
+  if (!last.quoted) last.label = last.label.split(/[.!?]\s|\n/, 1)[0]!.trim();
+  // A point inside a word, as in Version 2.0, ends no sentence.
+  if (parts.length < 2 || parts.some(({ label, quoted }) => !label || (!quoted && /[.!?](?:\s|$)|\n/.test(label)))) return undefined;
+  let index = 0;
+  for (const action of history) {
+    if (index >= parts.length) return undefined;
+    if (action.kind === 'click') {
+      const name = nameOf(action.control);
+      // A press completes what was only described before it, as "fill in the form and submit".
+      for (let at = index; at < parts.length; at++) {
+        const whole = parts.findLastIndex((_, end) => end >= at &&
+          parts.slice(at, end + 1).map(part => part.label).join(' then ').toLowerCase() === name.toLowerCase());
+        if (whole >= 0) { index = whole + 1; break; }
+        if (answers(name, parts[at]!.label)) { index = at + 1; break; }
+        if (parts[at]!.step) { index = at; break; }
+        if (at === parts.length - 1) return undefined;
+      }
+    } else if (page.submitForms && action.kind === 'fill') {
+      const field = fieldInstruction.exec(parts[index]!.label)?.[1];
+      if (field && action.field.test(field)) index++;
+    }
+  }
+  const first = parts[0]!.label;
+  if (!index && !page.controls.some(name => anchored(first).test(name)) && controlIn(first, page.controls) === undefined) return undefined;
+  const names = [...page.controls, ...Object.keys(page.submitForms ?? {})];
+  // "fill in the form" asks for nothing on a page that has no fields.
+  const fillable = (label: string) => fieldInstruction.test(label) && (page.fields.length > 0 || !/\bform\b/i.test(label));
+  const at = parts.findIndex(({ label, step }, place) => place >= index && (step || fillable(label) ||
+    controlIn(label.replace(/\s+to\s+.*$/i, ''), names) !== undefined));
+  const next = parts[at];
+  if (!next) return undefined;
+  const { label } = next;
+  const later = parts.slice(at + 1).some(part => part.step);
+  if (fieldInstruction.test(label) || names.some(name => anchored(label).test(name))) return { label, later };
+  const longer = [...new Set(names)].filter(name => next.step && !describes(label) && carries(name, label));
+  return { label: controlIn(label, names) ?? (longer.length === 1 ? longer[0]! : label), later };
+}
+
+/** What makes a sentence speak about failures in general: "What to do if something went
+ *  wrong", "How to fix a network error", "No unexpected error today". */
+const IN_GENERAL = /\b(?:if|when|whenever|in case|what to do|how to|how we|why|unless|until|no|without|never|avoid|prevent|about|help with|questions? about)\b/i;
+/** What makes the words of a failure the name of something else: "Network error rate". */
+const NAMES_SOMETHING = /^\s*(?:rates?|counts?|handling|codes?|logs?|reports?|pages?|guides?|e-?mails?|notifications?|alerts?|settings|policy|policies|s\b|:\s*0\b)/i;
+
+/** statesFailure says whether a line reports that something failed here. A line of help,
+ *  the name of a report and the label of a link use the same words and report nothing. */
+function statesFailure(line: string, controls: readonly string[]): boolean {
+  if (!failureSentence(line)) return false;
+  const said = line.trim().toLowerCase();
+  if (controls.some(name => name.trim().toLowerCase() === said)) return false;
+  return FAILURE_SIGNALS.some(signal => {
+    const found = signal.exec(line);
+    if (!found) return false;
+    return !IN_GENERAL.test(line.slice(0, found.index)) && !NAMES_SOMETHING.test(line.slice(found.index + found[0].length));
+  });
+}
+
+export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Snapshot): boolean {
+  const split = /\n+|(?<=[.!?])\s+/;
+  const original = new Set(opening.text.split(split).map(line => line.trim()));
+  return page.text.split(split).some(line => {
+    if (original.has(line.trim()) || !statesFailure(line, page.controls)) return false;
+    // A dated payment can change status on Retry. Only allow past entries
+    // when opening history to read a heading or a completed transaction.
+    if (/\bpayment (failed|declined)\b/i.test(line) && !/\b(?:retry|try again)\b/i.test(workflow.description)
+        && !/^\s*payment history\s*$/im.test(opening.text) && /^\s*payment history\s*$/im.test(page.text)) {
+      const pastEntry = /^(?:yesterday|last (?:week|month|year)|\d+ days? ago):\s*payment (failed|declined)\.?$/i.test(line.trim());
+      const readingHistory = workflow.expect.some(e => /\bpayment (history|completed|succeeded)\b/i.test(e));
+      if (pastEntry && readingHistory && judgeAll(workflow.expect, page.text) === 'met') return false;
+    }
+    return !workflow.expect.some(e => {
+      if (!expectsFailure(e)) return false;
+      if (judge(e, line) === 'met') return true;
+      // The rest of an expected message can be elsewhere, such as a Retry button.
+      // Require the failure itself on this line so another outage still counts.
+      const parts = e.split(QUOTED).filter(Boolean).map(part => part.trim());
+      const errors = parts.filter(part => failureSentence(part));
+      return judge(e, page.text) === 'met' && errors.some(part => shows(line, part));
+    });
+  });
+}
+
+export async function nextPlatformChoice(
+  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner, opening: Snapshot,
+): Promise<Action | undefined> {
+  const label = pendingPlatformLabel(workflow, page, history);
+  if (!label) return undefined;
+  // Do not let a later click erase an unexpected failure. A retry must
+  // itself be named in this sequence, even when a generic button is visible.
+  const recovery = history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening);
+  if (recovery && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
+    return { kind: 'stuck', reason: 'no-control', why: 'An error interrupted the named actions.' };
+  }
+  // Run the usual field rules before an enabled submitter. The sequence
+  // owns the click, even when a receipt is already visible.
+  if (page.fields.some(field => !field.filled)) {
+    const answer = planner instanceof DeterministicPlanner
+      ? await planner.next(workflow, page, history, true)
+      : await planner.next(workflow, page, history);
+    if (answer.kind === 'fill' || answer.kind === 'check') return answer;
+  }
+  const control = anchored(label);
+  if (!uniqueControl(page, control)) {
+    if (history.some(action => action.kind === 'click') && (failureSentence(page.text) !== undefined || (page.status ?? 0) >= 400)) {
+      // Let the driver judge the settled error screen against the expectation.
+      return { kind: 'stuck', reason: 'no-control', why: 'An error appeared before the next named control.' };
+    }
+    return { kind: 'stuck', reason: 'no-control', missingControl: true,
+      why: 'The next named control is missing or ambiguous.' };
+  }
+  return { kind: 'click', control, recovery, reason: 'named-control', why: 'Follow the next control named in the task.' };
+}
+
+
+/** Resolve a declared alternative on this launch. Never fall back to a
+ *  generic submit action when the requested control is missing or ambiguous. */
+export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+  if (history.length) return { kind: 'done', why: 'Observed the result of the approved choice.' };
+  const control = anchored(label);
+  if (!uniqueControl(page, control)) return undefined;
+  return { kind: 'click', control, why: 'The opening screen offers the approved choice.' };
+}
+
+export function uniqueControl(page: Snapshot, control: RegExp): boolean {
+  return !page.ambiguous?.some(name => control.test(name))
+    && page.controls.filter(name => control.test(name)).length === 1;
+}
+
+/** Turn an accessible name into a pattern that matches it exactly. */
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
 }
