@@ -68,8 +68,8 @@ af login --scope environments.view,runs.view,events.write,providers.view,provide
 ```
 
 The scopes that exist are `environments.view`, `runs.view`, `events.write`,
-`providers.view`, `providers.write` and `tokens.manage`. A name that is not one
-of those is refused in the terminal, before a code is printed, rather than
+`providers.view`, `providers.write`, `workflows.run` and `tokens.manage`. A name
+that is not one of those is refused in the terminal, before a code is printed, rather than
 producing a token that cannot do the thing you asked for.
 
 What you asked for is shown on the screen where the login is approved, so nobody
@@ -79,6 +79,9 @@ reading the words.
 `providers.write` lets a terminal store, rotate, remove and cap a key. There is
 no scope that reads one back, and there is no route that would serve it. See
 [Your own provider keys](/docs/guides/provider-keys).
+
+`workflows.run` lets a terminal send a prompt to the AI model that whoever runs the
+control plane has set up for paid plans. Where none is set up, it does nothing.
 
 `tokens.manage` lets a terminal mint, list and revoke the engine tokens a CI job
 presents. It is what running your own control plane needs, and it is the reason the two lists

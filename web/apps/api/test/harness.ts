@@ -150,6 +150,7 @@ export interface StartApiOptions {
   modelPrices?: Record<string, { inputPerMillion: number; outputPerMillion: number }>
   /** Where the providers live, so no test reaches a real one. */
   providerBases?: Record<string, string>
+  workflowModel?: import('../src/providers/workflow.ts').WorkflowModel
   /** A directory holding an exported console. Undefined means the server runs
    *  without one, which is a real way to run it and has its own test. */
   consoleDir?: string
@@ -306,6 +307,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<ApiHarnes
     postHogSink: options.postHogSink ?? null,
     githubWebhookSecret: options.githubWebhookSecret ?? null,
     ...(options.modelPrices ? { modelPrices: options.modelPrices } : {}),
+    workflowModel: options.workflowModel,
     ...(options.providerBases ? { providerBases: options.providerBases } : {}),
     ...(options.consoleDir ? { consoleBuild: await findConsoleBuild(options.consoleDir) } : {}),
     stripe: options.stripe ?? null,

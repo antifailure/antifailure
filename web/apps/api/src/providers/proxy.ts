@@ -247,7 +247,7 @@ export interface ProxyResult {
 export const MAX_PROVIDER_ANSWER_BYTES = 16 * 1024 * 1024
 
 /** Reads a body up to max bytes, and refuses one that is longer. */
-async function boundedText(res: Response, max: number): Promise<string> {
+export async function boundedText(res: Response, max: number): Promise<string> {
   const declared = Number(res.headers.get('content-length') ?? '')
   if (Number.isFinite(declared) && declared > max) {
     await res.body?.cancel().catch(() => {})
