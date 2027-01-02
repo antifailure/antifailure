@@ -69,13 +69,14 @@ bridge that you run yourself.
 // of the functions is left out, because the server then only refuses.
 func mcpConfig(env *Env, allTools bool) mcp.Config {
 	return mcp.Config{
-		WorkDir: env.WorkDir,
-		In:      env.Stdin,
-		Out:     os.Stdout,
-		Log:     os.Stderr,
-		Clock:   env.Clock,
-		Getenv:  env.Getenv,
-		Version: Version,
+		SignedInControlPlane: func() (string, string) { return signedInControlPlane(env) },
+		WorkDir:              env.WorkDir,
+		In:                   env.Stdin,
+		Out:                  os.Stdout,
+		Log:                  os.Stderr,
+		Clock:                env.Clock,
+		Getenv:               env.Getenv,
+		Version:              Version,
 		// The two machine checks are handed in rather than called from
 		// inside the server, because they live here and this package
 		// imports that one. Reimplementing either over there would

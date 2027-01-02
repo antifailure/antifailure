@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/testutil/workflowmodel"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -117,6 +118,7 @@ const welcomePage = `<html><body><h1>Welcome</h1>
 func runBudgetedWorkflow(t *testing.T, duration string, delay time.Duration, body string) (WorkflowResult, time.Duration) {
 	t.Helper()
 	runner := requireRunner(t)
+	workflowmodel.Use(t)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {

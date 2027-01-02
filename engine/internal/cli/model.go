@@ -123,12 +123,9 @@ func newModelCommand(e *Env) *cobra.Command {
 		Use:   "model",
 		Short: "Manage the AI model key the agents use on this machine",
 		Long: strings.TrimSpace(`
-The agents use an AI model to decide what to do on a page. You bring your own
-key. It is stored on this machine, and calls go straight to the provider.
-
-Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
-still run in a real browser and still pass or fail. With a key, an agent can
-follow a task you wrote as a plain sentence.
+Browser and desktop workflows require a model. Use 'af model set' to store
+your own key on this machine. Calls go straight to the provider. With no local
+key, sign in with 'af login --scope workflows.run' on a paid plan that includes the Azure model.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.
@@ -189,8 +186,8 @@ that it is the key you expect.`),
 					})
 				}
 				e.Out.Section("Model")
-				e.Out.Println("  No key is set, so runs use the built-in planner, with no model.")
-				e.Out.Println("  That is fine. Tasks still run and still give a result.")
+				e.Out.Println("  No local key is set. Browser and desktop workflows require a model.")
+				e.Out.Println("  Run 'af model set anthropic' or use 'af login --scope workflows.run' on a paid plan.")
 				e.Out.Println("")
 				// Considered rather than Sources: the place a key most often
 				// belongs is the .env that does not exist yet, and a list of
@@ -387,12 +384,12 @@ and 4 for other failures. With no key stored it says so and exits 0.
 				if e.Out.Format == FormatJSON {
 					return e.Out.JSON(ModelTestJSON{
 						OK: false, Outcome: "not-configured",
-						NextStep: "Store a key with 'af model set anthropic', or run without one.",
+						NextStep: "Store a key with 'af model set anthropic', or sign in on a paid plan.",
 					})
 				}
 				e.Out.Section("Model")
 				e.Out.Println("  No key is configured, so there is nothing to test.")
-				e.Out.Println("  Runs use the built-in planner, which needs no key.")
+				e.Out.Println("  Workflow checks need a local key or a paid plan.")
 				e.Out.Println("")
 				e.Out.Printf("  Store one with: af model set %s\n", model.Providers[0].Name)
 				return nil

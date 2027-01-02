@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/controlplane"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -349,20 +351,63 @@ func (o *Orchestrator) goalDocs(opts ExploreOptions, steer explore.Resolved) []g
 // and a browser cache. The rule that a service gets only what the manifest
 // declares is about isolating the application under test and does not apply to
 // the tool driving it.
-func (o *Orchestrator) runnerEnvironment(ctx context.Context) []string {
+func (o *Orchestrator) runnerEnvironment(ctx context.Context, workflow bool) []string {
 	env := os.Environ()
 
 	cfg, err := model.Resolve(ctx, o.secretChain())
-	if err != nil || cfg == nil {
-		// A key that cannot be resolved is not a reason to fail a run. With no
-		// key the deterministic planner runs, which is a supported mode, and
-		// stopping here would turn a locked keyring into a failed test suite.
+	if err != nil {
+		return env
+	}
+	if cfg == nil {
+		if !workflow {
+			return env
+		}
+		if origin, token := o.workflowAccount(ctx); origin != "" && token != "" {
+			o.opts.Redactor.Register(token)
+			return append(env, "AF_WORKFLOW_ORIGIN="+origin, "AF_WORKFLOW_TOKEN="+token)
+		}
 		return env
 	}
 	// Registered before it is handed over, so that nothing the runner prints
 	// on the way to AF-AGT-003 can carry it into an error message.
 	o.opts.Redactor.Register(cfg.Key.Reveal())
 	return append(env, cfg.Environment()...)
+}
+
+// Match the event sink's identity order. Replay never exchanges a GitHub identity.
+func (o *Orchestrator) workflowAccount(ctx context.Context) (string, string) {
+	getenv := o.opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if getenv("AF_MODEL_CASSETTE") != "" && getenv("AF_MODEL_CASSETTE_MODE") != "record" {
+		return "", ""
+	}
+	lookup := func(name string) (string, bool) {
+		value := getenv(name)
+		return value, value != ""
+	}
+	origin := strings.TrimSpace(getenv("AF_CONTROL_PLANE_URL"))
+	if token := controlplane.TokenFromEnvironment(lookup); token != "" {
+		if origin == "" {
+			origin = controlplane.DefaultBaseURL
+		}
+		return origin, token
+	}
+	if saved, token := o.ControlPlane(); token != "" {
+		return saved, token
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", ""
+	}
+	token, err := controlplane.TokenFromWorkflowIdentity(ctx, controlplane.WorkflowIdentityOptions{
+		Lookup: lookup, BaseURL: origin,
+	})
+	if err != nil {
+		return "", ""
+	}
+	return origin, token
 }
 
 // invokeRunner runs the runner over the document boundary and returns what it
@@ -487,7 +532,8 @@ func (o *Orchestrator) runRunner(
 	// engine looked and then never reached the one process that needed it, so
 	// 'af model set' would have been a command that stored a key and changed
 	// nothing about a run.
-	cmd.Env = o.runnerEnvironment(ctx)
+	needsModel := len(job.Workflows) > 0 && (job.Surface == "" || job.Surface == "web" || job.Surface == "desktop")
+	cmd.Env = o.runnerEnvironment(ctx, needsModel)
 
 	// A non zero exit with a readable document is a result the caller decides
 	// about, so the error is deliberately dropped. Only silence is fatal.

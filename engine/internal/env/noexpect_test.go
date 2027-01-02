@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/testutil/workflowmodel"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -99,6 +100,7 @@ func requireNormalAnswers(t *testing.T, got map[string]WorkflowResult) {
 
 func TestAWorkflowWithNoExpectGetsANormalAnswerFromTheRealRunner(t *testing.T) {
 	runner := requireRunner(t)
+	workflowmodel.Use(t)
 	o := orchestratorFor(t, t.TempDir(), noExpectManifest())
 	out, err := o.invokeRunner(context.Background(), runner, openingJob(t, o, openingServer(t).URL))
 	require.NoError(t, err)
@@ -107,6 +109,7 @@ func TestAWorkflowWithNoExpectGetsANormalAnswerFromTheRealRunner(t *testing.T) {
 
 func TestOpeningTheStartPageLeavesTheFormAlone(t *testing.T) {
 	runner := requireRunner(t)
+	workflowmodel.Use(t)
 	o := orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app", Workflows: []schema.Workflow{
 		{Name: "home", Description: "Open the start page.", StartPath: "/login"},
 	}})

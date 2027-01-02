@@ -598,3 +598,27 @@ variable "product_name" {
   default     = ""
   description = "The product name in a sign-in link's subject line. Empty uses Antifailure."
 }
+
+variable "azure_openai_endpoint" {
+  type        = string
+  default     = ""
+  description = "Azure OpenAI HTTPS resource origin for paid workflow checks."
+}
+
+variable "azure_openai_deployment" {
+  type        = string
+  default     = ""
+  description = "Azure deployment for paid workflow checks."
+}
+
+variable "azure_openai_secret_name" {
+  type        = string
+  default     = ""
+  description = "Name of the Key Vault secret holding the Azure OpenAI resource key."
+}
+
+variable "workflow_daily_limit" {
+  type        = string
+  default     = ""
+  description = "Maximum Azure completion attempts per organization per UTC day. Empty uses the server default."
+}

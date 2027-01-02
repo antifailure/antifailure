@@ -122,7 +122,7 @@ func SeedRulesHashForTest(seed string) string { return seedRulesHash(seed) }
 // that spends it is a command that stores a key and changes nothing about a
 // run, which is the dead-code shape this repository has shipped before.
 func (o *Orchestrator) RunnerEnvironmentForTest(ctx context.Context) []string {
-	return o.runnerEnvironment(ctx)
+	return o.runnerEnvironment(ctx, true)
 }
 
 // ModelEnvForTest exposes modelEnv to the package's external tests.

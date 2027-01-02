@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/testutil/workflowmodel"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -264,6 +265,7 @@ var desktopAppDocLiteral = regexp.MustCompile(`(^|[^\w\]])desktopAppDoc\{`)
 // that skip into a failure for a machine that claims to support the surface.
 func TestTest_ARealElectronApplicationIsDrivenFromAManifestAndCounted(t *testing.T) {
 	runner := requireRunner(t)
+	workflowmodel.Use(t)
 	binary := os.Getenv("AF_ELECTRON_BINARY")
 	switch {
 	case binary == "":

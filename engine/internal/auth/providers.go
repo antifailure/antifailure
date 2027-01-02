@@ -38,6 +38,7 @@ var GrantableScopes = []string{
 	"events.write",
 	"providers.view",
 	"providers.write",
+	"workflows.run",
 	"tokens.manage",
 }
 

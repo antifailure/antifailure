@@ -199,8 +199,8 @@ func TestModelShow_NoKeyIsNotAFailure(t *testing.T) {
 	t.Parallel()
 	res := runModelCLI(t, t.TempDir(), nil, newMemoryRing(), "", "model", "show")
 	require.Zero(t, res.code)
-	require.Contains(t, res.stdout, "built-in planner")
-	require.Contains(t, res.stdout, "That is fine")
+	require.Contains(t, res.stdout, "paid plan")
+	require.Contains(t, res.stdout, "af login")
 	// Where a key can go, rather than only that there is not one. The place a
 	// key most often belongs is the .env that does not exist yet.
 	require.Contains(t, res.stdout, "this shell's environment")
@@ -502,7 +502,7 @@ func TestModelTest_NoKeyIsNotAFailure(t *testing.T) {
 	res := runModelCLI(t, t.TempDir(), nil, newMemoryRing(), "", "model", "test")
 	require.Zero(t, res.code)
 	require.Contains(t, res.stdout, "nothing to test")
-	require.Contains(t, res.stdout, "built-in planner")
+	require.Contains(t, res.stdout, "paid plan")
 }
 
 // ---------------------------------------------------------------------------
@@ -523,8 +523,8 @@ func TestDoctor_ReportsTheModelKey(t *testing.T) {
 
 		check := findCheck(t, report, "Model key")
 		require.Equal(t, cli.CheckPass, check.Status)
-		require.Contains(t, check.Detail, "built-in planner")
-		require.Contains(t, check.Remediation, "You can run without a model key")
+		require.Contains(t, check.Detail, "paid plan")
+		require.Contains(t, check.Remediation, "af login")
 	})
 
 	t.Run("an unverified key warns rather than passing", func(t *testing.T) {

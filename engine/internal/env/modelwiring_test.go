@@ -91,9 +91,36 @@ func TestRunnerEnvironment_CarriesAKeyFromOutsideTheProcess(t *testing.T) {
 	}
 }
 
-// A key that cannot be resolved is not a reason to fail a run. With none the
-// deterministic planner runs, which is a supported mode, and stopping here
-// would turn a locked keyring into a failed test suite.
+func TestRunnerEnvironment_HostedWorkflow(t *testing.T) {
+	o, err := env.New(env.Options{
+		Root: t.TempDir(), Manifest: &schema.Manifest{Name: "app"}, Branch: "main",
+		Clock: clock.New(), Redactor: redact.New(), Secrets: keyringChain(nil),
+		ControlPlaneURL: "https://plane.example", ControlPlaneToken: "AF_FAKE_WORKFLOW_TOKEN",
+	})
+	require.NoError(t, err)
+	got := o.RunnerEnvironmentForTest(t.Context())
+	require.Contains(t, got, "AF_WORKFLOW_ORIGIN=https://plane.example")
+	require.Contains(t, got, "AF_WORKFLOW_TOKEN=AF_FAKE_WORKFLOW_TOKEN")
+}
+
+func TestRunnerEnvironment_WorkflowAccountFromCI(t *testing.T) {
+	values := map[string]string{
+		"AF_CONTROL_PLANE_URL": "https://ci.example",
+		"ANTIFAILURE_TOKEN":    "AF_FAKE_CI_TOKEN",
+	}
+	o, err := env.New(env.Options{
+		Root: t.TempDir(), Manifest: &schema.Manifest{Name: "app"}, Branch: "main",
+		Clock: clock.New(), Redactor: redact.New(), Secrets: keyringChain(nil),
+		Getenv: func(name string) string { return values[name] },
+	})
+	require.NoError(t, err)
+	got := o.RunnerEnvironmentForTest(t.Context())
+	require.Contains(t, got, "AF_WORKFLOW_ORIGIN=https://ci.example")
+	require.Contains(t, got, "AF_WORKFLOW_TOKEN=AF_FAKE_CI_TOKEN")
+	values["AF_MODEL_CASSETTE"] = t.TempDir()
+	require.NotContains(t, o.RunnerEnvironmentForTest(t.Context()), "AF_WORKFLOW_TOKEN=AF_FAKE_CI_TOKEN")
+}
+
 func TestRunnerEnvironment_NoKeyChangesNothing(t *testing.T) {
 	o := modelOrchestrator(t, &schema.Manifest{Name: "app"}, keyringChain(nil))
 

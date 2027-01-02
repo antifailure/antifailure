@@ -14,6 +14,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
+	"github.com/antifailure/antifailure/engine/internal/testutil/workflowmodel"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -26,6 +27,7 @@ func TestARealBrowserFollowsTheRulesOfARealEnvironment(t *testing.T) {
 		t.Skip("skipped: AF_SKIP_DOCKER is set")
 	}
 	runner := requireRunner(t)
+	workflowmodel.Use(t)
 	if out, err := exec.Command("docker", "pull", "-q", "busybox:1.36").CombinedOutput(); err != nil {
 		t.Skipf("skipped: no Docker daemon could give busybox: %s", out)
 	}

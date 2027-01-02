@@ -2,11 +2,6 @@
 //
 // It is what turns "sign up and confirm you land on a signed in page" from a
 // sentence the deterministic planner half understands into one it follows.
-// The key is yours: nothing here ships a credential, the engine never stores
-// one, and with no key set the deterministic planner runs instead. That is not
-// a limitation to work around later; it is the only arrangement that makes
-// sense for a tool that runs inside your environment against your data.
-//
 // Two properties matter more than the prompt. The model chooses from a fixed
 // set of actions against names that are actually on the page, so it cannot
 // invent a button; anything it names that is not there is refused rather than
@@ -29,6 +24,7 @@ export type Provider = 'anthropic' | 'openai';
 export interface ModelConfig {
   readonly provider: Provider;
   readonly apiKey: string;
+  readonly hostedWorkflow?: boolean;
   readonly model: string;
   readonly baseURL?: string;
   readonly maxTokens?: number;
@@ -44,13 +40,26 @@ export function forTask(config: ModelConfig, workflow: Workflow): ModelConfig {
   return { ...config, task: [workflow.description, ...workflow.expect].join('\n') };
 }
 
-/** fromEnvironment reads a configuration from the usual variables.
- *
- * Returns undefined rather than throwing when there is no key, because no key
- * is the normal case and the deterministic planner handles it.
- */
+// Check entitlement before sending any page content. The control plane
+// authenticates the caller again on every completion.
+export async function hostedWorkflowModel(origin?: string, token?: string): Promise<ModelConfig> {
+  const setup = 'Workflow checks require a model. Run af model set or sign in with af login --scope workflows.run on a paid plan.';
+  if (!origin || !token?.trim()) throw new Error(setup);
+  const url = new URL(origin);
+  const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !local) throw new Error('Hosted workflow checks require HTTPS outside localhost.');
+  const baseURL = origin.replace(/\/+$/, '') + '/byok/openai';
+  const response = await fetch(baseURL + '/v1/chat/completions', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': 'check', 'content-type': 'application/json' },
+    body: '{}',
+  });
+  if (response.status !== 204) throw new Error(`${setup} Hosted model check returned HTTP ${response.status}.`);
+  return { provider: 'openai', model: 'azure-workflow', baseURL, apiKey: token, hostedWorkflow: true };
+}
+
 export function fromEnvironment(env: Record<string, string | undefined>): ModelConfig | undefined {
-  if (env.ANTHROPIC_API_KEY) {
+  if (env.ANTHROPIC_API_KEY?.trim()) {
     return {
       provider: 'anthropic',
       apiKey: env.ANTHROPIC_API_KEY,
@@ -58,7 +67,7 @@ export function fromEnvironment(env: Record<string, string | undefined>): ModelC
       ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}),
     };
   }
-  if (env.OPENAI_API_KEY) {
+  if (env.OPENAI_API_KEY?.trim()) {
     return {
       provider: 'openai',
       apiKey: env.OPENAI_API_KEY,
@@ -257,6 +266,9 @@ function toAction(decision: Decision, snapshot: Snapshot, strict: boolean, asked
           why: `The model asked to fill "${asked}", which is not a field on this page. ` +
             `The page offers ${snapshot.fields.map((f) => f.name).join(', ') || 'no fields'}.`,
         };
+      }
+      if (field.type === 'checkbox' && decision.value === 'true') {
+        return { kind: 'check', field: anchored(field.name), why: decision.why };
       }
       return { kind: 'fill', field: anchored(field.name), value: decision.value, why: decision.why };
     }
@@ -482,7 +494,9 @@ export const callModel: Complete = async (text, config) => {
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${config.apiKey}`,
+        ...(config.hostedWorkflow ? { 'x-af-workflow-model': 'complete' } : {}),
       },
+      ...(config.hostedWorkflow ? { redirect: 'error' as const } : {}),
       body: JSON.stringify({
         model: config.model,
         max_tokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,

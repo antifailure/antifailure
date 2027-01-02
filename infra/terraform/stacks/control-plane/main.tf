@@ -172,10 +172,14 @@ module "control_plane" {
   stripe_secret_key_secret_name     = var.stripe_secret_key_secret_name
   stripe_webhook_secret_secret_name = var.stripe_webhook_secret_secret_name
 
-  hosted_required_plan = var.hosted_required_plan
-  operator_sets_plan   = var.operator_sets_plan
-  github_redeliver     = var.github_redeliver
-  model_prices         = var.model_prices
+  hosted_required_plan     = var.hosted_required_plan
+  operator_sets_plan       = var.operator_sets_plan
+  github_redeliver         = var.github_redeliver
+  azure_openai_endpoint    = var.azure_openai_endpoint
+  azure_openai_deployment  = var.azure_openai_deployment
+  azure_openai_secret_name = var.azure_openai_secret_name
+  workflow_daily_limit     = var.workflow_daily_limit
+  model_prices             = var.model_prices
 }
 
 # Alerting, which staging does not run and production does.

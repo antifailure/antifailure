@@ -75,14 +75,13 @@ Write each `expect` line about the page where the workflow ends. A workflow with
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-**Put the text your page shows in double quotes.** That check needs no model key.
-Without a key, the runner looks for the whole phrase, even a single word like
-`Dashboard`. Sharing some words is not enough. It cannot infer that an order shipped from a message that says a parcel left
-the warehouse. Quote the words you want to see, or use a model key for a sentence
-that needs interpretation.
+Browser and desktop workflows require a model. Run `af model set anthropic`
+or `af model set openai` to use your own key. With no local key, sign in
+with `af login --scope workflows.run` on a paid plan that includes the Azure workflow model.
+The runner checks access before sending page text to the control plane.
 
-**With a model key**, the runner asks the model to read the screen and check the
-sentences that have no quotes. For each yes or no, it asks the same model to look
+Put literal text in double quotes to check for that exact phrase.
+The model reads the screen to check sentences without quotes. For each yes or no, it asks the same model to look
 again for a mistake. The second request contains one sentence and the screen.
 It leaves out the first answer.
 

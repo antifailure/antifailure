@@ -27,6 +27,8 @@ import (
 
 // Config is what the command hands the server.
 type Config struct {
+	// SignedInControlPlane loads the current login only after the fork gate.
+	SignedInControlPlane func() (string, string)
 	// WorkDir is where to look for the manifest.
 	WorkDir string
 	// In and Out are the protocol streams.
@@ -298,6 +300,9 @@ type orchestratorFactory struct {
 func (f *orchestratorFactory) open(opts env.Options) (*env.Orchestrator, error) {
 	if err := f.refused(); err != nil {
 		return nil, err
+	}
+	if f.cfg.SignedInControlPlane != nil {
+		opts.ControlPlaneURL, opts.ControlPlaneToken = f.cfg.SignedInControlPlane()
 	}
 	return env.New(opts)
 }

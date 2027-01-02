@@ -22,9 +22,9 @@
 
 import { test, describe, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { createServer as createHttpServer, type Server } from 'node:http'
-import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
+import { available, startApi, signInAs, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
@@ -233,6 +233,7 @@ describe('spending a key against a budget', {
     api = await startApi({
       keyring,
       modelPrices: PRICES,
+      workflowModel: { dailyLimit: 1, endpoint: stubUrl, deployment: 'workflow-test', key: 'AF_FAKE_AZURE_KEY' },
       providerBases: { anthropic: stubUrl, openai: stubUrl },
       // The REAL sink with a fake transport, so what is asserted below is the
       // payload this process would actually send rather than a double's
@@ -273,7 +274,6 @@ describe('spending a key against a budget', {
   /** An engine token, which is what a build machine would hold. */
   async function engineToken(): Promise<string> {
     const token = 'afe_' + randomBytes(24).toString('hex')
-    const { createHash } = await import('node:crypto')
     const hash = createHash('sha256').update(token).digest()
     await api.admin`
       INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
@@ -623,6 +623,55 @@ describe('spending a key against a budget', {
     assert.equal(res.status, 200, res.text)
   })
 
+  test('a personal token must explicitly grant workflow use', async () => {
+    const person = await signInAs(api, org, 'owner')
+    const token = 'AF_FAKE_PERSONAL_' + randomBytes(24).toString('hex')
+    const hash = createHash('sha256').update(token).digest()
+    await api.admin`
+      INSERT INTO engine_tokens (org_id, user_id, token_hash, prefix, name, kind, scopes)
+      VALUES (${org.orgId}, ${person.userId}, ${hash}, ${token.slice(0, 12)}, 'test terminal', 'cli', ARRAY['events.write'])`
+    const check = () => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': 'check' },
+      body: '{}',
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await check()).status, 403)
+      await api.admin`UPDATE engine_tokens SET scopes = ARRAY['workflows.run'] WHERE token_hash = ${hash}`
+      assert.equal((await check()).status, 204)
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+  })
+
+  test('included workflows check the paid plan again on each Azure call', async () => {
+    const token = await engineToken()
+    const request = (action: string) => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': action, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'other', n: 5, messages: [{ role: 'user', content: 'Check the receipt' }] }),
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await request('check')).status, 204)
+      assert.equal(seen.length, 0)
+      reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
+      const results = await Promise.all([request('complete'), request('complete')])
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 429])
+      assert.equal(seen[0]!.headers['api-key'], 'AF_FAKE_AZURE_KEY')
+      assert.equal(seen[0]!.headers.authorization, undefined)
+      assert.deepEqual(JSON.parse(seen[0]!.body), {
+        model: 'workflow-test', max_completion_tokens: 4096, messages: [{ role: 'user', content: 'Check the receipt' }],
+      })
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+    assert.equal((await request('check')).status, 402)
+    assert.equal((await request('complete')).status, 402)
+    assert.equal(seen.length, 1)
+  })
+
   test('no token is refused, and a made-up one too', async () => {
     await ready(100)
     assert.equal((await call(null, { model: 'test-model' })).status, 401)
@@ -635,7 +684,6 @@ describe('spending a key against a budget', {
     const other = await seedOrg(api.admin, 'byok-spend-other')
     try {
       const token = 'afe_' + randomBytes(24).toString('hex')
-      const { createHash } = await import('node:crypto')
       await api.admin`
         INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
         VALUES (${other.orgId}, ${createHash('sha256').update(token).digest()},

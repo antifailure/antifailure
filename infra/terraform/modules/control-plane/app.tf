@@ -437,6 +437,7 @@ resource "azurerm_container_app" "this" {
       local.stripe_secret_ids,
       local.license_secret_ids,
       local.provider_key_secrets_id,
+      local.workflow_model_secret_id,
       local.cms_anthropic_secret_id,
       local.agentrail_secret_ids,
       var.mail_from == "" ? {} : {
@@ -600,6 +601,38 @@ resource "azurerm_container_app" "this" {
       env {
         name  = "AF_SELF_SERVE_SIGNUP"
         value = var.self_serve_signup ? "1" : "0"
+      }
+
+      dynamic "env" {
+        for_each = var.azure_openai_endpoint == "" ? [] : [var.azure_openai_endpoint]
+        content {
+          name  = "AF_AZURE_OPENAI_ENDPOINT"
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.azure_openai_deployment == "" ? [] : [var.azure_openai_deployment]
+        content {
+          name  = "AF_AZURE_OPENAI_DEPLOYMENT"
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.azure_openai_secret_name == "" ? [] : [var.azure_openai_secret_name]
+        content {
+          name        = "AF_AZURE_OPENAI_KEY"
+          secret_name = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.workflow_daily_limit == "" ? [] : [var.workflow_daily_limit]
+        content {
+          name  = "AF_WORKFLOW_DAILY_LIMIT"
+          value = env.value
+        }
       }
 
       dynamic "env" {
@@ -1153,6 +1186,27 @@ resource "azurerm_container_app" "this" {
     # A configuration that cannot start should be a review comment on a pull
     # request, which is exactly the argument the connection arithmetic above
     # makes for itself.
+
+    precondition {
+      condition = alltrue([
+        var.azure_openai_endpoint == "",
+        var.azure_openai_deployment == "",
+        var.azure_openai_secret_name == "",
+        ]) || (
+        can(regex("(?i)^https://[a-z0-9.-]+/?$", trimspace(var.azure_openai_endpoint))) &&
+        trimspace(var.azure_openai_deployment) != "" &&
+        trimspace(var.azure_openai_secret_name) != ""
+      )
+      error_message = "Set azure_openai_endpoint (HTTPS origin), azure_openai_deployment and azure_openai_secret_name together or leave all three empty."
+    }
+
+    precondition {
+      condition = var.workflow_daily_limit == "" || try(
+        can(regex("^[0-9]+$", var.workflow_daily_limit)) &&
+        tonumber(var.workflow_daily_limit) >= 1 && tonumber(var.workflow_daily_limit) <= 2147483647,
+      false)
+      error_message = "workflow_daily_limit must be empty or a positive 32-bit integer."
+    }
 
     # Mail is three variables and the application refuses two of them.
     precondition {
