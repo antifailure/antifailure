@@ -237,6 +237,14 @@ providerKeys:
     secret: AF_PROVIDER_KEY_SECRET
     secrets: AF_PROVIDER_KEY_SECRETS
 
+# Paid workflow checks use a key from an existing Kubernetes Secret.
+workflowModel:
+  endpoint: ""
+  deployment: ""
+  existingSecret: ""
+  secretKey: AF_AZURE_OPENAI_KEY
+  dailyLimit: ""
+
 # Optional owner-only website assistant. Create this Kubernetes Secret through
 # your secret manager; the chart never writes an API key into a rendered Secret.
 websiteAI:

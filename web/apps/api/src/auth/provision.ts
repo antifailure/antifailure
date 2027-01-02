@@ -245,7 +245,7 @@ export const STAYS_WHERE_IT_IS = [
   'sso_break_glass_codes', 'sso_connection_secrets', 'sso_connections', 'sso_domains',
   'sso_login_states', 'teardown_requests', 'verdicts', 'workload_evidence',
   'workload_route_metrics', 'workload_run_results', 'workload_runs',
-  'workload_threshold_verdicts', 'workload_versions', 'workloads',
+  'workflow_model_usage', 'workload_threshold_verdicts', 'workload_versions', 'workloads',
 ]
 
 /**

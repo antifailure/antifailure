@@ -501,6 +501,12 @@ export const providerKeys = pgTable('provider_keys', {
 
 // What a provider key may spend this month, and what it has. A missing row is
 // zero rather than unlimited; see src/providers/store.ts for why.
+export const workflowModelUsage = pgTable('workflow_model_usage', {
+  orgId: uuid('org_id').notNull(),
+  usageDay: date('usage_day').notNull(),
+  requests: integer('requests').notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.usageDay] })])
+
 export const providerBudgets = pgTable('provider_budgets', {
   orgId: uuid('org_id').notNull(),
   provider: text('provider').notNull(),
@@ -1975,7 +1981,7 @@ export const tenantScopedTables = [
   members, githubInstallations, repositories, environments, goldenVersions,
   runs, verdicts, artifacts, artifactChunks, maskingRules, networkRules, runtimes, engineTokens,
   events, auditEntries, auditStreamPositions, auditStreamDestinations,
-  providerKeys, providerBudgets,
+  providerKeys, providerBudgets, workflowModelUsage,
   ssoConnections, ssoConnectionSecrets, ssoDomains, ssoLoginStates,
   ssoAssertionsSeen, ssoBreakGlassCodes,
   scimTokens, scimResources, scimAccounts, scimGroups, scimGroupMembers,

@@ -22,9 +22,9 @@
 
 import { test, describe, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { createServer as createHttpServer, type Server } from 'node:http'
-import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
+import { available, startApi, signInAs, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
@@ -233,6 +233,7 @@ describe('spending a key against a budget', {
     api = await startApi({
       keyring,
       modelPrices: PRICES,
+      workflowModel: { dailyLimit: 1, endpoint: stubUrl, deployment: 'workflow-test', key: 'AF_FAKE_AZURE_KEY' },
       providerBases: { anthropic: stubUrl, openai: stubUrl },
       // The REAL sink with a fake transport, so what is asserted below is the
       // payload this process would actually send rather than a double's
@@ -273,7 +274,6 @@ describe('spending a key against a budget', {
   /** An engine token, which is what a build machine would hold. */
   async function engineToken(): Promise<string> {
     const token = 'afe_' + randomBytes(24).toString('hex')
-    const { createHash } = await import('node:crypto')
     const hash = createHash('sha256').update(token).digest()
     await api.admin`
       INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
@@ -623,6 +623,131 @@ describe('spending a key against a budget', {
     assert.equal(res.status, 200, res.text)
   })
 
+  test('a personal token must explicitly grant workflow use', async () => {
+    const person = await signInAs(api, org, 'owner')
+    const token = 'AF_FAKE_PERSONAL_' + randomBytes(24).toString('hex')
+    const hash = createHash('sha256').update(token).digest()
+    await api.admin`
+      INSERT INTO engine_tokens (org_id, user_id, token_hash, prefix, name, kind, scopes)
+      VALUES (${org.orgId}, ${person.userId}, ${hash}, ${token.slice(0, 12)}, 'test terminal', 'cli', ARRAY['events.write'])`
+    const check = () => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': 'check' },
+      body: '{}',
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await check()).status, 403)
+      await api.admin`UPDATE engine_tokens SET scopes = ARRAY['workflows.run'] WHERE token_hash = ${hash}`
+      assert.equal((await check()).status, 204)
+      // The scope stays on the token. The role is the one the person has now.
+      await api.admin`UPDATE members SET role = 'viewer' WHERE org_id = ${org.orgId} AND user_id = ${person.userId}`
+      assert.equal((await check()).status, 403)
+      await api.admin`UPDATE members SET role = 'member' WHERE org_id = ${org.orgId} AND user_id = ${person.userId}`
+      assert.equal((await check()).status, 204)
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+  })
+
+  test('included workflows check the paid plan again on each Azure call', async () => {
+    const token = await engineToken()
+    const request = (action: string) => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': action, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'other', n: 5, messages: [{ role: 'user', content: 'Check the receipt' }] }),
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await request('check')).status, 204)
+      assert.equal(seen.length, 0)
+      reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
+      const results = await Promise.all([request('complete'), request('complete')])
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 429])
+      assert.equal(seen[0]!.headers['api-key'], 'AF_FAKE_AZURE_KEY')
+      assert.equal(seen[0]!.headers.authorization, undefined)
+      assert.deepEqual(JSON.parse(seen[0]!.body), {
+        model: 'workflow-test', max_completion_tokens: 4096, messages: [{ role: 'user', content: 'Check the receipt' }],
+      })
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+    assert.equal((await request('check')).status, 402)
+    assert.equal((await request('complete')).status, 402)
+    assert.equal(seen.length, 1)
+  })
+
+  test('an Azure answer that cannot be used is refused, counted and never passed on', async () => {
+    const [first, second] = [await engineToken(), await engineToken()]
+    const complete = (token: string) => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': 'complete', 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Check the receipt' }] }),
+    })
+    const anew = () => api.admin`DELETE FROM workflow_model_usage WHERE org_id = ${org.orgId}`
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      const cases: [typeof reply, number][] = [
+        [{ status: 500, body: { error: { message: 'private detail' } } }, 502],
+        [{ status: 429, body: { error: { message: 'private detail' } } }, 429],
+        [{ status: 200, body: { choices: [] } }, 502],
+      ]
+      for (const [answer, status] of cases) {
+        await anew()
+        reply = answer
+        const before = seen.length
+        const res = await complete(first)
+        assert.equal(res.status, status)
+        assert.equal(await res.text(), '')
+        assert.equal(seen.length, before + 1)
+        // The limit here is one. A refused answer used it, for every token of the organization.
+        reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
+        assert.equal((await complete(second)).status, 429)
+        assert.equal(seen.length, before + 1)
+      }
+      // A redirect would take the prompt and the key to another address.
+      await anew()
+      const before = seen.length
+      redirectTo = stubUrl + '/elsewhere'
+      assert.equal((await complete(first)).status, 502)
+      assert.equal(seen.length, before + 1)
+    } finally {
+      await anew()
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+  })
+
+  test('a suspended organization gets nothing of the included model, and its own key still works', async () => {
+    await ready(100)
+    const token = await engineToken()
+    const included = (action: string) => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': action, 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Check the receipt' }] }),
+    })
+    try {
+      await api.admin`
+        UPDATE organizations SET plan = 'team', suspended_at = now(), suspended_reason = 'unpaid', suspended_by = 'test'
+        WHERE id = ${org.orgId}`
+      const before = seen.length
+      for (const action of ['check', 'complete']) {
+        const res = await included(action)
+        assert.equal(res.status, 403)
+        assert.match(await res.text(), /suspended: unpaid/)
+      }
+      assert.equal(seen.length, before)
+      const used = await api.admin`SELECT 1 FROM workflow_model_usage WHERE org_id = ${org.orgId}`
+      assert.equal(used.length, 0)
+      assert.equal((await call(token, { model: 'test-model', messages: [] })).status, 200)
+      await api.admin`UPDATE organizations SET suspended_at = NULL, suspended_reason = NULL, suspended_by = NULL WHERE id = ${org.orgId}`
+      assert.equal((await included('check')).status, 204)
+    } finally {
+      await api.admin`
+        UPDATE organizations SET plan = 'free', suspended_at = NULL, suspended_reason = NULL, suspended_by = NULL
+        WHERE id = ${org.orgId}`
+    }
+  })
+
   test('no token is refused, and a made-up one too', async () => {
     await ready(100)
     assert.equal((await call(null, { model: 'test-model' })).status, 401)
@@ -635,7 +760,6 @@ describe('spending a key against a budget', {
     const other = await seedOrg(api.admin, 'byok-spend-other')
     try {
       const token = 'afe_' + randomBytes(24).toString('hex')
-      const { createHash } = await import('node:crypto')
       await api.admin`
         INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
         VALUES (${other.orgId}, ${createHash('sha256').update(token).digest()},
